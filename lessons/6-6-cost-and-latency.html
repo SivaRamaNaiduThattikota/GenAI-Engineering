@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>6.6 · Cost and latency</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l6-6" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 6 · Advanced development</span></div>
+  <h1>6.6 Cost and latency</h1>
+  <p>A feature that works can still be too slow or too expensive to ship. Cost and latency come from a few measurable things: how many model calls you make, which model, how many tokens go in and how many come out. This lesson takes the Q&amp;A service through five standard optimisations on the same 500 requests, measures each one, and shows why the length of the answer matters more than the length of the prompt.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 6</span><span class="chip">1 real run</span><span class="chip">Python</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="where">
+  <h2><span class="n">1</span>Where the money and the time go</h2>
+  <p>Hosted models charge per token, with separate prices for input and output; output usually costs four to five times more per token. Time follows a similar split. The model reads the whole prompt in one parallel pass (the <strong>prefill</strong>), which is fast, then writes the answer one token at a time (<strong>decoding</strong>, lesson 2.5), which is slow. So:</p>
+  <ul>
+    <li><strong>Cost</strong> ≈ calls × (input tokens × input price + output tokens × output price).</li>
+    <li><strong>Latency</strong> ≈ fixed overhead + a little per input token + a lot per output token.</li>
+    <li><strong>Time to first token</strong> (how soon the user sees something) depends on overhead and prefill; streaming (lesson 3.5) shows the answer while the rest is written.</li>
+  </ul>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Prompt caching</strong> lets a provider reuse the processed form of a prompt prefix it has seen recently, so repeated prefixes (system prompt, examples, a long document) are billed at a fraction of the input price and skip most of the prefill. A <strong>response cache</strong> is your own store of finished answers, keyed by the question, so a repeated question makes no model call at all.</p></div></div>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">2</span>Five optimisations, measured</h2>
+  <p>The model calls are a stand-in: <code>call_model</code> computes cost and time from a price list and a speed model in the range of a large and a small hosted model, so the numbers are repeatable. Retrieval is the real Stage 4 service, and the traffic is 500 requests drawn from the test questions, with a few asked very often, some typed in capitals, and some with a one-off account number added.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">costopt.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 58 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> random
+<span class="tk-k">import</span> re
+<span class="tk-k">import</span> statistics
+
+<span class="tk-k">from</span> evalkit <span class="tk-k">import</span> CASES, make_qa
+
+qa = make_qa()
+<span class="tk-c"># stand-in price and speed figures, in the range of a large and a small hosted model</span>
+MODELS = {<span class="tk-s">"large"</span>: {<span class="tk-s">"in"</span>: <span class="tk-n">2.50</span>, <span class="tk-s">"cached_in"</span>: <span class="tk-n">0.25</span>, <span class="tk-s">"out"</span>: <span class="tk-n">10.0</span>, <span class="tk-s">"base_ms"</span>: <span class="tk-n">250</span>, <span class="tk-s">"ms_in"</span>: <span class="tk-n">0.05</span>, <span class="tk-s">"ms_out"</span>: <span class="tk-n">20</span>},
+          <span class="tk-s">"small"</span>: {<span class="tk-s">"in"</span>: <span class="tk-n">0.15</span>, <span class="tk-s">"cached_in"</span>: <span class="tk-n">0.015</span>, <span class="tk-s">"out"</span>: <span class="tk-n">0.60</span>, <span class="tk-s">"base_ms"</span>: <span class="tk-n">120</span>, <span class="tk-s">"ms_in"</span>: <span class="tk-n">0.02</span>, <span class="tk-s">"ms_out"</span>: <span class="tk-n">7</span>}}
+SYSTEM_TOKENS = <span class="tk-n">600</span>        <span class="tk-c"># instructions + examples, identical in every request</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">call_model</span>(model, prompt_tokens, out_tokens, cached_tokens=<span class="tk-n">0</span>):
+    <span class="tk-s">"""Cost and latency of one call under the stand-in price list (USD per million tokens)."""</span>
+    m = MODELS[model]
+    cost = ((prompt_tokens - cached_tokens) * m[<span class="tk-s">"in"</span>] + cached_tokens * m[<span class="tk-s">"cached_in"</span>] + out_tokens * m[<span class="tk-s">"out"</span>]) / <span class="tk-n">1e6</span>
+    ms = m[<span class="tk-s">"base_ms"</span>] + (prompt_tokens - cached_tokens) * m[<span class="tk-s">"ms_in"</span>] + out_tokens * m[<span class="tk-s">"ms_out"</span>]
+    <span class="tk-k">return</span> cost, ms
+
+
+<span class="tk-k">def</span> <span class="tk-f">serve</span>(question, cfg, cache):
+    key = re.sub(<span class="tk-s">r"[^a-z0-9 ]"</span>, <span class="tk-s">""</span>, question.lower()).strip()
+    <span class="tk-k">if</span> cfg[<span class="tk-s">"cache"</span>] <span class="tk-k">and</span> key <span class="tk-k">in</span> cache:
+        <span class="tk-k">return</span> <span class="tk-n">0.0</span>, <span class="tk-n">2.0</span>, <span class="tk-s">"cache"</span>
+    sources = qa.retrieve(question, <span class="tk-s">"customer"</span>)
+    <span class="tk-k">if</span> cfg[<span class="tk-s">"skip_empty"</span>] <span class="tk-k">and</span> <span class="tk-k">not</span> sources:
+        <span class="tk-k">return</span> <span class="tk-n">0.0</span>, <span class="tk-n">5.0</span>, <span class="tk-s">"skipped"</span>
+    prompt = SYSTEM_TOKENS + <span class="tk-f">sum</span>(<span class="tk-f">len</span>(c.text.split()) <span class="tk-k">for</span> c <span class="tk-k">in</span> sources) * <span class="tk-n">4</span> // <span class="tk-n">3</span> + <span class="tk-f">len</span>(question.split())
+    model = <span class="tk-s">"small"</span> <span class="tk-k">if</span> cfg[<span class="tk-s">"route"</span>] <span class="tk-k">and</span> <span class="tk-f">len</span>(question.split()) &lt;= <span class="tk-n">9</span> <span class="tk-k">else</span> <span class="tk-s">"large"</span>
+    out = <span class="tk-n">60</span> <span class="tk-k">if</span> cfg[<span class="tk-s">"short"</span>] <span class="tk-k">else</span> <span class="tk-n">150</span>
+    cost, ms = call_model(model, prompt, out, SYSTEM_TOKENS <span class="tk-k">if</span> cfg[<span class="tk-s">"prompt_cache"</span>] <span class="tk-k">else</span> <span class="tk-n">0</span>)
+    <span class="tk-k">if</span> cfg[<span class="tk-s">"cache"</span>]:
+        cache[key] = <span class="tk-k">True</span>
+    <span class="tk-k">return</span> cost, ms, model
+
+
+rng = random.Random(<span class="tk-n">7</span>)
+questions = [c[<span class="tk-s">"question"</span>] <span class="tk-k">for</span> c <span class="tk-k">in</span> CASES]
+weights = [<span class="tk-n">1</span> / (i + <span class="tk-n">1</span>) <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-f">len</span>(questions))]          <span class="tk-c"># a few questions are asked very often</span>
+traffic = rng.choices(questions, weights, k=<span class="tk-n">500</span>)
+traffic = [q <span class="tk-k">if</span> rng.random() &lt; <span class="tk-n">0.6</span> <span class="tk-k">else</span> q.upper().rstrip(<span class="tk-s">"?"</span>) + <span class="tk-s">" ?"</span> <span class="tk-k">for</span> q <span class="tk-k">in</span> traffic]   <span class="tk-c"># same question, typed differently</span>
+traffic = [q <span class="tk-k">if</span> rng.random() &lt; <span class="tk-n">0.4</span> <span class="tk-k">else</span> <span class="tk-s">f"</span>{q}<span class="tk-s"> (account </span>{rng.randint(<span class="tk-n">1000</span>, <span class="tk-n">9999</span>)}<span class="tk-s">)</span><span class="tk-s">"</span> <span class="tk-k">for</span> q <span class="tk-k">in</span> traffic]  <span class="tk-c"># one-off wording</span>
+
+steps = [<span class="tk-s">"baseline"</span>, <span class="tk-s">"skip_empty"</span>, <span class="tk-s">"short"</span>, <span class="tk-s">"prompt_cache"</span>, <span class="tk-s">"route"</span>, <span class="tk-s">"cache"</span>]
+cfg = {s: <span class="tk-k">False</span> <span class="tk-k">for</span> s <span class="tk-k">in</span> steps[<span class="tk-n">1</span>:]}
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-f">len</span>(traffic)}<span class="tk-s"> requests, </span>{<span class="tk-f">len</span>(<span class="tk-f">set</span>(traffic))}<span class="tk-s"> distinct strings\n</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-s">'change'</span>:<span class="tk-s">14s</span>}<span class="tk-s"> </span>{<span class="tk-s">'cost'</span>:<span class="tk-s">&gt;9s</span>}<span class="tk-s"> </span>{<span class="tk-s">'per 1k'</span>:<span class="tk-s">&gt;8s</span>}<span class="tk-s"> </span>{<span class="tk-s">'p50 ms'</span>:<span class="tk-s">&gt;7s</span>}<span class="tk-s"> </span>{<span class="tk-s">'p95 ms'</span>:<span class="tk-s">&gt;7s</span>}<span class="tk-s">  calls</span><span class="tk-s">"</span>)
+<span class="tk-k">for</span> step <span class="tk-k">in</span> steps:
+    <span class="tk-k">if</span> step != <span class="tk-s">"baseline"</span>:
+        cfg[step] = <span class="tk-k">True</span>
+    cache, costs, times, kinds = {}, [], [], []
+    <span class="tk-k">for</span> q <span class="tk-k">in</span> traffic:
+        c, ms, kind = serve(q, cfg, cache)
+        costs.append(c), times.append(ms), kinds.append(kind)
+    t = <span class="tk-f">sorted</span>(times)
+    calls = {k: kinds.count(k) <span class="tk-k">for</span> k <span class="tk-k">in</span> (<span class="tk-s">"large"</span>, <span class="tk-s">"small"</span>, <span class="tk-s">"cache"</span>, <span class="tk-s">"skipped"</span>) <span class="tk-k">if</span> kinds.count(k)}
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">+ </span>{step:<span class="tk-s">12s</span>}<span class="tk-s"> $</span>{<span class="tk-f">sum</span>(costs):<span class="tk-s">8.4f</span>}<span class="tk-s"> $</span>{<span class="tk-f">sum</span>(costs) / <span class="tk-f">len</span>(traffic) * <span class="tk-n">1000</span>:<span class="tk-s">7.3f</span>}<span class="tk-s"> </span>{statistics.median(t):<span class="tk-s">7.0f</span>}<span class="tk-s"> </span>{t[<span class="tk-f">int</span>(<span class="tk-n">0.95</span> * <span class="tk-f">len</span>(t)) - <span class="tk-n">1</span>]:<span class="tk-s">7.0f</span>}<span class="tk-s">  </span>{calls}<span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>500 requests, 357 distinct strings
+
+change              cost   per 1k  p50 ms  p95 ms  calls
++ baseline     $  1.6926 $  3.385    3288    3290  {'large': 500}
++ skip_empty   $  1.5990 $  3.198    3288    3290  {'large': 469, 'skipped': 31}
++ short        $  1.1769 $  2.354    1488    1490  {'large': 469, 'skipped': 31}
++ prompt_cache $  0.5438 $  1.088    1458    1460  {'large': 469, 'skipped': 31}
++ route        $  0.3186 $  0.637    1456    1460  {'large': 259, 'small': 210, 'skipped': 31}
++ cache        $  0.2582 $  0.516     543    1460  {'large': 214, 'small': 101, 'cache': 154, 'skipped': 31}</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>MODELS</code></strong> holds the stand-in prices in USD per million tokens (input, cached input, output) and the speed model (fixed milliseconds, milliseconds per input token, per output token).</li>
+    <li><strong><code>call_model</code></strong> charges cached prefix tokens at the cached price and skips their prefill time.</li>
+    <li><strong><code>serve</code></strong> applies the switches in <code>cfg</code>: answer cache lookup on a normalised key (lower case, punctuation removed), skip the call when retrieval found nothing, a shorter answer (60 instead of 150 tokens, set with <code>max_tokens</code> and an instruction to be brief), prompt caching of the 600-token system prompt, and a routing rule that sends short questions to the small model.</li>
+    <li><strong><code>random.Random(7)</code></strong> makes the traffic the same on every run; <code>weights</code> of 1, 1/2, 1/3, ... make the first questions far more frequent, as real traffic is.</li>
+    <li><strong>The loop</strong> turns on one switch at a time, keeping the earlier ones, and reports total cost, cost per 1,000 requests, p50 and p95 latency, and what served each request.</li>
+  </ul>
+  <h3>Reading the output</h3>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 214" role="img" aria-label="Cost and median latency after each optimisation">
+      <text x="0" y="14" class="v" style="font-size:12px">cost per 1,000 requests (USD)</text>
+      <text x="122" y="41.0" style="text-anchor:end">baseline</text>
+      <rect x="130" y="26" width="220.0" height="22" rx="5" class="box a"/>
+      <text x="356.0" y="41.0" class="v">$3.38</text>
+      <text x="122" y="71.0" style="text-anchor:end">+ skip empty</text>
+      <rect x="130" y="56" width="207.9" height="22" rx="5" class="box t"/>
+      <text x="343.9" y="71.0" class="v">$3.20</text>
+      <text x="122" y="101.0" style="text-anchor:end">+ short answers</text>
+      <rect x="130" y="86" width="153.0" height="22" rx="5" class="box t"/>
+      <text x="289.0" y="101.0" class="v">$2.35</text>
+      <text x="122" y="131.0" style="text-anchor:end">+ prompt cache</text>
+      <rect x="130" y="116" width="70.7" height="22" rx="5" class="box t"/>
+      <text x="206.7" y="131.0" class="v">$1.09</text>
+      <text x="122" y="161.0" style="text-anchor:end">+ routing</text>
+      <rect x="130" y="146" width="41.4" height="22" rx="5" class="box t"/>
+      <text x="177.4" y="161.0" class="v">$0.64</text>
+      <text x="122" y="191.0" style="text-anchor:end">+ answer cache</text>
+      <rect x="130" y="176" width="33.5" height="22" rx="5" class="box t"/>
+      <text x="169.5" y="191.0" class="v">$0.52</text>
+      <text x="410" y="14" class="v" style="font-size:12px">p50 latency (ms)</text>
+      <text x="422" y="41.0" style="text-anchor:end"></text>
+      <rect x="430" y="26" width="148.0" height="22" rx="5" class="box p"/>
+      <text x="584.0" y="41.0" class="v">3288</text>
+      <text x="422" y="71.0" style="text-anchor:end"></text>
+      <rect x="430" y="56" width="148.0" height="22" rx="5" class="box p"/>
+      <text x="584.0" y="71.0" class="v">3288</text>
+      <text x="422" y="101.0" style="text-anchor:end"></text>
+      <rect x="430" y="86" width="67.0" height="22" rx="5" class="box p"/>
+      <text x="503.0" y="101.0" class="v">1488</text>
+      <text x="422" y="131.0" style="text-anchor:end"></text>
+      <rect x="430" y="116" width="65.6" height="22" rx="5" class="box p"/>
+      <text x="501.6" y="131.0" class="v">1458</text>
+      <text x="422" y="161.0" style="text-anchor:end"></text>
+      <rect x="430" y="146" width="65.5" height="22" rx="5" class="box p"/>
+      <text x="501.5" y="161.0" class="v">1456</text>
+      <text x="422" y="191.0" style="text-anchor:end"></text>
+      <rect x="430" y="176" width="24.4" height="22" rx="5" class="box p"/>
+      <text x="460.4" y="191.0" class="v">543</text>
+    </svg></div>
+    <figcaption>Each change added on top of the previous ones, on the same 500 requests. Cost falls by more than six times; the median wait falls most from shorter answers and from the answer cache.</figcaption>
+  </figure>
+  <ul>
+    <li><strong>Skipping empty retrievals</strong> removes 31 pointless calls: the waste found in the traces of lesson 6.5.</li>
+    <li><strong>Shorter answers</strong> cut the median wait from about 3.3 s to about 1.5 s, the biggest latency win, and also cost, because output tokens are the expensive ones.</li>
+    <li><strong>Prompt caching</strong> halves the cost again: the 600-token system prompt was the largest part of every input, and now it is billed at a tenth. Latency barely moves, because reading the prompt was never the slow part.</li>
+    <li><strong>Routing</strong> sends 210 short questions to the small model, cutting cost by about 40% more. The p50 stays high because most requests still go to the large model.</li>
+    <li><strong>The answer cache</strong> serves 154 repeats in 2 ms; capital letters and punctuation do not matter after normalising, but questions with an account number added never match. The median falls to the small model's time.</li>
+    <li><strong>Overall</strong>: from $3.39 to $0.52 per 1,000 requests, more than six times cheaper, and a median wait from 3.3 s to about 0.5 s.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Every optimisation is also a quality change</div>
+    <p>A shorter answer can drop a needed step; a small model can be wrong on harder questions; a cache can serve an answer after the document changed. The stand-in cannot show quality, so in a real project each switch is a new version that goes through the evaluation gate of lesson 6.1, the routing rule is checked per route, and the cache is cleared or versioned when documents or prompts change.</p></div></div>
+</section>
+
+<section class="sec" id="more">
+  <h2><span class="n">3</span>More levers</h2>
+  <ul>
+    <li><strong>Batch processing:</strong> work that need not be answered at once (nightly summaries, evaluation runs, embeddings) can go through a provider's batch API, typically at about half price with results within hours.</li>
+    <li><strong>Cascades:</strong> try the small model first and escalate to the large one only when a check fails (a validation error, low confidence, a missing citation).</li>
+    <li><strong>Semantic caching:</strong> match new questions to cached ones by embedding similarity (lesson 4.3). It catches rewordings, but a wrong match serves a wrong answer, so use a strict threshold.</li>
+    <li><strong>Fewer, smaller retrieved chunks</strong> and trimmed conversation history reduce input tokens; parallel tool and retrieval calls (lesson 5.4) reduce waiting.</li>
+    <li><strong>Self-hosting</strong> pays off only at steady high volume; then quantisation (lesson 6.3) and batching many users on one GPU decide the cost.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Measure first: cost and latency per feature from traces (lesson 6.5), not guesses. Set budgets (for example p95 under 3 s, under $1 per 1,000 requests) and add them to the evaluation gate. Put the stable parts of the prompt first and the changing parts last, so the prefix can be cached. Stream answers, so the user waits for the first token, not the last.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Drag the slider to change the answer length and watch which part of the call grows.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 180" role="img" aria-label="Where the time of one call goes">
+      <rect x="70" y="152" width="14" height="14" rx="3" class="box t"/><text x="90" y="163" style="font-size:11.5px">fixed overhead</text>
+      <rect x="260" y="152" width="14" height="14" rx="3" class="box g"/><text x="280" y="163" style="font-size:11.5px">reading the 900-token prompt</text>
+      <rect x="450" y="152" width="14" height="14" rx="3" class="box o"/><text x="470" y="163" style="font-size:11.5px">writing the output</text>
+      <text data-k="l0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,47px);text-anchor:start;font-size:12px">large</text>
+      <rect data-k="r00" rx="5" class="box t" style="opacity:1;x:70px;y:30px;width:17.0px;height:26px"/>
+      <rect data-k="r01" rx="5" class="box g" style="opacity:1;x:87.0px;y:30px;width:3.1px;height:26px"/>
+      <rect data-k="r02" rx="5" class="box o" style="opacity:1;x:90.1px;y:30px;width:190.4px;height:26px"/>
+      <text data-k="t0" x="0" y="0" style="opacity:1;transform:translate(288.5px,47px);text-anchor:start;font-size:11.5px">3095 ms</text>
+      <text data-k="l1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,107px);text-anchor:start;font-size:12px">small</text>
+      <rect data-k="r10" rx="5" class="box t" style="opacity:1;x:70px;y:90px;width:8.2px;height:26px"/>
+      <rect data-k="r11" rx="5" class="box g" style="opacity:1;x:78.2px;y:90px;width:1.2px;height:26px"/>
+      <rect data-k="r12" rx="5" class="box o" style="opacity:1;x:79.4px;y:90px;width:66.6px;height:26px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(154.0px,107px);text-anchor:start;font-size:11.5px">1118 ms</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Stand-in latency model from costopt.py: a fixed overhead, a small cost per prompt token, and a large cost per output token.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["20","40","60","80","100","120","140","160","180","200","220","240","260","280","300","320"],"interval":1300,"start":6,"notes":["<b>20<\/b> output tokens: the large model takes 695 ms, the small one 278 ms.","<b>40<\/b> output tokens: the large model takes 1095 ms, the small one 418 ms.","<b>60<\/b> output tokens: the large model takes 1495 ms, the small one 558 ms.","<b>80<\/b> output tokens: the large model takes 1895 ms, the small one 698 ms.","<b>100<\/b> output tokens: the large model takes 2295 ms, the small one 838 ms.","<b>120<\/b> output tokens: the large model takes 2695 ms, the small one 978 ms.","<b>140<\/b> output tokens: the large model takes 3095 ms, the small one 1118 ms.","<b>160<\/b> output tokens: the large model takes 3495 ms, the small one 1258 ms.","<b>180<\/b> output tokens: the large model takes 3895 ms, the small one 1398 ms.","<b>200<\/b> output tokens: the large model takes 4295 ms, the small one 1538 ms.","<b>220<\/b> output tokens: the large model takes 4695 ms, the small one 1678 ms.","<b>240<\/b> output tokens: the large model takes 5095 ms, the small one 1818 ms.","<b>260<\/b> output tokens: the large model takes 5495 ms, the small one 1958 ms.","<b>280<\/b> output tokens: the large model takes 5895 ms, the small one 2098 ms.","<b>300<\/b> output tokens: the large model takes 6295 ms, the small one 2238 ms.","<b>320<\/b> output tokens: the large model takes 6695 ms, the small one 2378 ms."],"frames":[{"l0":{"tx":0,"ty":47,"t":"large","o":1,"c":"v"},"r00":{"x":70,"y":30,"w":17.0,"h":26,"o":1,"c":"box t"},"r01":{"x":87.0,"y":30,"w":3.1,"h":26,"o":1,"c":"box g"},"r02":{"x":90.1,"y":30,"w":27.2,"h":26,"o":1,"c":"box o"},"t0":{"tx":125.3,"ty":47,"t":"695 ms","o":1,"c":""},"l1":{"tx":0,"ty":107,"t":"small","o":1,"c":"v"},"r10":{"x":70,"y":90,"w":8.2,"h":26,"o":1,"c":"box t"},"r11":{"x":78.2,"y":90,"w":1.2,"h":26,"o":1,"c":"box g"},"r12":{"x":79.4,"y":90,"w":9.5,"h":26,"o":1,"c":"box o"},"t1":{"tx":96.9,"ty":107,"t":"278 ms","o":1,"c":""}},{"l0":{"tx":0,"ty":47,"t":"large","o":1,"c":"v"},"r00":{"x":70,"y":30,"w":17.0,"h":26,"o":1,"c":"box t"},"r01":{"x":87.0,"y":30,"w":3.1,"h":26,"o":1,"c":"box g"},"r02":{"x":90.1,"y":30,"w":54.4,"h":26,"o":1,"c":"box o"},"t0":{"tx":152.5,"ty":47,"t":"1095 ms","o":1,"c":""},"l1":{"tx":0,"ty":107,"t":"small","o":1,"c":"v"},"r10":{"x":70,"y":90,"w":8.2,"h":26,"o":1,"c":"box t"},"r11":{"x":78.2,"y":90,"w":1.2,"h":26,"o":1,"c":"box g"},"r12":{"x":79.4,"y":90,"w":19.0,"h":26,"o":1,"c":"box o"},"t1":{"tx":106.4,"ty":107,"t":"418 ms","o":1,"c":""}},{"l0":{"tx":0,"ty":47,"t":"large","o":1,"c":"v"},"r00":{"x":70,"y":30,"w":17.0,"h":26,"o":1,"c":"box t"},"r01":{"x":87.0,"y":30,"w":3.1,"h":26,"o":1,"c":"box g"},"r02":{"x":90.1,"y":30,"w":81.6,"h":26,"o":1,"c":"box o"},"t0":{"tx":179.7,"ty":47,"t":"1495 ms","o":1,"c":""},"l1":{"tx":0,"ty":107,"t":"small","o":1,"c":"v"},"r10":{"x":70,"y":90,"w":8.2,"h":26,"o":1,"c":"box t"},"r11":{"x":78.2,"y":90,"w":1.2,"h":26,"o":1,"c":"box g"},"r12":{"x":79.4,"y":90,"w":28.6,"h":26,"o":1,"c":"box o"},"t1":{"tx":115.9,"ty":107,"t":"558 ms","o":1,"c":""}},{"l0":{"tx":0,"ty":47,"t":"large","o":1,"c":"v"},"r00":{"x":70,"y":30,"w":17.0,"h":26,"o":1,"c":"box t"},"r01":{"x":87.0,"y":30,"w":3.1,"h":26,"o":1,"c":"box g"},"r02":{"x":90.1,"y":30,"w":108.8,"h":26,"o":1,"c":"box o"},"t0":{"tx":206.9,"ty":47,"t":"1895 ms","o":1,"c":""},"l1":{"tx":0,"ty":107,"t":"small","o":1,"c":"v"},"r10":{"x":70,"y":90,"w":8.2,"h":26,"o":1,"c":"box t"},"r11":{"x":78.2,"y":90,"w":1.2,"h":26,"o":1,"c":"box g"},"r12":{"x":79.4,"y":90,"w":38.1,"h":26,"o":1,"c":"box o"},"t1":{"tx":125.5,"ty":107,"t":"698 ms","o":1,"c":""}},{"l0":{"tx":0,"ty":47,"t":"large","o":1,"c":"v"},"r00":{"x":70,"y":30,"w":17.0,"h":26,"o":1,"c":"box t"},"r01":{"x":87.0,"y":30,"w":3.1,"h":26,"o":1,"c":"box g"},"r02":{"x":90.1,"y":30,"w":136.0,"h":26,"o":1,"c":"box o"},"t0":{"tx":234.1,"ty":47,"t":"2295 ms","o":1,"c":""},"l1":{"tx":0,"ty":107,"t":"small","o":1,"c":"v"},"r10":{"x":70,"y":90,"w":8.2,"h":26,"o":1,"c":"box t"},"r11":{"x":78.2,"y":90,"w":1.2,"h":26,"o":1,"c":"box g"},"r12":{"x":79.4,"y":90,"w":47.6,"h":26,"o":1,"c":"box o"},"t1":{"tx":135.0,"ty":107,"t":"838 ms","o":1,"c":""}},{"l0":{"tx":0,"ty":47,"t":"large","o":1,"c":"v"},"r00":{"x":70,"y":30,"w":17.0,"h":26,"o":1,"c":"box t"},"r01":{"x":87.0,"y":30,"w":3.1,"h":26,"o":1,"c":"box g"},"r02":{"x":90.1,"y":30,"w":163.2,"h":26,"o":1,"c":"box o"},"t0":{"tx":261.3,"ty":47,"t":"2695 ms","o":1,"c":""},"l1":{"tx":0,"ty":107,"t":"small","o":1,"c":"v"},"r10":{"x":70,"y":90,"w":8.2,"h":26,"o":1,"c":"box t"},"r11":{"x":78.2,"y":90,"w":1.2,"h":26,"o":1,"c":"box g"},"r12":{"x":79.4,"y":90,"w":57.1,"h":26,"o":1,"c":"box o"},"t1":{"tx":144.5,"ty":107,"t":"978 ms","o":1,"c":""}},{"l0":{"tx":0,"ty":47,"t":"large","o":1,"c":"v"},"r00":{"x":70,"y":30,"w":17.0,"h":26,"o":1,"c":"box t"},"r01":{"x":87.0,"y":30,"w":3.1,"h":26,"o":1,"c":"box g"},"r02":{"x":90.1,"y":30,"w":190.4,"h":26,"o":1,"c":"box o"},"t0":{"tx":288.5,"ty":47,"t":"3095 ms","o":1,"c":""},"l1":{"tx":0,"ty":107,"t":"small","o":1,"c":"v"},"r10":{"x":70,"y":90,"w":8.2,"h":26,"o":1,"c":"box t"},"r11":{"x":78.2,"y":90,"w":1.2,"h":26,"o":1,"c":"box g"},"r12":{"x":79.4,"y":90,"w":66.6,"h":26,"o":1,"c":"box o"},"t1":{"tx":154.0,"ty":107,"t":"1118 ms","o":1,"c":""}},{"l0":{"tx":0,"ty":47,"t":"large","o":1,"c":"v"},"r00":{"x":70,"y":30,"w":17.0,"h":26,"o":1,"c":"box t"},"r01":{"x":87.0,"y":30,"w":3.1,"h":26,"o":1,"c":"box g"},"r02":{"x":90.1,"y":30,"w":217.6,"h":26,"o":1,"c":"box o"},"t0":{"tx":315.7,"ty":47,"t":"3495 ms","o":1,"c":""},"l1":{"tx":0,"ty":107,"t":"small","o":1,"c":"v"},"r10":{"x":70,"y":90,"w":8.2,"h":26,"o":1,"c":"box t"},"r11":{"x":78.2,"y":90,"w":1.2,"h":26,"o":1,"c":"box g"},"r12":{"x":79.4,"y":90,"w":76.2,"h":26,"o":1,"c":"box o"},"t1":{"tx":163.5,"ty":107,"t":"1258 ms","o":1,"c":""}},{"l0":{"tx":0,"ty":47,"t":"large","o":1,"c":"v"},"r00":{"x":70,"y":30,"w":17.0,"h":26,"o":1,"c":"box t"},"r01":{"x":87.0,"y":30,"w":3.1,"h":26,"o":1,"c":"box g"},"r02":{"x":90.1,"y":30,"w":244.8,"h":26,"o":1,"c":"box o"},"t0":{"tx":342.9,"ty":47,"t":"3895 ms","o":1,"c":""},"l1":{"tx":0,"ty":107,"t":"small","o":1,"c":"v"},"r10":{"x":70,"y":90,"w":8.2,"h":26,"o":1,"c":"box t"},"r11":{"x":78.2,"y":90,"w":1.2,"h":26,"o":1,"c":"box g"},"r12":{"x":79.4,"y":90,"w":85.7,"h":26,"o":1,"c":"box o"},"t1":{"tx":173.1,"ty":107,"t":"1398 ms","o":1,"c":""}},{"l0":{"tx":0,"ty":47,"t":"large","o":1,"c":"v"},"r00":{"x":70,"y":30,"w":17.0,"h":26,"o":1,"c":"box t"},"r01":{"x":87.0,"y":30,"w":3.1,"h":26,"o":1,"c":"box g"},"r02":{"x":90.1,"y":30,"w":272.0,"h":26,"o":1,"c":"box o"},"t0":{"tx":370.1,"ty":47,"t":"4295 ms","o":1,"c":""},"l1":{"tx":0,"ty":107,"t":"small","o":1,"c":"v"},"r10":{"x":70,"y":90,"w":8.2,"h":26,"o":1,"c":"box t"},"r11":{"x":78.2,"y":90,"w":1.2,"h":26,"o":1,"c":"box g"},"r12":{"x":79.4,"y":90,"w":95.2,"h":26,"o":1,"c":"box o"},"t1":{"tx":182.6,"ty":107,"t":"1538 ms","o":1,"c":""}},{"l0":{"tx":0,"ty":47,"t":"large","o":1,"c":"v"},"r00":{"x":70,"y":30,"w":17.0,"h":26,"o":1,"c":"box t"},"r01":{"x":87.0,"y":30,"w":3.1,"h":26,"o":1,"c":"box g"},"r02":{"x":90.1,"y":30,"w":299.2,"h":26,"o":1,"c":"box o"},"t0":{"tx":397.3,"ty":47,"t":"4695 ms","o":1,"c":""},"l1":{"tx":0,"ty":107,"t":"small","o":1,"c":"v"},"r10":{"x":70,"y":90,"w":8.2,"h":26,"o":1,"c":"box t"},"r11":{"x":78.2,"y":90,"w":1.2,"h":26,"o":1,"c":"box g"},"r12":{"x":79.4,"y":90,"w":104.7,"h":26,"o":1,"c":"box o"},"t1":{"tx":192.1,"ty":107,"t":"1678 ms","o":1,"c":""}},{"l0":{"tx":0,"ty":47,"t":"large","o":1,"c":"v"},"r00":{"x":70,"y":30,"w":17.0,"h":26,"o":1,"c":"box t"},"r01":{"x":87.0,"y":30,"w":3.1,"h":26,"o":1,"c":"box g"},"r02":{"x":90.1,"y":30,"w":326.4,"h":26,"o":1,"c":"box o"},"t0":{"tx":424.5,"ty":47,"t":"5095 ms","o":1,"c":""},"l1":{"tx":0,"ty":107,"t":"small","o":1,"c":"v"},"r10":{"x":70,"y":90,"w":8.2,"h":26,"o":1,"c":"box t"},"r11":{"x":78.2,"y":90,"w":1.2,"h":26,"o":1,"c":"box g"},"r12":{"x":79.4,"y":90,"w":114.2,"h":26,"o":1,"c":"box o"},"t1":{"tx":201.6,"ty":107,"t":"1818 ms","o":1,"c":""}},{"l0":{"tx":0,"ty":47,"t":"large","o":1,"c":"v"},"r00":{"x":70,"y":30,"w":17.0,"h":26,"o":1,"c":"box t"},"r01":{"x":87.0,"y":30,"w":3.1,"h":26,"o":1,"c":"box g"},"r02":{"x":90.1,"y":30,"w":353.6,"h":26,"o":1,"c":"box o"},"t0":{"tx":451.7,"ty":47,"t":"5495 ms","o":1,"c":""},"l1":{"tx":0,"ty":107,"t":"small","o":1,"c":"v"},"r10":{"x":70,"y":90,"w":8.2,"h":26,"o":1,"c":"box t"},"r11":{"x":78.2,"y":90,"w":1.2,"h":26,"o":1,"c":"box g"},"r12":{"x":79.4,"y":90,"w":123.8,"h":26,"o":1,"c":"box o"},"t1":{"tx":211.1,"ty":107,"t":"1958 ms","o":1,"c":""}},{"l0":{"tx":0,"ty":47,"t":"large","o":1,"c":"v"},"r00":{"x":70,"y":30,"w":17.0,"h":26,"o":1,"c":"box t"},"r01":{"x":87.0,"y":30,"w":3.1,"h":26,"o":1,"c":"box g"},"r02":{"x":90.1,"y":30,"w":380.8,"h":26,"o":1,"c":"box o"},"t0":{"tx":478.9,"ty":47,"t":"5895 ms","o":1,"c":""},"l1":{"tx":0,"ty":107,"t":"small","o":1,"c":"v"},"r10":{"x":70,"y":90,"w":8.2,"h":26,"o":1,"c":"box t"},"r11":{"x":78.2,"y":90,"w":1.2,"h":26,"o":1,"c":"box g"},"r12":{"x":79.4,"y":90,"w":133.3,"h":26,"o":1,"c":"box o"},"t1":{"tx":220.7,"ty":107,"t":"2098 ms","o":1,"c":""}},{"l0":{"tx":0,"ty":47,"t":"large","o":1,"c":"v"},"r00":{"x":70,"y":30,"w":17.0,"h":26,"o":1,"c":"box t"},"r01":{"x":87.0,"y":30,"w":3.1,"h":26,"o":1,"c":"box g"},"r02":{"x":90.1,"y":30,"w":408.0,"h":26,"o":1,"c":"box o"},"t0":{"tx":506.1,"ty":47,"t":"6295 ms","o":1,"c":""},"l1":{"tx":0,"ty":107,"t":"small","o":1,"c":"v"},"r10":{"x":70,"y":90,"w":8.2,"h":26,"o":1,"c":"box t"},"r11":{"x":78.2,"y":90,"w":1.2,"h":26,"o":1,"c":"box g"},"r12":{"x":79.4,"y":90,"w":142.8,"h":26,"o":1,"c":"box o"},"t1":{"tx":230.2,"ty":107,"t":"2238 ms","o":1,"c":""}},{"l0":{"tx":0,"ty":47,"t":"large","o":1,"c":"v"},"r00":{"x":70,"y":30,"w":17.0,"h":26,"o":1,"c":"box t"},"r01":{"x":87.0,"y":30,"w":3.1,"h":26,"o":1,"c":"box g"},"r02":{"x":90.1,"y":30,"w":435.2,"h":26,"o":1,"c":"box o"},"t0":{"tx":533.3,"ty":47,"t":"6695 ms","o":1,"c":""},"l1":{"tx":0,"ty":107,"t":"small","o":1,"c":"v"},"r10":{"x":70,"y":90,"w":8.2,"h":26,"o":1,"c":"box t"},"r11":{"x":78.2,"y":90,"w":1.2,"h":26,"o":1,"c":"box g"},"r12":{"x":79.4,"y":90,"w":152.3,"h":26,"o":1,"c":"box o"},"t1":{"tx":239.7,"ty":107,"t":"2378 ms","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Output tokens are written one at a time, so they dominate the wait; prompt tokens are read in parallel and cost little time.</li>
+    <li>Halving the answer length almost halves latency; halving the prompt barely changes it.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why did shortening the answer cut latency so much more than prompt caching did?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Output tokens are written one at a time, so each costs a lot of time; prompt tokens are read in one parallel pass. Removing 90 output tokens saves far more time than skipping the prefill of 600 input tokens.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why did the answer cache serve only 154 of 500 requests?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The key is the exact question after normalising case and punctuation. Questions with an account number added are all different strings, so they never match. Removing such details before lookup, or a semantic cache, would raise the hit rate, with the risk of matching questions that only look alike.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "Our LLM feature costs too much. What do you do?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Measure cost per feature and per step from traces; remove waste (calls that are not needed, retries, oversized context); shorten outputs; use prompt caching with a stable prefix; cache answers to repeated questions; route easy requests to a smaller model or use a cascade; move offline work to batch APIs. Re-run the evaluation for each change and track cost per 1,000 requests as a gated metric.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Cost and latency are driven by calls, model choice and tokens, and each lever can be measured.</p>
+  <ul>
+    <li>Output tokens dominate both cost and latency; prompt tokens mostly add cost.</li>
+    <li>Levers: skip needless calls, shorter outputs, prompt caching, routing or cascades, answer caching, batch APIs.</li>
+    <li>Here they took cost from $3.39 to $0.52 per 1,000 requests and the median wait from 3.3 s to about 0.5 s.</li>
+    <li>Every optimisation can change quality, so each goes through the evaluation gate.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>deployment</strong>. Turning the service into an API with health checks, versions and safe rollouts.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

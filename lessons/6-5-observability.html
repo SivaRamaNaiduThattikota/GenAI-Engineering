@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>6.5 · Observability</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l6-5" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 6 · Advanced development</span></div>
+  <h1>6.5 Observability</h1>
+  <p>When a user says "the assistant gave a wrong answer" or "it is slow today", you need to see what the system did for that request: what was retrieved, what the model was sent, how long each step took, what it cost. This lesson builds a minimal tracer, instruments the Q&amp;A service with it, runs the whole test set, and reads the traces for latency, cost and a problem nobody had noticed.</p>
+  <div class="chips"><span class="chip">~40 min</span><span class="chip">Stage 6</span><span class="chip">1 real run</span><span class="chip">Python</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="what">
+  <h2><span class="n">1</span>Traces, logs and metrics</h2>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 166" role="img" aria-label="Traces, logs and metrics with what each tells you">
+      <rect x="0" y="8" width="110" height="42" rx="9" class="box a"/><text x="55.0" y="33.0" class="mid w">traces</text><text x="124" y="26" class="v" style="font-size:12px">one request as a tree of timed steps</text><text x="124" y="43" style="font-size:11.5px">which step was slow, what it saw</text>
+      <rect x="0" y="60" width="110" height="42" rx="9" class="box t"/><text x="55.0" y="85.0" class="mid w">logs</text><text x="124" y="78" class="v" style="font-size:12px">events with the trace id attached</text><text x="124" y="95" style="font-size:11.5px">what happened, in words</text>
+      <rect x="0" y="112" width="110" height="42" rx="9" class="box g"/><text x="55.0" y="137.0" class="mid w">metrics</text><text x="124" y="130" class="v" style="font-size:12px">numbers over time: p95, cost, errors</text><text x="124" y="147" style="font-size:11.5px">is it getting worse?</text>
+    </svg></div>
+    <figcaption>The three kinds of telemetry. Traces are the most useful for LLM systems, because one answer passes through several steps, each of which can fail or be slow.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> A <strong>trace</strong> records one request as a tree of <strong>spans</strong>: named, timed steps with attributes (inputs, outputs, tokens, cost, errors), each linked to its parent. <strong>Observability</strong> is being able to answer questions about a running system's behaviour from such telemetry, without adding new code first.</p></div></div>
+</section>
+
+<section class="sec" id="tracer">
+  <h2><span class="n">2</span>A tracer in 30 lines</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">tracing.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> contextvars
+<span class="tk-k">import</span> json
+<span class="tk-k">import</span> time
+<span class="tk-k">import</span> uuid
+<span class="tk-k">from</span> contextlib <span class="tk-k">import</span> contextmanager
+
+SPANS = []                                           <span class="tk-c"># finished spans; a real system sends them to a tracing backend</span>
+_current = contextvars.ContextVar(<span class="tk-s">"span"</span>, default=<span class="tk-k">None</span>)
+
+
+@contextmanager
+<span class="tk-k">def</span> <span class="tk-f">span</span>(name, **attrs):
+    <span class="tk-s">"""Time a piece of work and record it with its parent, so one request becomes a tree of spans."""</span>
+    parent = _current.get()
+    s = {<span class="tk-s">"trace"</span>: parent[<span class="tk-s">"trace"</span>] <span class="tk-k">if</span> parent <span class="tk-k">else</span> uuid.uuid4().hex[:<span class="tk-n">8</span>], <span class="tk-s">"id"</span>: uuid.uuid4().hex[:<span class="tk-n">6</span>],
+         <span class="tk-s">"parent"</span>: parent[<span class="tk-s">"id"</span>] <span class="tk-k">if</span> parent <span class="tk-k">else</span> <span class="tk-k">None</span>, <span class="tk-s">"name"</span>: name, <span class="tk-s">"attrs"</span>: <span class="tk-f">dict</span>(attrs), <span class="tk-s">"start"</span>: time.perf_counter()}
+    token = _current.set(s)
+    <span class="tk-k">try</span>:
+        <span class="tk-k">yield</span> s
+        s[<span class="tk-s">"status"</span>] = <span class="tk-s">"ok"</span>
+    <span class="tk-k">except</span> Exception <span class="tk-k">as</span> e:
+        s[<span class="tk-s">"status"</span>] = <span class="tk-s">f"</span><span class="tk-s">error: </span>{type(e).__name__}<span class="tk-s">"</span>
+        <span class="tk-k">raise</span>
+    <span class="tk-k">finally</span>:
+        s[<span class="tk-s">"ms"</span>] = <span class="tk-f">round</span>((time.perf_counter() - s[<span class="tk-s">"start"</span>]) * <span class="tk-n">1000</span>, <span class="tk-n">2</span>)
+        _current.reset(token)
+        SPANS.append(s)
+
+
+<span class="tk-k">def</span> <span class="tk-f">export</span>(path):
+    <span class="tk-k">with</span> <span class="tk-f">open</span>(path, <span class="tk-s">"w"</span>, encoding=<span class="tk-s">"utf-8"</span>) <span class="tk-k">as</span> f:
+        <span class="tk-k">for</span> s <span class="tk-k">in</span> SPANS:
+            f.write(json.dumps(s) + <span class="tk-s">"\n"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre></pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>@contextmanager def span(name, **attrs)</code></strong> makes <code>span</code> usable in a <code>with</code> statement: the code before <code>yield</code> runs at the start of the block, the code in <code>finally</code> at the end, even if the block raises.</li>
+    <li><strong><code>contextvars.ContextVar</code></strong> remembers the currently open span, so a span opened inside another automatically gets it as <code>parent</code> and shares its <code>trace</code> id. Context variables also work correctly with threads and async code.</li>
+    <li><strong>Each span records</strong> its trace id, its own id, its parent, its name, free-form attributes, its start time and its duration in milliseconds, and whether it ended with an error.</li>
+    <li><strong><code>export</code></strong> writes one JSON line per span. Real systems send spans to a backend instead; <strong>OpenTelemetry</strong> is the standard API, and tools such as Langfuse, LangSmith, Arize Phoenix or a general APM display LLM traces.</li>
+  </ul>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">3</span>Tracing the Q&amp;A service</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">observe.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 52 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> statistics
+<span class="tk-k">import</span> time
+
+<span class="tk-k">from</span> evalkit <span class="tk-k">import</span> CASES, make_qa
+<span class="tk-k">from</span> tracing <span class="tk-k">import</span> SPANS, export, span
+
+qa = make_qa()
+
+
+<span class="tk-k">def</span> <span class="tk-f">fake_model_call</span>(prompt_words):
+    <span class="tk-s">"""Stands in for the LLM call that writes the answer: real calls take time per input and output token."""</span>
+    time.sleep(<span class="tk-n">0.02</span> + <span class="tk-n">0.0004</span> * prompt_words)
+    <span class="tk-k">return</span> {<span class="tk-s">"tokens_in"</span>: prompt_words, <span class="tk-s">"tokens_out"</span>: <span class="tk-n">40</span>}
+
+
+<span class="tk-k">def</span> <span class="tk-f">handle</span>(question, user=<span class="tk-s">"customer"</span>):
+    <span class="tk-k">with</span> span(<span class="tk-s">"request"</span>, user=user, question=question[:<span class="tk-n">40</span>]) <span class="tk-k">as</span> root:
+        <span class="tk-k">with</span> span(<span class="tk-s">"retrieve"</span>) <span class="tk-k">as</span> s:
+            sources = qa.retrieve(question, user)
+            s[<span class="tk-s">"attrs"</span>][<span class="tk-s">"sources"</span>] = [c.id <span class="tk-k">for</span> c <span class="tk-k">in</span> sources]
+        <span class="tk-k">with</span> span(<span class="tk-s">"llm.answer"</span>, model=<span class="tk-s">"stand-in"</span>) <span class="tk-k">as</span> s:
+            usage = fake_model_call(<span class="tk-f">sum</span>(<span class="tk-f">len</span>(c.text.split()) <span class="tk-k">for</span> c <span class="tk-k">in</span> sources) + <span class="tk-n">60</span>)
+            s[<span class="tk-s">"attrs"</span>].update(usage, cost_usd=<span class="tk-f">round</span>((usage[<span class="tk-s">"tokens_in"</span>] * <span class="tk-n">2.5</span> + usage[<span class="tk-s">"tokens_out"</span>] * <span class="tk-n">10</span>) / <span class="tk-n">1e6</span>, <span class="tk-n">6</span>))
+            answer, _ = qa.ask(question, user)
+        <span class="tk-k">with</span> span(<span class="tk-s">"check"</span>) <span class="tk-k">as</span> s:
+            s[<span class="tk-s">"attrs"</span>][<span class="tk-s">"refused"</span>] = answer == <span class="tk-s">"I don't know."</span>
+        root[<span class="tk-s">"attrs"</span>][<span class="tk-s">"refused"</span>] = answer == <span class="tk-s">"I don't know."</span>
+    <span class="tk-k">return</span> answer
+
+
+<span class="tk-k">for</span> case <span class="tk-k">in</span> CASES:
+    handle(case[<span class="tk-s">"question"</span>])
+export(<span class="tk-s">"traces.jsonl"</span>)
+
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-f">len</span>(SPANS)}<span class="tk-s"> spans from </span>{<span class="tk-f">len</span>(CASES)}<span class="tk-s"> requests</span><span class="tk-s">"</span>)
+by_name = {}
+<span class="tk-k">for</span> s <span class="tk-k">in</span> SPANS:
+    by_name.setdefault(s[<span class="tk-s">"name"</span>], []).append(s[<span class="tk-s">"ms"</span>])
+total = statistics.median(by_name[<span class="tk-s">"request"</span>])
+<span class="tk-k">for</span> name, ms <span class="tk-k">in</span> by_name.items():
+    ms = <span class="tk-f">sorted</span>(ms)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name:<span class="tk-s">11s</span>}<span class="tk-s"> p50 </span>{statistics.median(ms):<span class="tk-s">7.2f</span>}<span class="tk-s"> ms   p95 </span>{ms[<span class="tk-f">int</span>(<span class="tk-n">0.95</span> * <span class="tk-f">len</span>(ms)) - <span class="tk-n">1</span>]:<span class="tk-s">7.2f</span>}<span class="tk-s"> ms</span><span class="tk-s">"</span>)
+costs = [s[<span class="tk-s">"attrs"</span>][<span class="tk-s">"cost_usd"</span>] <span class="tk-k">for</span> s <span class="tk-k">in</span> SPANS <span class="tk-k">if</span> s[<span class="tk-s">"name"</span>] == <span class="tk-s">"llm.answer"</span>]
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">cost per request: average $</span>{<span class="tk-f">sum</span>(costs) / <span class="tk-f">len</span>(costs):<span class="tk-s">.6f</span>}<span class="tk-s">; refused: </span>{<span class="tk-f">sum</span>(s[<span class="tk-s">'attrs'</span>][<span class="tk-s">'refused'</span>] <span class="tk-k">for</span> s <span class="tk-k">in</span> SPANS <span class="tk-k">if</span> s[<span class="tk-s">'name'</span>] == <span class="tk-s">'request'</span>)}<span class="tk-s"> of </span>{<span class="tk-f">len</span>(CASES)}<span class="tk-s">"</span>)
+empty = [s <span class="tk-k">for</span> s <span class="tk-k">in</span> SPANS <span class="tk-k">if</span> s[<span class="tk-s">"name"</span>] == <span class="tk-s">"retrieve"</span> <span class="tk-k">and</span> <span class="tk-k">not</span> s[<span class="tk-s">"attrs"</span>][<span class="tk-s">"sources"</span>]]
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">requests with no sources that still called the model: </span>{<span class="tk-f">len</span>(empty)}<span class="tk-s">"</span>)
+
+slow = <span class="tk-f">max</span>((s <span class="tk-k">for</span> s <span class="tk-k">in</span> SPANS <span class="tk-k">if</span> s[<span class="tk-s">"name"</span>] == <span class="tk-s">"request"</span>), key=<span class="tk-k">lambda</span> s: s[<span class="tk-s">"ms"</span>])
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\nslowest request, trace </span>{slow[<span class="tk-s">'trace'</span>]}<span class="tk-s"> (</span>{slow[<span class="tk-s">'ms'</span>]}<span class="tk-s"> ms): </span>{slow[<span class="tk-s">'attrs'</span>][<span class="tk-s">'question'</span>]!r}<span class="tk-s">"</span>)
+<span class="tk-k">for</span> s <span class="tk-k">in</span> SPANS:
+    <span class="tk-k">if</span> s[<span class="tk-s">"trace"</span>] == slow[<span class="tk-s">"trace"</span>] <span class="tk-k">and</span> s[<span class="tk-s">"parent"</span>]:
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{s[<span class="tk-s">'name'</span>]:<span class="tk-s">11s</span>}<span class="tk-s"> </span>{s[<span class="tk-s">'ms'</span>]:<span class="tk-s">7.2f</span>}<span class="tk-s"> ms  </span>{s[<span class="tk-s">'attrs'</span>]}<span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>136 spans from 34 requests
+retrieve    p50    0.19 ms   p95    0.42 ms
+llm.answer  p50   88.30 ms   p95   98.25 ms
+check       p50    0.00 ms   p95    0.00 ms
+request     p50   89.12 ms   p95   98.48 ms
+cost per request: average $0.000781; refused: 8 of 34
+requests with no sources that still called the model: 5
+
+slowest request, trace 56ff7bc2 (124.39 ms): 'How long are backups kept on all plans?'
+  retrieve       0.19 ms  {'sources': ['backups#0', 'backups#1', 'export#1']}
+  llm.answer   124.14 ms  {'model': 'stand-in', 'tokens_in': 170, 'tokens_out': 40, 'cost_usd': 0.000825}
+  check          0.00 ms  {'refused': False}</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>handle(question)</code></strong> wraps one request in a <code>request</code> span with three children: <code>retrieve</code> (recording which chunks were found), <code>llm.answer</code> (recording tokens and cost) and <code>check</code>.</li>
+    <li><strong><code>fake_model_call</code></strong> stands in for the model call that would write the answer in production: it sleeps for a time that grows with the prompt size, as real calls do. Everything else is the real service.</li>
+    <li><strong>Aggregation</strong>: spans are grouped by name and turned into p50 and p95 latency (lesson 3.7); costs are averaged.</li>
+    <li><strong>The slowest trace</strong> is found and printed as its tree of children with their attributes.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The model call is almost all of the latency;</strong> retrieval takes a fraction of a millisecond on this small index. Optimising retrieval would not make users wait less; the model call is where to look (lesson 6.6).</li>
+    <li><strong>Cost per request is visible</strong> from the token attributes, so cost per feature or per customer is a simple sum.</li>
+    <li><strong>The traces reveal a waste:</strong> 8 of 34 requests end in a refusal, and 5 of them had no sources at all, yet each still made a model call and paid for it. The fix is one line, skip the model when retrieval returns nothing, and it was found by reading the traces, not by guessing.</li>
+    <li><strong>The slowest request</strong> is printed as its span tree, so you can see at once which step took the time and what that step saw. In every run the time sits in <code>llm.answer</code>; which request is slowest changes from run to run, because of small timing noise.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Record for every LLM call: model and version, prompt version (lesson 3.2), input and output tokens, cost, latency, finish reason, retries, and ids of the retrieved sources. Log prompts and outputs only where policy allows, with personal data masked and access restricted. Attach the trace id to user feedback ("thumbs down"), so every complaint links to the exact request. Sample traces at high traffic, but keep all traces of errors and complaints.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Pick a request and see where its time went.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 170" role="img" aria-label="Waterfall view of single requests">
+      <text data-k="rn" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,30px);text-anchor:start;font-size:12px">request</text>
+      <rect data-k="rb" rx="5" class="box p" style="opacity:1;x:100px;y:16px;width:520.0px;height:20px"/>
+      <text data-k="n0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,66px);text-anchor:start;font-size:12px">retrieve</text>
+      <rect data-k="b0" rx="5" class="box t" style="opacity:1;x:100.1px;y:52px;width:2.2px;height:20px"/>
+      <text data-k="t0" x="0" y="0" style="opacity:1;transform:translate(640px,66px);text-anchor:end;font-size:11px">0.4 ms</text>
+      <text data-k="n1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,98px);text-anchor:start;font-size:12px">llm.answer</text>
+      <rect data-k="b1" rx="5" class="box o" style="opacity:1;x:102.4px;y:84px;width:517.4px;height:20px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(640px,98px);text-anchor:end;font-size:11px">99.3 ms</text>
+      <text data-k="n2" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,130px);text-anchor:start;font-size:12px">check</text>
+      <rect data-k="b2" rx="5" class="box t" style="opacity:1;x:620.0px;y:116px;width:2px;height:20px"/>
+      <text data-k="t2" x="0" y="0" style="opacity:1;transform:translate(640px,130px);text-anchor:end;font-size:11px">0.0 ms</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real spans from observe.py, drawn on one time axis per request.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["request 1","request 2","request 3","request 4","request 5","request 6"],"interval":1300,"start":0,"notes":["\"<b>How long are backups kept on the Team pl…<\/b>\" took 100 ms; answered.","\"<b>How many days of backups does Starter ke…<\/b>\" took 92 ms; answered.","\"<b>Can I use my own encryption keys?…<\/b>\" took 87 ms; answered.","\"<b>What happens to my current data when I r…<\/b>\" took 91 ms; answered.","\"<b>Who handles restores of very large proje…<\/b>\" took 89 ms; answered.","\"<b>Which regions can I choose?…<\/b>\" took 90 ms; answered."],"frames":[{"rn":{"tx":0,"ty":30,"t":"request","o":1,"c":"v"},"rb":{"x":100,"y":16,"w":520.0,"h":20,"o":1,"c":"box p"},"n0":{"tx":0,"ty":66,"t":"retrieve","o":1,"c":"v"},"b0":{"x":100.1,"y":52,"w":2.2,"h":20,"o":1,"c":"box t"},"t0":{"tx":640,"ty":66,"t":"0.4 ms","o":1,"c":""},"n1":{"tx":0,"ty":98,"t":"llm.answer","o":1,"c":"v"},"b1":{"x":102.4,"y":84,"w":517.4,"h":20,"o":1,"c":"box o"},"t1":{"tx":640,"ty":98,"t":"99.3 ms","o":1,"c":""},"n2":{"tx":0,"ty":130,"t":"check","o":1,"c":"v"},"b2":{"x":620.0,"y":116,"w":2,"h":20,"o":1,"c":"box t"},"t2":{"tx":640,"ty":130,"t":"0.0 ms","o":1,"c":""}},{"rn":{"tx":0,"ty":30,"t":"request","o":1,"c":"v"},"rb":{"x":100,"y":16,"w":476.8,"h":20,"o":1,"c":"box p"},"n0":{"tx":0,"ty":66,"t":"retrieve","o":1,"c":"v"},"b0":{"x":100.0,"y":52,"w":2,"h":20,"o":1,"c":"box t"},"t0":{"tx":640,"ty":66,"t":"0.3 ms","o":1,"c":""},"n1":{"tx":0,"ty":98,"t":"llm.answer","o":1,"c":"v"},"b1":{"x":101.6,"y":84,"w":475.0,"h":20,"o":1,"c":"box o"},"t1":{"tx":640,"ty":98,"t":"91.2 ms","o":1,"c":""},"n2":{"tx":0,"ty":130,"t":"check","o":1,"c":"v"},"b2":{"x":576.8,"y":116,"w":2,"h":20,"o":1,"c":"box t"},"t2":{"tx":640,"ty":130,"t":"0.0 ms","o":1,"c":""}},{"rn":{"tx":0,"ty":30,"t":"request","o":1,"c":"v"},"rb":{"x":100,"y":16,"w":452.0,"h":20,"o":1,"c":"box p"},"n0":{"tx":0,"ty":66,"t":"retrieve","o":1,"c":"v"},"b0":{"x":100.0,"y":52,"w":2,"h":20,"o":1,"c":"box t"},"t0":{"tx":640,"ty":66,"t":"0.2 ms","o":1,"c":""},"n1":{"tx":0,"ty":98,"t":"llm.answer","o":1,"c":"v"},"b1":{"x":101.0,"y":84,"w":450.9,"h":20,"o":1,"c":"box o"},"t1":{"tx":640,"ty":98,"t":"86.5 ms","o":1,"c":""},"n2":{"tx":0,"ty":130,"t":"check","o":1,"c":"v"},"b2":{"x":552.0,"y":116,"w":2,"h":20,"o":1,"c":"box t"},"t2":{"tx":640,"ty":130,"t":"0.0 ms","o":1,"c":""}},{"rn":{"tx":0,"ty":30,"t":"request","o":1,"c":"v"},"rb":{"x":100,"y":16,"w":473.2,"h":20,"o":1,"c":"box p"},"n0":{"tx":0,"ty":66,"t":"retrieve","o":1,"c":"v"},"b0":{"x":100.1,"y":52,"w":2,"h":20,"o":1,"c":"box t"},"t0":{"tx":640,"ty":66,"t":"0.2 ms","o":1,"c":""},"n1":{"tx":0,"ty":98,"t":"llm.answer","o":1,"c":"v"},"b1":{"x":101.4,"y":84,"w":471.5,"h":20,"o":1,"c":"box o"},"t1":{"tx":640,"ty":98,"t":"90.5 ms","o":1,"c":""},"n2":{"tx":0,"ty":130,"t":"check","o":1,"c":"v"},"b2":{"x":573.1,"y":116,"w":2,"h":20,"o":1,"c":"box t"},"t2":{"tx":640,"ty":130,"t":"0.0 ms","o":1,"c":""}},{"rn":{"tx":0,"ty":30,"t":"request","o":1,"c":"v"},"rb":{"x":100,"y":16,"w":464.0,"h":20,"o":1,"c":"box p"},"n0":{"tx":0,"ty":66,"t":"retrieve","o":1,"c":"v"},"b0":{"x":103.5,"y":52,"w":3.5,"h":20,"o":1,"c":"box t"},"t0":{"tx":640,"ty":66,"t":"0.7 ms","o":1,"c":""},"n1":{"tx":0,"ty":98,"t":"llm.answer","o":1,"c":"v"},"b1":{"x":107.1,"y":84,"w":456.6,"h":20,"o":1,"c":"box o"},"t1":{"tx":640,"ty":98,"t":"87.6 ms","o":1,"c":""},"n2":{"tx":0,"ty":130,"t":"check","o":1,"c":"v"},"b2":{"x":564.0,"y":116,"w":2,"h":20,"o":1,"c":"box t"},"t2":{"tx":640,"ty":130,"t":"0.0 ms","o":1,"c":""}},{"rn":{"tx":0,"ty":30,"t":"request","o":1,"c":"v"},"rb":{"x":100,"y":16,"w":470.3,"h":20,"o":1,"c":"box p"},"n0":{"tx":0,"ty":66,"t":"retrieve","o":1,"c":"v"},"b0":{"x":100.0,"y":52,"w":2,"h":20,"o":1,"c":"box t"},"t0":{"tx":640,"ty":66,"t":"0.3 ms","o":1,"c":""},"n1":{"tx":0,"ty":98,"t":"llm.answer","o":1,"c":"v"},"b1":{"x":101.5,"y":84,"w":468.6,"h":20,"o":1,"c":"box o"},"t1":{"tx":640,"ty":98,"t":"89.9 ms","o":1,"c":""},"n2":{"tx":0,"ty":130,"t":"check","o":1,"c":"v"},"b2":{"x":570.3,"y":116,"w":2,"h":20,"o":1,"c":"box t"},"t2":{"tx":640,"ty":130,"t":"0.0 ms","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>The model call is almost all of the time in every request; retrieval is a fraction of a millisecond here.</li>
+    <li>Requests with no sources still pay for a model call: a cost the traces make visible.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why is a trace more useful than separate log lines for an LLM request?</span><span class="chev"></span></summary>
+    <div class="ans"><p>One answer passes through retrieval, model calls, tools and checks. A trace links them under one id with timings and attributes, so you can see which step was slow, what the model was given, and where it went wrong, in one view.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">What did the traces reveal that the code review had not?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Requests where retrieval found no sources still made a paid model call. The attributes showed empty sources next to a full-price llm.answer span; skipping the call in that case saves money and time.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "What would you log for an LLM feature in production?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>A trace per request with spans for retrieval, each model call and each tool: model and prompt versions, tokens, cost, latency, finish reason, retries, retrieved source ids, errors, and user feedback linked by trace id. Prompts and outputs only under privacy rules, masked. Metrics on top: p50/p95 latency, error rate, cost per day and per feature, refusal rate.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Traces show what the system actually did for each request; metrics show the trend.</p>
+  <ul>
+    <li>Spans: named, timed, nested steps with attributes, linked by a trace id.</li>
+    <li>Record model, prompt version, tokens, cost, latency, sources and errors for every call.</li>
+    <li>Read traces to find where time and money go; they revealed paid model calls on refusals.</li>
+    <li>Link user feedback to trace ids; protect personal data in telemetry.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>cost and latency</strong>. Measured ways to make the same feature cheaper and faster.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

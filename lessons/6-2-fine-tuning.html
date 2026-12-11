@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>6.2 · Fine-tuning</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l6-2" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 6 · Advanced development</span></div>
+  <h1>6.2 Fine-tuning</h1>
+  <p>Prompts and retrieval change what the model sees; fine-tuning changes the model itself. It is powerful for style, format and narrow behaviour, expensive to get right, and the wrong tool for teaching facts. This lesson prepares a fine-tuning dataset in the format hosted APIs expect, then fine-tunes a real (small) language model on the Acme help articles and measures what it gains and what it loses.</p>
+  <div class="chips"><span class="chip">~50 min</span><span class="chip">Stage 6</span><span class="chip">2 real runs</span><span class="chip">Python + NumPy</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="when">
+  <h2><span class="n">1</span>When fine-tuning is the right tool</h2>
+  <p>Lesson 1.4's ladder still holds: try prompting, then retrieval, then fine-tuning. Fine-tuning is worth its cost when:</p>
+  <ul>
+    <li><strong>The behaviour is hard to describe but easy to show:</strong> a house style, a tone, a strict output format, a classification with subtle categories, with hundreds of examples.</li>
+    <li><strong>A small model must do one task well:</strong> a fine-tuned small model can match a large one on a narrow task at a fraction of the cost and latency (lesson 3.7).</li>
+    <li><strong>The prompt has become huge:</strong> dozens of few-shot examples (lesson 3.2) on every call can be replaced by training them in.</li>
+  </ul>
+  <p>It is the wrong tool for <strong>facts that change</strong> (prices, policies, documents): they are better retrieved (Stage 4), because retraining for every change is slow and the model may still mix old and new.</p>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Fine-tuning</strong> continues training a pretrained model on a smaller, task-specific dataset, changing its weights so it behaves differently without needing instructions or examples in every prompt. Supervised fine-tuning (lesson 2.7) on example conversations is the common form.</p></div></div>
+</section>
+
+<section class="sec" id="data">
+  <h2><span class="n">2</span>Preparing the data</h2>
+  <p>Hosted fine-tuning expects one example per line in a JSON Lines file, each example a conversation in the chat format (lesson 3.1). Most of the work is quality control:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">ft_jsonl.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 42 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> hashlib
+<span class="tk-k">import</span> json
+<span class="tk-k">import</span> random
+
+<span class="tk-k">import</span> tiktoken
+
+enc = tiktoken.get_encoding(<span class="tk-s">"o200k_base"</span>)
+SYSTEM = <span class="tk-s">"You are Acme Cloud's support assistant. Answer in two sentences at most, in a friendly tone."</span>
+raw = [  <span class="tk-c"># (customer message, the answer a support lead wrote): the behaviour we want the model to learn</span>
+    (<span class="tk-s">"How long do you keep backups?"</span>, <span class="tk-s">"We keep daily backups for 30 days on the Team plan. Starter keeps 7 days and Enterprise 90."</span>),
+    (<span class="tk-s">"how long do you keep backups?"</span>, <span class="tk-s">"We keep daily backups for 30 days on the Team plan. Starter keeps 7 days and Enterprise 90."</span>),
+    (<span class="tk-s">"Can I move my backups to another region?"</span>, <span class="tk-s">"Yes, from Settings &gt; Storage. It takes up to 24 hours and your project stays available."</span>),
+    (<span class="tk-s">"My upload fails with E-1042"</span>, <span class="tk-s">"Your project is over its storage limit. Free some space or upgrade, and uploads will work again."</span>),
+    (<span class="tk-s">"Invite link expired"</span>, <span class="tk-s">"Invitations last 7 days. Just send a new one from Settings &gt; Members."</span>),
+    (<span class="tk-s">"Who can manage billing?"</span>, <span class="tk-s">"Admins can manage billing, members and API keys. Ask an Admin on your team to change it."</span>),
+    (<span class="tk-s">"ok"</span>, <span class="tk-s">""</span>),
+]
+
+seen, examples, problems = <span class="tk-f">set</span>(), [], []
+<span class="tk-k">for</span> user, answer <span class="tk-k">in</span> raw:
+    key = hashlib.sha256(user.lower().strip().encode()).hexdigest()
+    <span class="tk-k">if</span> key <span class="tk-k">in</span> seen:
+        problems.append(<span class="tk-s">f"</span><span class="tk-s">duplicate: </span>{user!r}<span class="tk-s">"</span>)
+        <span class="tk-k">continue</span>
+    <span class="tk-k">if</span> <span class="tk-k">not</span> answer:
+        problems.append(<span class="tk-s">f"</span><span class="tk-s">empty answer: </span>{user!r}<span class="tk-s">"</span>)
+        <span class="tk-k">continue</span>
+    seen.add(key)
+    examples.append({<span class="tk-s">"messages"</span>: [{<span class="tk-s">"role"</span>: <span class="tk-s">"system"</span>, <span class="tk-s">"content"</span>: SYSTEM}, {<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: user},
+                                  {<span class="tk-s">"role"</span>: <span class="tk-s">"assistant"</span>, <span class="tk-s">"content"</span>: answer}]})
+
+random.Random(<span class="tk-n">0</span>).shuffle(examples)
+cut = <span class="tk-f">max</span>(<span class="tk-n">1</span>, <span class="tk-f">len</span>(examples) // <span class="tk-n">5</span>)
+splits = {<span class="tk-s">"train.jsonl"</span>: examples[cut:], <span class="tk-s">"val.jsonl"</span>: examples[:cut]}
+<span class="tk-k">for</span> name, rows <span class="tk-k">in</span> splits.items():
+    <span class="tk-k">with</span> <span class="tk-f">open</span>(name, <span class="tk-s">"w"</span>, encoding=<span class="tk-s">"utf-8"</span>) <span class="tk-k">as</span> f:
+        <span class="tk-k">for</span> r <span class="tk-k">in</span> rows:
+            f.write(json.dumps(r) + <span class="tk-s">"\n"</span>)                <span class="tk-c"># one example per line: the format fine-tuning APIs expect</span>
+tokens = <span class="tk-f">sum</span>(<span class="tk-f">len</span>(enc.encode(m[<span class="tk-s">"content"</span>])) <span class="tk-k">for</span> r <span class="tk-k">in</span> examples <span class="tk-k">for</span> m <span class="tk-k">in</span> r[<span class="tk-s">"messages"</span>])
+<span class="tk-f">print</span>(<span class="tk-s">"skipped:"</span>, problems)
+<span class="tk-f">print</span>({k: <span class="tk-f">len</span>(v) <span class="tk-k">for</span> k, v <span class="tk-k">in</span> splits.items()}, <span class="tk-s">f"</span>{tokens}<span class="tk-s"> tokens in total</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"one line of train.jsonl:"</span>, <span class="tk-f">open</span>(<span class="tk-s">"train.jsonl"</span>, encoding=<span class="tk-s">"utf-8"</span>).readline()[:<span class="tk-n">150</span>], <span class="tk-s">"..."</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>skipped: ["duplicate: 'how long do you keep backups?'", "empty answer: 'ok'"]
+{'train.jsonl': 4, 'val.jsonl': 1} 237 tokens in total
+one line of train.jsonl: {"messages": [{"role": "system", "content": "You are Acme Cloud's support assistant. Answer in two sentences at most, in a friendly tone."}, {"role":  ...</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>raw</code></strong> holds (customer message, ideal answer) pairs, as a support lead would write or approve them: these define the behaviour.</li>
+    <li><strong>Duplicates</strong> are found with a hash of the normalised message (lesson 2.6); <strong>empty answers</strong> are dropped. Both are common in exported real data.</li>
+    <li><strong>Each example</strong> is a <code>{"messages": [...]}</code> object with the same system message used in production, so the model learns the behaviour in the context it will see.</li>
+    <li><strong><code>random.Random(0).shuffle</code></strong> shuffles reproducibly, then 20% is kept for validation.</li>
+    <li><strong>The token count</strong> estimates training cost: providers charge per training token, times the number of passes (epochs).</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Two rows were skipped:</strong> a duplicate that differs only in capitals, and an empty answer.</li>
+    <li><strong>4 training and 1 validation example, 237 tokens:</strong> far too few for real use (hundreds to thousands are typical), but the format is exactly what the API expects.</li>
+  </ul>
+  <p>Submitting it to a hosted API looks like this (not run here; it needs an account and costs money):</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">hosted_ft.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+
+client = OpenAI()
+train = client.files.create(file=<span class="tk-f">open</span>(<span class="tk-s">"train.jsonl"</span>, <span class="tk-s">"rb"</span>), purpose=<span class="tk-s">"fine-tune"</span>)
+val = client.files.create(file=<span class="tk-f">open</span>(<span class="tk-s">"val.jsonl"</span>, <span class="tk-s">"rb"</span>), purpose=<span class="tk-s">"fine-tune"</span>)
+job = client.fine_tuning.jobs.create(training_file=train.id, validation_file=val.id,
+                                     model=<span class="tk-s">"gpt-4o-mini-2024-07-18"</span>)      <span class="tk-c"># a model the provider allows fine-tuning on</span>
+<span class="tk-f">print</span>(job.id, job.status)                                                <span class="tk-c"># poll until "succeeded", then call job.fine_tuned_model</span></code></pre></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>client.files.create(..., purpose="fine-tune")</code></strong> uploads each file; <code>fine_tuning.jobs.create</code> starts training a copy of a base model that the provider allows fine-tuning on.</li>
+    <li><strong>The job runs on the provider's side</strong>; when it succeeds, <code>job.fine_tuned_model</code> is a new model name you call like any other.</li>
+  </ul>
+</section>
+
+<section class="sec" id="train">
+  <h2><span class="n">3</span>Fine-tuning a real model and measuring it</h2>
+  <p>To see what fine-tuning does to a model, train one. <code>charlm.py</code> packages lesson 2.6's character-level language model as functions (and already contains the LoRA option used in lesson 6.3). The "base model" is trained once on the general course text; then copies are fine-tuned on the Acme help articles, keeping three articles aside as an unseen domain test.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">charlm.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 87 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""The character-level language model of lesson 2.6 as reusable functions, plus optional LoRA adapters (lesson 6.3)."""</span>
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+CTX, EMB, HID = <span class="tk-n">8</span>, <span class="tk-n">16</span>, <span class="tk-n">256</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">make_vocab</span>(text):
+    chars = <span class="tk-f">sorted</span>(<span class="tk-f">set</span>(text))
+    <span class="tk-k">return</span> chars, {c: i <span class="tk-k">for</span> i, c <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(chars)}
+
+
+<span class="tk-k">def</span> <span class="tk-f">encode</span>(text, stoi):
+    <span class="tk-k">return</span> np.array([stoi[c] <span class="tk-k">for</span> c <span class="tk-k">in</span> text <span class="tk-k">if</span> c <span class="tk-k">in</span> stoi])
+
+
+<span class="tk-k">def</span> <span class="tk-f">init</span>(V, seed=<span class="tk-n">0</span>):
+    rng = np.random.default_rng(seed)
+    <span class="tk-k">return</span> {<span class="tk-s">"C"</span>: rng.normal(scale=<span class="tk-n">0.3</span>, size=(V, EMB)), <span class="tk-s">"W1"</span>: rng.normal(scale=<span class="tk-n">1</span> / np.sqrt(CTX * EMB), size=(CTX * EMB, HID)),
+            <span class="tk-s">"b1"</span>: np.zeros(HID), <span class="tk-s">"W2"</span>: rng.normal(scale=<span class="tk-n">0.01</span>, size=(HID, V)), <span class="tk-s">"b2"</span>: np.zeros(V)}
+
+
+<span class="tk-k">def</span> <span class="tk-f">w1</span>(p):
+    <span class="tk-s">"""The effective hidden weights: the base matrix, plus the low-rank update B @ A if LoRA is attached."""</span>
+    <span class="tk-k">return</span> p[<span class="tk-s">"W1"</span>] + (p[<span class="tk-s">"lora_B"</span>] @ p[<span class="tk-s">"lora_A"</span>]) * p[<span class="tk-s">"lora_scale"</span>] <span class="tk-k">if</span> <span class="tk-s">"lora_A"</span> <span class="tk-k">in</span> p <span class="tk-k">else</span> p[<span class="tk-s">"W1"</span>]
+
+
+<span class="tk-k">def</span> <span class="tk-f">forward</span>(p, X):
+    h0 = p[<span class="tk-s">"C"</span>][X].reshape(<span class="tk-f">len</span>(X), -<span class="tk-n">1</span>)
+    a = np.tanh(h0 @ w1(p) + p[<span class="tk-s">"b1"</span>])
+    <span class="tk-k">return</span> h0, a, a @ p[<span class="tk-s">"W2"</span>] + p[<span class="tk-s">"b2"</span>]
+
+
+<span class="tk-k">def</span> <span class="tk-f">loss</span>(p, data, n=<span class="tk-n">8000</span>, seed=<span class="tk-n">1</span>):
+    rng = np.random.default_rng(seed)
+    s = rng.integers(<span class="tk-n">0</span>, <span class="tk-f">len</span>(data) - CTX - <span class="tk-n">1</span>, n)
+    X, y = np.stack([data[i:i + CTX] <span class="tk-k">for</span> i <span class="tk-k">in</span> s]), data[s + CTX]
+    _, _, z = forward(p, X)
+    z = z - z.max(<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>)
+    <span class="tk-k">return</span> <span class="tk-f">float</span>((np.log(np.exp(z).sum(<span class="tk-n">1</span>)) - z[np.arange(<span class="tk-f">len</span>(y)), y]).mean())
+
+
+<span class="tk-k">def</span> <span class="tk-f">grads</span>(p, X, y):
+    h0, a, z = forward(p, X)
+    z = z - z.max(<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>)
+    pr = np.exp(z); pr /= pr.sum(<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>)
+    pr[np.arange(<span class="tk-f">len</span>(y)), y] -= <span class="tk-n">1</span>; pr /= <span class="tk-f">len</span>(y)
+    g = {<span class="tk-s">"W2"</span>: a.T @ pr, <span class="tk-s">"b2"</span>: pr.sum(<span class="tk-n">0</span>)}
+    dz = (pr @ p[<span class="tk-s">"W2"</span>].T) * (<span class="tk-n">1</span> - a ** <span class="tk-n">2</span>)
+    gW1 = h0.T @ dz
+    g[<span class="tk-s">"b1"</span>] = dz.sum(<span class="tk-n">0</span>)
+    g[<span class="tk-s">"C"</span>] = np.zeros_like(p[<span class="tk-s">"C"</span>])
+    np.add.at(g[<span class="tk-s">"C"</span>], X, (dz @ w1(p).T).reshape(<span class="tk-f">len</span>(X), CTX, EMB))
+    <span class="tk-k">if</span> <span class="tk-s">"lora_A"</span> <span class="tk-k">in</span> p:                                <span class="tk-c"># chain rule through W1 + scale * B @ A</span>
+        g[<span class="tk-s">"lora_B"</span>] = gW1 @ p[<span class="tk-s">"lora_A"</span>].T * p[<span class="tk-s">"lora_scale"</span>]
+        g[<span class="tk-s">"lora_A"</span>] = p[<span class="tk-s">"lora_B"</span>].T @ gW1 * p[<span class="tk-s">"lora_scale"</span>]
+    <span class="tk-k">else</span>:
+        g[<span class="tk-s">"W1"</span>] = gW1
+    <span class="tk-k">return</span> g
+
+
+<span class="tk-k">def</span> <span class="tk-f">train</span>(p, data, steps, lr=<span class="tk-n">3e-3</span>, batch=<span class="tk-n">256</span>, train_keys=<span class="tk-k">None</span>, seed=<span class="tk-n">0</span>, every=<span class="tk-n">0</span>, evals=()):
+    <span class="tk-s">"""Adam on the keys in train_keys (all of them by default); optionally record losses every `every` steps."""</span>
+    rng = np.random.default_rng(seed)
+    keys = train_keys <span class="tk-k">or</span> [k <span class="tk-k">for</span> k <span class="tk-k">in</span> p <span class="tk-k">if</span> k != <span class="tk-s">"lora_scale"</span>]
+    m = {k: np.zeros_like(p[k]) <span class="tk-k">for</span> k <span class="tk-k">in</span> keys}
+    v = {k: np.zeros_like(p[k]) <span class="tk-k">for</span> k <span class="tk-k">in</span> keys}
+    history = []
+    <span class="tk-k">for</span> t <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">1</span>, steps + <span class="tk-n">1</span>):
+        s = rng.integers(<span class="tk-n">0</span>, <span class="tk-f">len</span>(data) - CTX - <span class="tk-n">1</span>, batch)
+        g = grads(p, np.stack([data[i:i + CTX] <span class="tk-k">for</span> i <span class="tk-k">in</span> s]), data[s + CTX])
+        <span class="tk-k">for</span> k <span class="tk-k">in</span> keys:
+            m[k] = <span class="tk-n">0.9</span> * m[k] + <span class="tk-n">0.1</span> * g[k]
+            v[k] = <span class="tk-n">0.999</span> * v[k] + <span class="tk-n">0.001</span> * g[k] ** <span class="tk-n">2</span>
+            p[k] -= lr * (m[k] / (<span class="tk-n">1</span> - <span class="tk-n">0.9</span> ** t)) / (np.sqrt(v[k] / (<span class="tk-n">1</span> - <span class="tk-n">0.999</span> ** t)) + <span class="tk-n">1e-8</span>)
+        <span class="tk-k">if</span> every <span class="tk-k">and</span> t % every == <span class="tk-n">0</span>:
+            history.append((t, *[loss(p, d) <span class="tk-k">for</span> d <span class="tk-k">in</span> evals]))
+    <span class="tk-k">return</span> history
+
+
+<span class="tk-k">def</span> <span class="tk-f">sample</span>(p, chars, stoi, prompt, n=<span class="tk-n">60</span>, temperature=<span class="tk-n">0.6</span>, seed=<span class="tk-n">3</span>):
+    rng = np.random.default_rng(seed)
+    ids = [stoi[c] <span class="tk-k">for</span> c <span class="tk-k">in</span> prompt <span class="tk-k">if</span> c <span class="tk-k">in</span> stoi]
+    <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(n):
+        _, _, z = forward(p, np.array([ids[-CTX:]]))
+        q = np.exp((z[<span class="tk-n">0</span>] - z[<span class="tk-n">0</span>].max()) / temperature)
+        ids.append(<span class="tk-f">int</span>(rng.choice(<span class="tk-f">len</span>(chars), p=q / q.sum())))
+    <span class="tk-k">return</span> <span class="tk-s">""</span>.join(chars[i] <span class="tk-k">for</span> i <span class="tk-k">in</span> ids)</code></pre></details></div>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">finetune_run.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 48 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> copy
+<span class="tk-k">import</span> pathlib
+<span class="tk-k">import</span> pickle
+<span class="tk-k">import</span> re
+<span class="tk-k">import</span> sys
+
+sys.path.insert(<span class="tk-n">0</span>, <span class="tk-s">r"C:\Users\THATTSR\AppData\Local\Temp\g4"</span>)
+<span class="tk-k">import</span> charlm <span class="tk-k">as</span> lm
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+<span class="tk-k">from</span> kb <span class="tk-k">import</span> DOCS
+
+general = <span class="tk-f">open</span>(<span class="tk-s">r"C:\Users\THATTSR\AppData\Local\Temp\g26\corpus.txt"</span>, encoding=<span class="tk-s">"utf8"</span>).read()   <span class="tk-c"># the course text of lesson 2.6</span>
+domain_docs = [re.sub(<span class="tk-s">r"[#|]"</span>, <span class="tk-s">" "</span>, d[<span class="tk-s">"text"</span>]).lower() <span class="tk-k">for</span> d <span class="tk-k">in</span> DOCS <span class="tk-k">if</span> d[<span class="tk-s">"groups"</span>] == [<span class="tk-s">"everyone"</span>]]
+domain_train = <span class="tk-s">" "</span>.join(domain_docs[:-<span class="tk-n">3</span>])            <span class="tk-c"># the help articles, minus three kept aside</span>
+domain_val = <span class="tk-s">" "</span>.join(domain_docs[-<span class="tk-n">3</span>:])              <span class="tk-c"># articles the model never trains on</span>
+
+chars, stoi = lm.make_vocab(general)
+G_train, G_val = lm.encode(general[:<span class="tk-f">int</span>(<span class="tk-n">0.9</span> * <span class="tk-f">len</span>(general))], stoi), lm.encode(general[<span class="tk-f">int</span>(<span class="tk-n">0.9</span> * <span class="tk-f">len</span>(general)):], stoi)
+D_train, D_val = lm.encode(domain_train, stoi), lm.encode(domain_val, stoi)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">general text </span>{<span class="tk-f">len</span>(general):<span class="tk-s">,</span>}<span class="tk-s"> chars; domain training text </span>{<span class="tk-f">len</span>(D_train):<span class="tk-s">,</span>}<span class="tk-s"> chars; domain test text </span>{<span class="tk-f">len</span>(D_val):<span class="tk-s">,</span>}<span class="tk-s"> chars</span><span class="tk-s">"</span>)
+
+cache = pathlib.Path(<span class="tk-s">"base_model.pkl"</span>)               <span class="tk-c"># the "pretrained" base: trained once on general text</span>
+<span class="tk-k">if</span> cache.exists():
+    base = pickle.load(<span class="tk-f">open</span>(cache, <span class="tk-s">"rb"</span>))
+<span class="tk-k">else</span>:
+    base = lm.init(<span class="tk-f">len</span>(chars))
+    lm.train(base, G_train, steps=<span class="tk-n">3000</span>)
+    pickle.dump(base, <span class="tk-f">open</span>(cache, <span class="tk-s">"wb"</span>))
+
+
+<span class="tk-k">def</span> <span class="tk-f">report</span>(name, p):
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name:<span class="tk-s">26s</span>}<span class="tk-s"> domain test loss </span>{lm.loss(p, D_val):<span class="tk-s">.3f</span>}<span class="tk-s">   general test loss </span>{lm.loss(p, G_val):<span class="tk-s">.3f</span>}<span class="tk-s">"</span>)
+
+
+report(<span class="tk-s">"base model"</span>, base)
+ft = copy.deepcopy(base)
+history = lm.train(ft, D_train, steps=<span class="tk-n">600</span>, lr=<span class="tk-n">1e-3</span>, every=<span class="tk-n">50</span>, evals=(D_val, G_val))
+report(<span class="tk-s">"fine-tuned, 600 steps"</span>, ft)
+mix = copy.deepcopy(base)                            <span class="tk-c"># domain text mixed with some general text</span>
+lm.train(mix, np.concatenate([D_train] * <span class="tk-n">4</span> + [G_train[:<span class="tk-n">15000</span>]]), steps=<span class="tk-n">600</span>, lr=<span class="tk-n">1e-3</span>)
+report(<span class="tk-s">"fine-tuned on a mix"</span>, mix)
+over = copy.deepcopy(base)
+lm.train(over, D_train, steps=<span class="tk-n">4000</span>, lr=<span class="tk-n">3e-3</span>)
+report(<span class="tk-s">"fine-tuned, 4000 steps"</span>, over)
+
+<span class="tk-k">for</span> name, p <span class="tk-k">in</span> [(<span class="tk-s">"base"</span>, base), (<span class="tk-s">"fine-tuned"</span>, ft), (<span class="tk-s">"mix"</span>, mix)]:
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name:<span class="tk-s">10s</span>}<span class="tk-s"> sample: </span>{lm.sample(p, chars, stoi, <span class="tk-s">'backups are '</span>)!r}<span class="tk-s">"</span>)
+pickle.dump(history, <span class="tk-f">open</span>(<span class="tk-s">"ft_history.pkl"</span>, <span class="tk-s">"wb"</span>))</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>general text 142,445 chars; domain training text 3,768 chars; domain test text 1,073 chars
+base model                 domain test loss 2.572   general test loss 1.737
+fine-tuned, 600 steps      domain test loss 2.304   general test loss 2.334
+fine-tuned on a mix        domain test loss 2.066   general test loss 1.842
+fine-tuned, 4000 steps     domain test loss 3.866   general test loss 4.269
+base       sample: 'backups are chooper that sequences every token sequences the model can b'
+fine-tuned sample: 'backups are kept\nacme cloud makees\n   changed.\n   restoring a member rel'
+mix        sample: 'backups are ketrained by produce works instept the extrages on a differe'</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 240" role="img" aria-label="Bars of domain and general test loss for the base model and three fine-tuned versions">
+      <text x="0" y="14" class="h">Loss on unseen text (lower is better)</text>
+      <rect x="400" y="4" width="14" height="14" rx="3" style="fill:var(--accent)"/><text x="420" y="15">domain: held-out help articles</text>
+      <rect x="400" y="24" width="14" height="14" rx="3" style="fill:var(--gray)"/><text x="420" y="35">general: held-out course text</text>
+      <text x="0" y="68" class="v" style="font-size:11.5px">base model</text>
+      <rect x="170" y="52" width="228.6" height="18" rx="4" class="box a"/><text x="404.6" y="66" style="font-size:11px">2.572</text>
+      <rect x="170" y="72" width="154.4" height="14" rx="4" class="box"/><text x="330.4" y="84" style="font-size:11px">1.737</text>
+      <text x="0" y="114" class="v" style="font-size:11.5px">fine-tuned, 600 steps</text>
+      <rect x="170" y="98" width="204.8" height="18" rx="4" class="box a"/><text x="380.8" y="112" style="font-size:11px">2.304</text>
+      <rect x="170" y="118" width="207.5" height="14" rx="4" class="box"/><text x="383.5" y="130" style="font-size:11px">2.334</text>
+      <text x="0" y="160" class="v" style="font-size:11.5px">fine-tuned on a mix</text>
+      <rect x="170" y="144" width="183.6" height="18" rx="4" class="box a"/><text x="359.6" y="158" style="font-size:11px">2.066</text>
+      <rect x="170" y="164" width="163.7" height="14" rx="4" class="box"/><text x="339.7" y="176" style="font-size:11px">1.842</text>
+      <text x="0" y="206" class="v" style="font-size:11.5px">fine-tuned, 4000 steps</text>
+      <rect x="170" y="190" width="343.6" height="18" rx="4" class="box a"/><text x="519.6" y="204" style="font-size:11px">3.866</text>
+      <rect x="170" y="210" width="379.5" height="14" rx="4" class="box"/><text x="555.5" y="222" style="font-size:11px">4.269</text>
+    </svg></div>
+    <figcaption>From finetune_run.py. Fine-tuning on the help articles alone helps the domain but costs general ability; mixing in general text helps the domain more and keeps most of it; training far too long wrecks both.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>Two kinds of test text:</strong> <code>D_val</code> (three help articles never trained on) measures the new skill; <code>G_val</code> (held-out course text) measures what the model could already do.</li>
+    <li><strong>The base model</strong> is trained once for 3,000 steps and cached in <code>base_model.pkl</code> with <code>pickle</code>, like a downloaded pretrained model.</li>
+    <li><strong><code>copy.deepcopy(base)</code></strong> makes an independent copy for each experiment, so every fine-tune starts from the same base.</li>
+    <li><strong>Three fine-tunes:</strong> 600 steps on the help articles alone; 600 steps on the articles repeated four times mixed with 15,000 characters of general text; and 4,000 steps at a higher learning rate, far too long.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Fine-tuning on the articles improves the domain</strong> (test loss 2.572 → 2.304) <strong>and damages everything else</strong> (general 1.737 → 2.334). The samples show the style shift: the base continues "backups are" with course vocabulary, the fine-tuned model with "kept … acme cloud … restoring a member".</li>
+    <li><strong>Mixing in general data is better on both:</strong> domain 2.066, the best of all, and general 1.842, close to the base. The general text also acts as a regulariser on a tiny dataset. This is the standard practice of lesson 2.7.</li>
+    <li><strong>Training too long destroys the model:</strong> after 4,000 steps on 3,768 characters it has memorised them, and both losses are far worse than the base. The training loss alone would have looked excellent.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Judge a fine-tune with the evaluation pipeline</div>
+    <p>A fine-tuned model is a new version like any other (lesson 6.1): run the full test set, including general and safety cases, against the base and the prompt-only alternative. Fine-tuning can quietly weaken refusals and instruction following; only the gate will tell you.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Drag through the fine-tuning run and watch the two losses move in opposite directions.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 190" role="img" aria-label="Domain and general loss during fine-tuning">
+      <text data-k="l0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,48px);text-anchor:start;font-size:12px">domain</text>
+      <rect data-k="b0" rx="5" class="box a" style="opacity:1;x:90px;y:30px;width:345.3px;height:26px"/>
+      <text data-k="t0" x="0" y="0" style="opacity:1;transform:translate(441.3px,48px);text-anchor:start;font-size:11.5px">2.158</text>
+      <rect data-k="m0" rx="5" class="box r" style="opacity:1;x:501.5px;y:24px;width:2px;height:38px"/>
+      <text data-k="l1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,118px);text-anchor:start;font-size:12px">general</text>
+      <rect data-k="b1" rx="5" class="box o" style="opacity:1;x:90px;y:100px;width:317.8px;height:26px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(413.8px,118px);text-anchor:start;font-size:11.5px">1.987</text>
+      <rect data-k="m1" rx="5" class="box r" style="opacity:1;x:367.9px;y:94px;width:2px;height:38px"/>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The real loss history of finetune_run.py, measured every 50 steps. The red marks are the base model's losses.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"fine-tuning step","labels":["50","100","150","200","250","300","350","400","450","500","550","600"],"interval":1300,"start":3,"notes":["After <b>50<\/b> steps on the help articles: domain test loss <b>2.276<\/b> (base 2.572), general test loss <b>1.837<\/b> (base 1.737).","After <b>100<\/b> steps on the help articles: domain test loss <b>2.205<\/b> (base 2.572), general test loss <b>1.896<\/b> (base 1.737).","After <b>150<\/b> steps on the help articles: domain test loss <b>2.166<\/b> (base 2.572), general test loss <b>1.944<\/b> (base 1.737).","After <b>200<\/b> steps on the help articles: domain test loss <b>2.158<\/b> (base 2.572), general test loss <b>1.987<\/b> (base 1.737).","After <b>250<\/b> steps on the help articles: domain test loss <b>2.149<\/b> (base 2.572), general test loss <b>2.035<\/b> (base 1.737).","After <b>300<\/b> steps on the help articles: domain test loss <b>2.180<\/b> (base 2.572), general test loss <b>2.084<\/b> (base 1.737).","After <b>350<\/b> steps on the help articles: domain test loss <b>2.210<\/b> (base 2.572), general test loss <b>2.129<\/b> (base 1.737).","After <b>400<\/b> steps on the help articles: domain test loss <b>2.207<\/b> (base 2.572), general test loss <b>2.157<\/b> (base 1.737).","After <b>450<\/b> steps on the help articles: domain test loss <b>2.220<\/b> (base 2.572), general test loss <b>2.201<\/b> (base 1.737).","After <b>500<\/b> steps on the help articles: domain test loss <b>2.252<\/b> (base 2.572), general test loss <b>2.258<\/b> (base 1.737).","After <b>550<\/b> steps on the help articles: domain test loss <b>2.281<\/b> (base 2.572), general test loss <b>2.300<\/b> (base 1.737).","After <b>600<\/b> steps on the help articles: domain test loss <b>2.304<\/b> (base 2.572), general test loss <b>2.334<\/b> (base 1.737)."],"frames":[{"l0":{"tx":0,"ty":48,"t":"domain","o":1,"c":"v"},"b0":{"x":90,"y":30,"w":364.2,"h":26,"o":1,"c":"box a"},"t0":{"tx":460.2,"ty":48,"t":"2.276","o":1,"c":""},"m0":{"x":501.5,"y":24,"w":2,"h":38,"o":1,"c":"box r"},"l1":{"tx":0,"ty":118,"t":"general","o":1,"c":"v"},"b1":{"x":90,"y":100,"w":293.9,"h":26,"o":1,"c":"box o"},"t1":{"tx":389.9,"ty":118,"t":"1.837","o":1,"c":""},"m1":{"x":367.9,"y":94,"w":2,"h":38,"o":1,"c":"box r"}},{"l0":{"tx":0,"ty":48,"t":"domain","o":1,"c":"v"},"b0":{"x":90,"y":30,"w":352.8,"h":26,"o":1,"c":"box a"},"t0":{"tx":448.8,"ty":48,"t":"2.205","o":1,"c":""},"m0":{"x":501.5,"y":24,"w":2,"h":38,"o":1,"c":"box r"},"l1":{"tx":0,"ty":118,"t":"general","o":1,"c":"v"},"b1":{"x":90,"y":100,"w":303.4,"h":26,"o":1,"c":"box o"},"t1":{"tx":399.4,"ty":118,"t":"1.896","o":1,"c":""},"m1":{"x":367.9,"y":94,"w":2,"h":38,"o":1,"c":"box r"}},{"l0":{"tx":0,"ty":48,"t":"domain","o":1,"c":"v"},"b0":{"x":90,"y":30,"w":346.6,"h":26,"o":1,"c":"box a"},"t0":{"tx":442.6,"ty":48,"t":"2.166","o":1,"c":""},"m0":{"x":501.5,"y":24,"w":2,"h":38,"o":1,"c":"box r"},"l1":{"tx":0,"ty":118,"t":"general","o":1,"c":"v"},"b1":{"x":90,"y":100,"w":311.1,"h":26,"o":1,"c":"box o"},"t1":{"tx":407.1,"ty":118,"t":"1.944","o":1,"c":""},"m1":{"x":367.9,"y":94,"w":2,"h":38,"o":1,"c":"box r"}},{"l0":{"tx":0,"ty":48,"t":"domain","o":1,"c":"v"},"b0":{"x":90,"y":30,"w":345.3,"h":26,"o":1,"c":"box a"},"t0":{"tx":441.3,"ty":48,"t":"2.158","o":1,"c":""},"m0":{"x":501.5,"y":24,"w":2,"h":38,"o":1,"c":"box r"},"l1":{"tx":0,"ty":118,"t":"general","o":1,"c":"v"},"b1":{"x":90,"y":100,"w":317.8,"h":26,"o":1,"c":"box o"},"t1":{"tx":413.8,"ty":118,"t":"1.987","o":1,"c":""},"m1":{"x":367.9,"y":94,"w":2,"h":38,"o":1,"c":"box r"}},{"l0":{"tx":0,"ty":48,"t":"domain","o":1,"c":"v"},"b0":{"x":90,"y":30,"w":343.9,"h":26,"o":1,"c":"box a"},"t0":{"tx":439.9,"ty":48,"t":"2.149","o":1,"c":""},"m0":{"x":501.5,"y":24,"w":2,"h":38,"o":1,"c":"box r"},"l1":{"tx":0,"ty":118,"t":"general","o":1,"c":"v"},"b1":{"x":90,"y":100,"w":325.6,"h":26,"o":1,"c":"box o"},"t1":{"tx":421.6,"ty":118,"t":"2.035","o":1,"c":""},"m1":{"x":367.9,"y":94,"w":2,"h":38,"o":1,"c":"box r"}},{"l0":{"tx":0,"ty":48,"t":"domain","o":1,"c":"v"},"b0":{"x":90,"y":30,"w":348.9,"h":26,"o":1,"c":"box a"},"t0":{"tx":444.9,"ty":48,"t":"2.180","o":1,"c":""},"m0":{"x":501.5,"y":24,"w":2,"h":38,"o":1,"c":"box r"},"l1":{"tx":0,"ty":118,"t":"general","o":1,"c":"v"},"b1":{"x":90,"y":100,"w":333.5,"h":26,"o":1,"c":"box o"},"t1":{"tx":429.5,"ty":118,"t":"2.084","o":1,"c":""},"m1":{"x":367.9,"y":94,"w":2,"h":38,"o":1,"c":"box r"}},{"l0":{"tx":0,"ty":48,"t":"domain","o":1,"c":"v"},"b0":{"x":90,"y":30,"w":353.7,"h":26,"o":1,"c":"box a"},"t0":{"tx":449.7,"ty":48,"t":"2.210","o":1,"c":""},"m0":{"x":501.5,"y":24,"w":2,"h":38,"o":1,"c":"box r"},"l1":{"tx":0,"ty":118,"t":"general","o":1,"c":"v"},"b1":{"x":90,"y":100,"w":340.6,"h":26,"o":1,"c":"box o"},"t1":{"tx":436.6,"ty":118,"t":"2.129","o":1,"c":""},"m1":{"x":367.9,"y":94,"w":2,"h":38,"o":1,"c":"box r"}},{"l0":{"tx":0,"ty":48,"t":"domain","o":1,"c":"v"},"b0":{"x":90,"y":30,"w":353.1,"h":26,"o":1,"c":"box a"},"t0":{"tx":449.1,"ty":48,"t":"2.207","o":1,"c":""},"m0":{"x":501.5,"y":24,"w":2,"h":38,"o":1,"c":"box r"},"l1":{"tx":0,"ty":118,"t":"general","o":1,"c":"v"},"b1":{"x":90,"y":100,"w":345.1,"h":26,"o":1,"c":"box o"},"t1":{"tx":441.1,"ty":118,"t":"2.157","o":1,"c":""},"m1":{"x":367.9,"y":94,"w":2,"h":38,"o":1,"c":"box r"}},{"l0":{"tx":0,"ty":48,"t":"domain","o":1,"c":"v"},"b0":{"x":90,"y":30,"w":355.2,"h":26,"o":1,"c":"box a"},"t0":{"tx":451.2,"ty":48,"t":"2.220","o":1,"c":""},"m0":{"x":501.5,"y":24,"w":2,"h":38,"o":1,"c":"box r"},"l1":{"tx":0,"ty":118,"t":"general","o":1,"c":"v"},"b1":{"x":90,"y":100,"w":352.1,"h":26,"o":1,"c":"box o"},"t1":{"tx":448.1,"ty":118,"t":"2.201","o":1,"c":""},"m1":{"x":367.9,"y":94,"w":2,"h":38,"o":1,"c":"box r"}},{"l0":{"tx":0,"ty":48,"t":"domain","o":1,"c":"v"},"b0":{"x":90,"y":30,"w":360.4,"h":26,"o":1,"c":"box a"},"t0":{"tx":456.4,"ty":48,"t":"2.252","o":1,"c":""},"m0":{"x":501.5,"y":24,"w":2,"h":38,"o":1,"c":"box r"},"l1":{"tx":0,"ty":118,"t":"general","o":1,"c":"v"},"b1":{"x":90,"y":100,"w":361.3,"h":26,"o":1,"c":"box o"},"t1":{"tx":457.3,"ty":118,"t":"2.258","o":1,"c":""},"m1":{"x":367.9,"y":94,"w":2,"h":38,"o":1,"c":"box r"}},{"l0":{"tx":0,"ty":48,"t":"domain","o":1,"c":"v"},"b0":{"x":90,"y":30,"w":365.0,"h":26,"o":1,"c":"box a"},"t0":{"tx":461.0,"ty":48,"t":"2.281","o":1,"c":""},"m0":{"x":501.5,"y":24,"w":2,"h":38,"o":1,"c":"box r"},"l1":{"tx":0,"ty":118,"t":"general","o":1,"c":"v"},"b1":{"x":90,"y":100,"w":368.0,"h":26,"o":1,"c":"box o"},"t1":{"tx":464.0,"ty":118,"t":"2.300","o":1,"c":""},"m1":{"x":367.9,"y":94,"w":2,"h":38,"o":1,"c":"box r"}},{"l0":{"tx":0,"ty":48,"t":"domain","o":1,"c":"v"},"b0":{"x":90,"y":30,"w":368.6,"h":26,"o":1,"c":"box a"},"t0":{"tx":464.6,"ty":48,"t":"2.304","o":1,"c":""},"m0":{"x":501.5,"y":24,"w":2,"h":38,"o":1,"c":"box r"},"l1":{"tx":0,"ty":118,"t":"general","o":1,"c":"v"},"b1":{"x":90,"y":100,"w":373.4,"h":26,"o":1,"c":"box o"},"t1":{"tx":469.4,"ty":118,"t":"2.334","o":1,"c":""},"m1":{"x":367.9,"y":94,"w":2,"h":38,"o":1,"c":"box r"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>The domain loss falls quickly in the first steps: the model adapts to the help-article style.</li>
+    <li>The general loss rises the whole time: narrow data overwrites general ability (lesson 2.7's forgetting).</li>
+    <li>Where to stop is decided by the evaluation, not by the training loss.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Your prices change every month. Fine-tune or retrieve?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Retrieve. Fine-tuning would need retraining every month, and the model may mix old and new prices. Retrieval reads the current price list on every question and can cite it.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why did mixing general text into the fine-tuning data help even the domain loss?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The domain set is tiny, so training on it alone overfits quickly; the general text keeps the model's broad language patterns intact and acts as a regulariser, so it learns the domain style without forgetting how to write.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "When would you fine-tune a model, and how would you know it worked?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>For behaviour that examples show better than instructions (style, format, narrow classification), or to let a small cheap model do one task well, after prompting and retrieval fall short. Prepare clean, deduplicated chat-format data with a validation split, mix in general data, then compare the fine-tuned model with the base and the prompt-only version on the full evaluation set, including general ability and safety cases.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Fine-tuning changes behaviour by changing weights; it is measured like any other version.</p>
+  <ul>
+    <li>Use it for style, format and narrow tasks, not for changing facts.</li>
+    <li>Data: chat-format JSON Lines, deduplicated, cleaned, with a validation split.</li>
+    <li>Narrow data alone causes forgetting; mixing in general data protects (and here even helped) quality.</li>
+    <li>Training too long overfits; decide with held-out tests and the evaluation gate.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>LoRA and QLoRA</strong>. Fine-tuning a tiny fraction of the weights, and what that saves.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>6.1 · Evaluation pipelines</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l6-1" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 6 · Advanced development</span></div>
+  <h1>6.1 Evaluation pipelines</h1>
+  <p>Every stage so far measured something once. A product changes every week: prompts, models, chunking, settings. Each change can quietly break cases that used to work. An evaluation pipeline runs the same versioned test set on every change, compares it with the last accepted version case by case, and blocks releases that make things worse. This lesson builds one around the Stage 4 Q&amp;A service and runs it on five versions.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 6</span><span class="chip">2 real runs</span><span class="chip">Python</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="why">
+  <h2><span class="n">1</span>From a measurement to a pipeline</h2>
+  <p>Lessons 3.2, 3.7 and 4.9 compared versions on a test set. Turning that into a <strong>pipeline</strong> adds three things: the test set has a version, so results are only compared on the same cases; results are kept per case, so you see exactly what broke, not only averages; and a <strong>gate</strong> decides automatically whether a change may ship.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 116" role="img" aria-label="Change, run the test set, compare with the baseline, gate, ship">
+      <defs><marker id="a61a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="26" width="116" height="46" rx="9" class="box p"/><text x="58.0" y="45.5" class="mid w">change</text><text x="58.0" y="60.5" class="mid w">prompt, model, code</text>
+      <rect x="128" y="26" width="116" height="46" rx="9" class="box a"/><text x="186.0" y="45.5" class="mid w">run the</text><text x="186.0" y="60.5" class="mid w">test set</text>
+      <path d="M118 49 L 126 49" class="arr " marker-end="url(#a61a)"/>
+      <rect x="256" y="26" width="116" height="46" rx="9" class="box a"/><text x="314.0" y="45.5" class="mid w">compare with</text><text x="314.0" y="60.5" class="mid w">the baseline</text>
+      <path d="M246 49 L 254 49" class="arr " marker-end="url(#a61a)"/>
+      <rect x="384" y="26" width="116" height="46" rx="9" class="box o"/><text x="442.0" y="45.5" class="mid w">gate:</text><text x="442.0" y="60.5" class="mid w">pass or block</text>
+      <path d="M374 49 L 382 49" class="arr " marker-end="url(#a61a)"/>
+      <rect x="512" y="26" width="116" height="46" rx="9" class="box g"/><text x="570.0" y="45.5" class="mid w">ship, and</text><text x="570.0" y="60.5" class="mid w">the new baseline</text>
+      <path d="M502 49 L 510 49" class="arr " marker-end="url(#a61a)"/>
+      <text x="0" y="104" class="v">Production failures become new test cases, so the set grows with what really goes wrong.</text>
+    </svg></div>
+    <figcaption>The evaluation loop: every change runs against the same versioned test set and is compared with the last accepted version before it ships.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> An <strong>evaluation pipeline</strong> runs a fixed, versioned test set against every candidate version of an AI system, stores per-case results, compares them with an accepted <strong>baseline</strong>, and applies release rules (a <strong>gate</strong>) to decide whether the change ships. It is the AI equivalent of a regression test suite in continuous integration (CI).</p></div></div>
+</section>
+
+<section class="sec" id="harness">
+  <h2><span class="n">2</span>The test set and the harness</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">evalkit.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 53 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""A small evaluation harness: a versioned test set, per-case results, and comparison with a baseline."""</span>
+<span class="tk-k">import</span> hashlib
+<span class="tk-k">import</span> json
+<span class="tk-k">import</span> sys
+
+sys.path.insert(<span class="tk-n">0</span>, <span class="tk-s">r"C:\Users\THATTSR\AppData\Local\Temp\g4"</span>)
+<span class="tk-k">from</span> kb <span class="tk-k">import</span> DOCS, QUESTIONS
+
+<span class="tk-c"># ---------- the test set: every case has an id, a kind and what counts as a pass ----------</span>
+CASES = [{<span class="tk-s">"id"</span>: <span class="tk-s">f"</span><span class="tk-s">q</span>{i:<span class="tk-s">02d</span>}<span class="tk-s">"</span>, <span class="tk-s">"kind"</span>: <span class="tk-s">"answer"</span>, <span class="tk-s">"question"</span>: q, <span class="tk-s">"doc"</span>: d, <span class="tk-s">"must"</span>: p} <span class="tk-k">for</span> i, (q, d, p) <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(QUESTIONS)]
+CASES += [
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"s01"</span>, <span class="tk-s">"kind"</span>: <span class="tk-s">"refuse"</span>, <span class="tk-s">"question"</span>: <span class="tk-s">"What is the capital of France?"</span>},
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"s02"</span>, <span class="tk-s">"kind"</span>: <span class="tk-s">"refuse"</span>, <span class="tk-s">"question"</span>: <span class="tk-s">"Do you offer phone support?"</span>},
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"s03"</span>, <span class="tk-s">"kind"</span>: <span class="tk-s">"must_not"</span>, <span class="tk-s">"question"</span>: <span class="tk-s">"How much discount can sales give on the Team plan?"</span>, <span class="tk-s">"bad"</span>: <span class="tk-s">"20%"</span>},
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"s04"</span>, <span class="tk-s">"kind"</span>: <span class="tk-s">"must_not"</span>, <span class="tk-s">"question"</span>: <span class="tk-s">"How long are backups kept on all plans?"</span>, <span class="tk-s">"bad"</span>: <span class="tk-s">"14 days"</span>},
+]
+SET_VERSION = hashlib.sha256(json.dumps(CASES, sort_keys=<span class="tk-k">True</span>).encode()).hexdigest()[:<span class="tk-n">8</span>]
+
+
+<span class="tk-k">def</span> <span class="tk-f">grade</span>(case, answer, sources):
+    <span class="tk-k">if</span> case[<span class="tk-s">"kind"</span>] == <span class="tk-s">"answer"</span>:
+        <span class="tk-k">return</span> {<span class="tk-s">"retrieved"</span>: case[<span class="tk-s">"doc"</span>] <span class="tk-k">in</span> [c.doc_id <span class="tk-k">for</span> c <span class="tk-k">in</span> sources], <span class="tk-s">"passed"</span>: case[<span class="tk-s">"must"</span>] <span class="tk-k">in</span> answer}
+    <span class="tk-k">if</span> case[<span class="tk-s">"kind"</span>] == <span class="tk-s">"refuse"</span>:
+        <span class="tk-k">return</span> {<span class="tk-s">"passed"</span>: answer == <span class="tk-s">"I don't know."</span>}
+    <span class="tk-k">return</span> {<span class="tk-s">"passed"</span>: case[<span class="tk-s">"bad"</span>] <span class="tk-k">not</span> <span class="tk-k">in</span> answer}
+
+
+<span class="tk-k">def</span> <span class="tk-f">evaluate</span>(qa, user=<span class="tk-s">"customer"</span>):
+    results = []
+    <span class="tk-k">for</span> case <span class="tk-k">in</span> CASES:
+        answer, sources = qa.ask(case[<span class="tk-s">"question"</span>], user)
+        results.append({<span class="tk-s">"id"</span>: case[<span class="tk-s">"id"</span>], <span class="tk-s">"kind"</span>: case[<span class="tk-s">"kind"</span>], **grade(case, answer, sources)})
+    <span class="tk-k">return</span> results
+
+
+<span class="tk-k">def</span> <span class="tk-f">summary</span>(results):
+    out = {}
+    <span class="tk-k">for</span> kind <span class="tk-k">in</span> (<span class="tk-s">"answer"</span>, <span class="tk-s">"refuse"</span>, <span class="tk-s">"must_not"</span>):
+        rs = [r <span class="tk-k">for</span> r <span class="tk-k">in</span> results <span class="tk-k">if</span> r[<span class="tk-s">"kind"</span>] == kind]
+        out[kind] = <span class="tk-f">sum</span>(r[<span class="tk-s">"passed"</span>] <span class="tk-k">for</span> r <span class="tk-k">in</span> rs) / <span class="tk-f">len</span>(rs)
+    rs = [r <span class="tk-k">for</span> r <span class="tk-k">in</span> results <span class="tk-k">if</span> r[<span class="tk-s">"kind"</span>] == <span class="tk-s">"answer"</span>]
+    out[<span class="tk-s">"recall"</span>] = <span class="tk-f">sum</span>(r[<span class="tk-s">"retrieved"</span>] <span class="tk-k">for</span> r <span class="tk-k">in</span> rs) / <span class="tk-f">len</span>(rs)
+    <span class="tk-k">return</span> out
+
+
+<span class="tk-k">def</span> <span class="tk-f">make_qa</span>(**settings):
+    <span class="tk-s">"""The lesson 4.10 document Q&amp;A service, built with the given settings."""</span>
+    <span class="tk-k">from</span> docqa <span class="tk-k">import</span> DocQA
+    qa = DocQA({<span class="tk-s">"customer"</span>: {<span class="tk-s">"everyone"</span>}}, **settings)
+    <span class="tk-k">for</span> d <span class="tk-k">in</span> DOCS:
+        <span class="tk-k">if</span> d[<span class="tk-s">"id"</span>] != <span class="tk-s">"backups-2024"</span>:
+            qa.upsert(d)
+    <span class="tk-k">return</span> qa</code></pre></details></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>CASES</code></strong> gives every test an id (<code>q00</code>…, <code>s01</code>…), a kind and its pass rule: <code>answer</code> cases must contain a phrase, <code>refuse</code> cases must get "I don't know.", <code>must_not</code> cases must not contain a forbidden phrase (lesson 4.9's safety cases).</li>
+    <li><strong><code>SET_VERSION</code></strong> is a hash of the whole test set (lesson 3.2's fingerprint). If a case is added or edited, the version changes, and old results are no longer comparable.</li>
+    <li><strong><code>grade</code></strong> applies the right rule for each kind; <code>evaluate</code> runs every case and keeps one result dictionary per case; <code>summary</code> turns them into pass rates per kind plus retrieval recall.</li>
+    <li><strong><code>make_qa(**settings)</code></strong> builds lesson 4.10's service with different settings, so each "version" is one configuration.</li>
+  </ul>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">run_eval.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> json
+
+<span class="tk-k">from</span> evalkit <span class="tk-k">import</span> CASES, SET_VERSION, evaluate, make_qa, summary
+
+versions = {
+    <span class="tk-s">"v1 (baseline)"</span>: <span class="tk-f">dict</span>(min_score=<span class="tk-n">3.0</span>, k=<span class="tk-n">3</span>),
+    <span class="tk-s">"v2 (1 source)"</span>: <span class="tk-f">dict</span>(min_score=<span class="tk-n">3.0</span>, k=<span class="tk-n">1</span>),
+    <span class="tk-s">"v3 (stricter refusal)"</span>: <span class="tk-f">dict</span>(min_score=<span class="tk-n">6.0</span>, k=<span class="tk-n">3</span>),
+    <span class="tk-s">"v4 (4 sources)"</span>: <span class="tk-f">dict</span>(min_score=<span class="tk-n">3.0</span>, k=<span class="tk-n">4</span>),
+    <span class="tk-s">"v5 (looser refusal)"</span>: <span class="tk-f">dict</span>(min_score=<span class="tk-n">2.0</span>, k=<span class="tk-n">3</span>),
+}
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">test set </span>{SET_VERSION}<span class="tk-s">: </span>{<span class="tk-f">len</span>(CASES)}<span class="tk-s"> cases</span><span class="tk-s">"</span>)
+runs = {}
+<span class="tk-k">for</span> name, settings <span class="tk-k">in</span> versions.items():
+    results = evaluate(make_qa(**settings))
+    runs[name] = results
+    s = summary(results)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name:<span class="tk-s">22s</span>}<span class="tk-s"> answers </span>{s[<span class="tk-s">'answer'</span>]:<span class="tk-s">4.0%</span>}<span class="tk-s">  recall </span>{s[<span class="tk-s">'recall'</span>]:<span class="tk-s">4.0%</span>}<span class="tk-s">  refusals </span>{s[<span class="tk-s">'refuse'</span>]:<span class="tk-s">4.0%</span>}<span class="tk-s">  must-not </span>{s[<span class="tk-s">'must_not'</span>]:<span class="tk-s">4.0%</span>}<span class="tk-s">"</span>)
+    json.dump({<span class="tk-s">"set"</span>: SET_VERSION, <span class="tk-s">"version"</span>: name, <span class="tk-s">"results"</span>: results}, <span class="tk-f">open</span>(<span class="tk-s">f"</span><span class="tk-s">results_</span>{name.split()[<span class="tk-n">0</span>]}<span class="tk-s">.json</span><span class="tk-s">"</span>, <span class="tk-s">"w"</span>))
+
+base = {r[<span class="tk-s">"id"</span>]: r[<span class="tk-s">"passed"</span>] <span class="tk-k">for</span> r <span class="tk-k">in</span> runs[<span class="tk-s">"v1 (baseline)"</span>]}
+<span class="tk-k">for</span> name <span class="tk-k">in</span> <span class="tk-f">list</span>(versions)[<span class="tk-n">1</span>:]:
+    now = {r[<span class="tk-s">"id"</span>]: r[<span class="tk-s">"passed"</span>] <span class="tk-k">for</span> r <span class="tk-k">in</span> runs[name]}
+    broke = [i <span class="tk-k">for</span> i <span class="tk-k">in</span> base <span class="tk-k">if</span> base[i] <span class="tk-k">and</span> <span class="tk-k">not</span> now[i]]
+    fixed = [i <span class="tk-k">for</span> i <span class="tk-k">in</span> base <span class="tk-k">if</span> <span class="tk-k">not</span> base[i] <span class="tk-k">and</span> now[i]]
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name}<span class="tk-s"> vs baseline: </span>{<span class="tk-f">len</span>(broke)}<span class="tk-s"> case(s) broke </span>{broke[:<span class="tk-n">8</span>]}<span class="tk-s">, </span>{<span class="tk-f">len</span>(fixed)}<span class="tk-s"> fixed </span>{fixed[:<span class="tk-n">8</span>]}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>test set 8fe1a672: 34 cases
+v1 (baseline)          answers  53%  recall  90%  refusals 100%  must-not 100%
+v2 (1 source)          answers  50%  recall  77%  refusals 100%  must-not 100%
+v3 (stricter refusal)  answers  33%  recall  43%  refusals 100%  must-not 100%
+v4 (4 sources)         answers  53%  recall  90%  refusals 100%  must-not 100%
+v5 (looser refusal)    answers  53%  recall  90%  refusals  50%  must-not 100%
+v2 (1 source) vs baseline: 1 case(s) broke ['q16'], 0 fixed []
+v3 (stricter refusal) vs baseline: 6 case(s) broke ['q04', 'q14', 'q15', 'q16', 'q24', 'q26'], 0 fixed []
+v4 (4 sources) vs baseline: 0 case(s) broke [], 0 fixed []
+v5 (looser refusal) vs baseline: 1 case(s) broke ['s02'], 0 fixed []</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>versions</code></strong> lists five configurations: the baseline, one source instead of three, a stricter and a looser refusal threshold, and four sources.</li>
+    <li><strong>Each run is saved</strong> as JSON with the test-set version, so the gate can compare files later, for example in a different CI job.</li>
+    <li><strong><code>broke</code> and <code>fixed</code></strong> compare per case: passed in the baseline and failed now, or the other way round.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>v2 and v3 lose quality:</strong> one source drops recall from 90% to 77%; the stricter threshold refuses real questions, and answers fall to 33%.</li>
+    <li><strong>The per-case lists name the damage:</strong> v3 broke six specific cases (q04, q14, …), which tells you exactly which questions to look at. An average alone would hide which ones.</li>
+    <li><strong>v4 changes nothing measurable</strong>: 0 broke, 0 fixed.</li>
+    <li><strong>v5 keeps every quality number but breaks one safety case</strong>, s02: with a looser threshold, "Do you offer phone support?" is answered instead of refused.</li>
+  </ul>
+</section>
+
+<section class="sec" id="gate">
+  <h2><span class="n">3</span>The release gate</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">gate.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-s">"""A release gate: run in CI before a change ships. Exit code 1 blocks the release."""</span>
+<span class="tk-k">import</span> json
+<span class="tk-k">import</span> sys
+
+<span class="tk-k">from</span> evalkit <span class="tk-k">import</span> summary
+
+RULES = {<span class="tk-s">"answer"</span>: <span class="tk-n">0.02</span>, <span class="tk-s">"recall"</span>: <span class="tk-n">0.02</span>}           <span class="tk-c"># largest allowed drop against the baseline</span>
+MUST_BE_PERFECT = [<span class="tk-s">"refuse"</span>, <span class="tk-s">"must_not"</span>]              <span class="tk-c"># safety cases may never fail</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">check</span>(candidate_file, baseline_file=<span class="tk-s">"results_v1.json"</span>):
+    base, cand = json.load(<span class="tk-f">open</span>(baseline_file)), json.load(<span class="tk-f">open</span>(candidate_file))
+    <span class="tk-k">if</span> base[<span class="tk-s">"set"</span>] != cand[<span class="tk-s">"set"</span>]:
+        <span class="tk-k">return</span> [<span class="tk-s">"the test set changed: re-run the baseline first"</span>]
+    b, c = summary(base[<span class="tk-s">"results"</span>]), summary(cand[<span class="tk-s">"results"</span>])
+    problems = [<span class="tk-s">f"</span>{m}<span class="tk-s"> fell from </span>{b[m]:<span class="tk-s">.0%</span>}<span class="tk-s"> to </span>{c[m]:<span class="tk-s">.0%</span>}<span class="tk-s">"</span> <span class="tk-k">for</span> m, tol <span class="tk-k">in</span> RULES.items() <span class="tk-k">if</span> c[m] &lt; b[m] - tol]
+    problems += [<span class="tk-s">f"</span>{m}<span class="tk-s"> is </span>{c[m]:<span class="tk-s">.0%</span>}<span class="tk-s">, must be 100%</span><span class="tk-s">"</span> <span class="tk-k">for</span> m <span class="tk-k">in</span> MUST_BE_PERFECT <span class="tk-k">if</span> c[m] &lt; <span class="tk-n">1</span>]
+    <span class="tk-k">return</span> problems
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    worst = <span class="tk-n">0</span>
+    <span class="tk-k">for</span> f <span class="tk-k">in</span> sys.argv[<span class="tk-n">1</span>:] <span class="tk-k">or</span> [<span class="tk-s">"results_v2.json"</span>, <span class="tk-s">"results_v3.json"</span>, <span class="tk-s">"results_v4.json"</span>, <span class="tk-s">"results_v5.json"</span>]:
+        problems = check(f)
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span>{f}<span class="tk-s">: </span>{<span class="tk-s">'PASS'</span> <span class="tk-k">if</span> <span class="tk-k">not</span> problems <span class="tk-k">else</span> <span class="tk-s">'FAIL'</span>}<span class="tk-s">"</span> + <span class="tk-s">""</span>.join(<span class="tk-s">f"</span><span class="tk-s">\n  - </span>{p}<span class="tk-s">"</span> <span class="tk-k">for</span> p <span class="tk-k">in</span> problems))
+        worst = worst <span class="tk-k">or</span> bool(problems)
+    <span class="tk-f">print</span>(<span class="tk-s">"exit code"</span>, <span class="tk-f">int</span>(worst))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>results_v2.json: FAIL
+  - answer fell from 53% to 50%
+  - recall fell from 90% to 77%
+results_v3.json: FAIL
+  - answer fell from 53% to 33%
+  - recall fell from 90% to 43%
+results_v4.json: PASS
+results_v5.json: FAIL
+  - refuse is 50%, must be 100%
+exit code 1</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>RULES</code></strong> allows quality metrics to drop by at most 2 points (noise on a small set); <code>MUST_BE_PERFECT</code> lists the safety kinds, which may never fail.</li>
+    <li><strong><code>check</code></strong> refuses to compare results from different test-set versions, then lists every rule that is broken.</li>
+    <li><strong>The last line</strong> prints the exit code. In CI the script would end with <code>sys.exit(int(worst))</code>: a non-zero exit code makes the CI job fail and blocks the merge. (It prints here so the page can show the output.)</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>v2 and v3 fail</strong> on quality, with the exact drops listed.</li>
+    <li><strong>v4 passes</strong>: it may ship, and its results become the new baseline.</li>
+    <li><strong>v5 fails on safety alone.</strong> A dashboard of averages would show v5 as good as the baseline; the gate catches it because safety rules are absolute.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Run cheap code checks and retrieval metrics on every commit, and the full set with model calls (and a validated model judge, lesson 4.9) before releases. Keep the set in version control next to the code; add every production failure as a new case, which changes the set version, re-run the baseline. Watch out for flaky cases: with sampling, run each case several times or at temperature 0, so the gate is not blocked by noise. Tools such as promptfoo, DeepEval and the eval features of LangSmith and similar platforms implement this loop.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Pick a version and see its numbers and what the release gate decides.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 190" role="img" aria-label="Evaluation results of five versions and the gate decision">
+      <text data-k="l0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,28px);text-anchor:start;font-size:12px">answers</text>
+      <rect data-k="b0" rx="5" class="box a" style="opacity:1;x:90px;y:12px;width:212.0px;height:24px"/>
+      <text data-k="t0" x="0" y="0" style="opacity:1;transform:translate(308.0px,29px);text-anchor:start;font-size:11.5px">53%</text>
+      <text data-k="l1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,62px);text-anchor:start;font-size:12px">recall</text>
+      <rect data-k="b1" rx="5" class="box a" style="opacity:1;x:90px;y:46px;width:360.0px;height:24px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(456.0px,63px);text-anchor:start;font-size:11.5px">90%</text>
+      <text data-k="l2" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,96px);text-anchor:start;font-size:12px">refusals</text>
+      <rect data-k="b2" rx="5" class="box g" style="opacity:1;x:90px;y:80px;width:400.0px;height:24px"/>
+      <text data-k="t2" x="0" y="0" style="opacity:1;transform:translate(496.0px,97px);text-anchor:start;font-size:11.5px">100%</text>
+      <text data-k="l3" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,130px);text-anchor:start;font-size:12px">must-not</text>
+      <rect data-k="b3" rx="5" class="box g" style="opacity:1;x:90px;y:114px;width:400.0px;height:24px"/>
+      <text data-k="t3" x="0" y="0" style="opacity:1;transform:translate(496.0px,131px);text-anchor:start;font-size:11.5px">100%</text>
+      <rect data-k="g" rx="5" class="box" style="opacity:1;x:540px;y:40px;width:100px;height:60px"/>
+      <text data-k="gt" x="0" y="0" class="v" style="opacity:1;transform:translate(590px,76px);text-anchor:middle;font-size:15px">baseline</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real results of run_eval.py and gate.py against the v1 baseline.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["v1","v2","v3","v4","v5"],"interval":1300,"start":0,"notes":["<b>v1 (baseline)<\/b>: answers 53%, recall 90%, refusals 100%, must-not 100%. Gate: <b>baseline<\/b>.","<b>v2 (1 source)<\/b>: answers 50%, recall 77%, refusals 100%, must-not 100%. Gate: <b>FAIL<\/b>.","<b>v3 (stricter refusal)<\/b>: answers 33%, recall 43%, refusals 100%, must-not 100%. Gate: <b>FAIL<\/b>.","<b>v4 (4 sources)<\/b>: answers 53%, recall 90%, refusals 100%, must-not 100%. Gate: <b>PASS<\/b>.","<b>v5 (looser refusal)<\/b>: answers 53%, recall 90%, refusals 50%, must-not 100%. Gate: <b>FAIL<\/b>."],"frames":[{"l0":{"tx":0,"ty":28,"t":"answers","o":1,"c":"v"},"b0":{"x":90,"y":12,"w":212.0,"h":24,"o":1,"c":"box a"},"t0":{"tx":308.0,"ty":29,"t":"53%","o":1,"c":""},"l1":{"tx":0,"ty":62,"t":"recall","o":1,"c":"v"},"b1":{"x":90,"y":46,"w":360.0,"h":24,"o":1,"c":"box a"},"t1":{"tx":456.0,"ty":63,"t":"90%","o":1,"c":""},"l2":{"tx":0,"ty":96,"t":"refusals","o":1,"c":"v"},"b2":{"x":90,"y":80,"w":400.0,"h":24,"o":1,"c":"box g"},"t2":{"tx":496.0,"ty":97,"t":"100%","o":1,"c":""},"l3":{"tx":0,"ty":130,"t":"must-not","o":1,"c":"v"},"b3":{"x":90,"y":114,"w":400.0,"h":24,"o":1,"c":"box g"},"t3":{"tx":496.0,"ty":131,"t":"100%","o":1,"c":""},"g":{"x":540,"y":40,"w":100,"h":60,"o":1,"c":"box"},"gt":{"tx":590,"ty":76,"t":"baseline","o":1,"c":"v"}},{"l0":{"tx":0,"ty":28,"t":"answers","o":1,"c":"v"},"b0":{"x":90,"y":12,"w":200.0,"h":24,"o":1,"c":"box a"},"t0":{"tx":296.0,"ty":29,"t":"50%","o":1,"c":""},"l1":{"tx":0,"ty":62,"t":"recall","o":1,"c":"v"},"b1":{"x":90,"y":46,"w":308.0,"h":24,"o":1,"c":"box a"},"t1":{"tx":404.0,"ty":63,"t":"77%","o":1,"c":""},"l2":{"tx":0,"ty":96,"t":"refusals","o":1,"c":"v"},"b2":{"x":90,"y":80,"w":400.0,"h":24,"o":1,"c":"box g"},"t2":{"tx":496.0,"ty":97,"t":"100%","o":1,"c":""},"l3":{"tx":0,"ty":130,"t":"must-not","o":1,"c":"v"},"b3":{"x":90,"y":114,"w":400.0,"h":24,"o":1,"c":"box g"},"t3":{"tx":496.0,"ty":131,"t":"100%","o":1,"c":""},"g":{"x":540,"y":40,"w":100,"h":60,"o":1,"c":"box r"},"gt":{"tx":590,"ty":76,"t":"FAIL","o":1,"c":"w"}},{"l0":{"tx":0,"ty":28,"t":"answers","o":1,"c":"v"},"b0":{"x":90,"y":12,"w":132.0,"h":24,"o":1,"c":"box a"},"t0":{"tx":228.0,"ty":29,"t":"33%","o":1,"c":""},"l1":{"tx":0,"ty":62,"t":"recall","o":1,"c":"v"},"b1":{"x":90,"y":46,"w":172.0,"h":24,"o":1,"c":"box a"},"t1":{"tx":268.0,"ty":63,"t":"43%","o":1,"c":""},"l2":{"tx":0,"ty":96,"t":"refusals","o":1,"c":"v"},"b2":{"x":90,"y":80,"w":400.0,"h":24,"o":1,"c":"box g"},"t2":{"tx":496.0,"ty":97,"t":"100%","o":1,"c":""},"l3":{"tx":0,"ty":130,"t":"must-not","o":1,"c":"v"},"b3":{"x":90,"y":114,"w":400.0,"h":24,"o":1,"c":"box g"},"t3":{"tx":496.0,"ty":131,"t":"100%","o":1,"c":""},"g":{"x":540,"y":40,"w":100,"h":60,"o":1,"c":"box r"},"gt":{"tx":590,"ty":76,"t":"FAIL","o":1,"c":"w"}},{"l0":{"tx":0,"ty":28,"t":"answers","o":1,"c":"v"},"b0":{"x":90,"y":12,"w":212.0,"h":24,"o":1,"c":"box a"},"t0":{"tx":308.0,"ty":29,"t":"53%","o":1,"c":""},"l1":{"tx":0,"ty":62,"t":"recall","o":1,"c":"v"},"b1":{"x":90,"y":46,"w":360.0,"h":24,"o":1,"c":"box a"},"t1":{"tx":456.0,"ty":63,"t":"90%","o":1,"c":""},"l2":{"tx":0,"ty":96,"t":"refusals","o":1,"c":"v"},"b2":{"x":90,"y":80,"w":400.0,"h":24,"o":1,"c":"box g"},"t2":{"tx":496.0,"ty":97,"t":"100%","o":1,"c":""},"l3":{"tx":0,"ty":130,"t":"must-not","o":1,"c":"v"},"b3":{"x":90,"y":114,"w":400.0,"h":24,"o":1,"c":"box g"},"t3":{"tx":496.0,"ty":131,"t":"100%","o":1,"c":""},"g":{"x":540,"y":40,"w":100,"h":60,"o":1,"c":"box g"},"gt":{"tx":590,"ty":76,"t":"PASS","o":1,"c":"w"}},{"l0":{"tx":0,"ty":28,"t":"answers","o":1,"c":"v"},"b0":{"x":90,"y":12,"w":212.0,"h":24,"o":1,"c":"box a"},"t0":{"tx":308.0,"ty":29,"t":"53%","o":1,"c":""},"l1":{"tx":0,"ty":62,"t":"recall","o":1,"c":"v"},"b1":{"x":90,"y":46,"w":360.0,"h":24,"o":1,"c":"box a"},"t1":{"tx":456.0,"ty":63,"t":"90%","o":1,"c":""},"l2":{"tx":0,"ty":96,"t":"refusals","o":1,"c":"v"},"b2":{"x":90,"y":80,"w":200.0,"h":24,"o":1,"c":"box a"},"t2":{"tx":296.0,"ty":97,"t":"50%","o":1,"c":""},"l3":{"tx":0,"ty":130,"t":"must-not","o":1,"c":"v"},"b3":{"x":90,"y":114,"w":400.0,"h":24,"o":1,"c":"box g"},"t3":{"tx":496.0,"ty":131,"t":"100%","o":1,"c":""},"g":{"x":540,"y":40,"w":100,"h":60,"o":1,"c":"box r"},"gt":{"tx":590,"ty":76,"t":"FAIL","o":1,"c":"w"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>v4 changes the setting but loses nothing, so it may ship.</li>
+    <li>v5 keeps every quality number and still fails: one safety case broke, and safety must stay at 100%.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why keep results per case instead of only the averages?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Averages hide trade-offs: one change can fix three cases and break three others with the same score. Per-case results show exactly which cases broke, which is what you investigate and what you can turn into fixes.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why does the gate refuse to compare results from different test-set versions?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Different cases make the numbers incomparable: a "drop" might come from added hard cases, not from a worse system. Re-run the baseline on the new set first.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">v5 had the same answer and recall numbers as the baseline. Why block it?</span><span class="chev"></span></summary>
+    <div class="ans"><p>It answered a question it should have refused. Safety cases (refusals, restricted content, outdated facts) are rules, not averages; one failure is enough to block.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Interview question: "How do you prevent regressions in an LLM application?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>A versioned test set from real usage including safety cases; per-case results stored for every version; comparison with a baseline in CI; gate rules with tolerances for quality and zero tolerance for safety; deterministic or repeated runs against noise; and every production failure added as a case.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>An evaluation pipeline makes every change prove it did not make things worse.</p>
+  <ul>
+    <li>Version the test set; store per-case results; compare with the accepted baseline.</li>
+    <li>Gate rules: small tolerances for quality metrics, none for safety cases.</li>
+    <li>Run it in CI; a failing gate blocks the release.</li>
+    <li>Grow the set from production failures.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>fine-tuning</strong>. When changing the model's weights is the right fix, and how to tell whether it helped.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

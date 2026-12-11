@@ -48,6 +48,15 @@ Live site: https://sivaramanaiduthattikota.github.io/GenAI-Engineering/
 - 5.5 Persistence and recovery
 - 5.6 Approvals and human in the loop
 - 5.7 Milestone: a bounded agent
+- 6.1 Evaluation pipelines
+- 6.2 Fine-tuning
+- 6.3 LoRA and QLoRA
+- 6.4 Security
+- 6.5 Observability
+- 6.6 Cost and latency
+- 6.7 Deployment
+- 6.8 Monitoring
+- 6.9 Milestone: test, improve and deploy
 
 ## Running locally
 

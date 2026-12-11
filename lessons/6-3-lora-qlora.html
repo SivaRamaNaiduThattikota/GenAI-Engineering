@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>6.3 · LoRA and QLoRA</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l6-3" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 6 · Advanced development</span></div>
+  <h1>6.3 LoRA and QLoRA</h1>
+  <p>Full fine-tuning updates every weight, which for an 8B model means well over 100 GB of GPU memory and a full copy of the model per task. LoRA trains a tiny add-on instead and leaves the original weights frozen; QLoRA does the same on top of a 4-bit base. This lesson implements both on lesson 6.2's model, compares them with full fine-tuning, and works out the memory for a real 8B model.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 6</span><span class="chip">1 real run</span><span class="chip">Python + NumPy</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="idea">
+  <h2><span class="n">1</span>The idea: learn a small change</h2>
+  <p>Fine-tuning changes a weight matrix <span class="im">W</span> to <span class="im">W + ΔW</span>. Hu et al. (2021) observed that the useful <span class="im">ΔW</span> for a task can be approximated well by a <strong>low-rank</strong> matrix: the product of a tall thin matrix <span class="im">B</span> and a short wide matrix <span class="im">A</span>. Instead of learning the whole <span class="im">ΔW</span>, learn only <span class="im">B</span> and <span class="im">A</span>.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 204" role="img" aria-label="A large frozen matrix W plus a thin matrix B times a thin matrix A">
+      <rect x="0" y="20" width="150" height="150" rx="6" class="box" style="fill-opacity:.6"/>
+      <text x="75" y="100" class="v" style="text-anchor:middle;font-size:13px">W (frozen)</text>
+      <text x="75" y="190" style="text-anchor:middle;font-size:11px">128 × 256 = 32,768</text>
+      <text x="172" y="102" class="h" style="text-anchor:middle;font-size:22px">+</text>
+      <rect x="195" y="20" width="16" height="150" rx="3" class="box a"/>
+      <text x="203" y="190" style="text-anchor:middle;font-size:11px">B: 128 × r</text>
+      <text x="222" y="102" class="h" style="text-anchor:middle;font-size:18px">×</text>
+      <rect x="236" y="88" width="150" height="16" rx="3" class="box b"/>
+      <text x="311" y="80" style="text-anchor:middle;font-size:11px">A: r × 256</text>
+      <text x="450" y="60" class="v" style="font-size:12px">Trained: only B and A.</text>
+      <text x="450" y="80" style="font-size:12px">Rank 4: 4 × (128 + 256)</text>
+      <text x="450" y="98" style="font-size:12px">= 1,536 numbers, 4.7% of W.</text>
+      <text x="450" y="130" style="font-size:12px">Served: W + B·A, merged into</text>
+      <text x="450" y="148" style="font-size:12px">one matrix, so no extra cost.</text>
+    </svg></div>
+    <figcaption>Low-rank adaptation of one weight matrix. The change to W is forced to be the product of two thin matrices, so very few numbers are trained.</figcaption>
+  </figure>
+  <div class="math"><i>W</i>′ = <i>W</i> + <i>s</i> · <i>B A</i><span class="cap"><i>W</i>: frozen, d × k · <i>B</i>: d × r, starts at zero · <i>A</i>: r × k · <i>r</i> (the rank) is small, often 4 to 64 · <i>s</i>: a scale</span></div>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>LoRA</strong> (low-rank adaptation) fine-tunes a model by freezing its weights and training, for chosen weight matrices, two small matrices whose product is added to them. <strong>QLoRA</strong> (Dettmers et al., 2023) does the same with the frozen base stored in 4 bits, so even large models can be fine-tuned on one GPU.</p></div></div>
+  <p>Three properties follow. Training needs gradients and optimiser state only for the small matrices. <span class="im">B</span> starts at zero, so training starts exactly from the base model. And after training, <span class="im">B A</span> can be added into <span class="im">W</span> once (<strong>merged</strong>), so serving costs nothing extra; or kept separate, so one base model can serve many small task adapters.</p>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">2</span>LoRA and QLoRA on a real model</h2>
+  <p>The LoRA option is already in <code>charlm.py</code> (lesson 6.2): <code>w1(p)</code> returns <code>W1 + scale · B @ A</code> when adapters are attached, and <code>grads</code> sends the gradient to <span class="im">B</span> and <span class="im">A</span> instead of <span class="im">W1</span>, by the chain rule: <span class="im">∂L/∂B = ∂L/∂W · Aᵀ</span> and <span class="im">∂L/∂A = Bᵀ · ∂L/∂W</span>.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">lora_run.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 63 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> copy
+<span class="tk-k">import</span> pickle
+<span class="tk-k">import</span> re
+<span class="tk-k">import</span> sys
+
+sys.path.insert(<span class="tk-n">0</span>, <span class="tk-s">r"C:\Users\THATTSR\AppData\Local\Temp\g4"</span>)
+<span class="tk-k">import</span> charlm <span class="tk-k">as</span> lm
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+<span class="tk-k">from</span> kb <span class="tk-k">import</span> DOCS
+
+general = <span class="tk-f">open</span>(<span class="tk-s">r"C:\Users\THATTSR\AppData\Local\Temp\g26\corpus.txt"</span>, encoding=<span class="tk-s">"utf8"</span>).read()
+docs = [re.sub(<span class="tk-s">r"[#|]"</span>, <span class="tk-s">" "</span>, d[<span class="tk-s">"text"</span>]).lower() <span class="tk-k">for</span> d <span class="tk-k">in</span> DOCS <span class="tk-k">if</span> d[<span class="tk-s">"groups"</span>] == [<span class="tk-s">"everyone"</span>]]
+chars, stoi = lm.make_vocab(general)
+G_val = lm.encode(general[<span class="tk-f">int</span>(<span class="tk-n">0.9</span> * <span class="tk-f">len</span>(general)):], stoi)
+D_train, D_val = lm.encode(<span class="tk-s">" "</span>.join(docs[:-<span class="tk-n">3</span>]), stoi), lm.encode(<span class="tk-s">" "</span>.join(docs[-<span class="tk-n">3</span>:]), stoi)
+mix = np.concatenate([D_train] * <span class="tk-n">4</span> + [lm.encode(general[:<span class="tk-n">15000</span>], stoi)])
+base = pickle.load(<span class="tk-f">open</span>(<span class="tk-s">"base_model.pkl"</span>, <span class="tk-s">"rb"</span>))     <span class="tk-c"># the base model from lesson 6.2</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">add_lora</span>(p, r, seed=<span class="tk-n">0</span>):
+    <span class="tk-s">"""Freeze the base; learn W1's change as B @ A with rank r (B starts at zero, so nothing changes at first)."""</span>
+    q = copy.deepcopy(p)
+    rng = np.random.default_rng(seed)
+    q[<span class="tk-s">"lora_A"</span>] = rng.normal(scale=<span class="tk-n">0.01</span>, size=(r, q[<span class="tk-s">"W1"</span>].shape[<span class="tk-n">1</span>]))
+    q[<span class="tk-s">"lora_B"</span>] = np.zeros((q[<span class="tk-s">"W1"</span>].shape[<span class="tk-n">0</span>], r))
+    q[<span class="tk-s">"lora_scale"</span>] = <span class="tk-n">1.0</span>
+    <span class="tk-k">return</span> q
+
+
+<span class="tk-k">def</span> <span class="tk-f">quantize4</span>(M):
+    s = np.abs(M).max(axis=<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>) / <span class="tk-n">7</span>     <span class="tk-c"># 4-bit absmax, lesson 3.8</span>
+    <span class="tk-k">return</span> np.round(M / s) * s
+
+
+total = <span class="tk-f">sum</span>(v.size <span class="tk-k">for</span> k, v <span class="tk-k">in</span> base.items())
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">base model: </span>{total:<span class="tk-s">,</span>}<span class="tk-s"> parameters; W1 alone </span>{base[<span class="tk-s">'W1'</span>].size:<span class="tk-s">,</span>}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-s">'version'</span>:<span class="tk-s">22s</span>}<span class="tk-s"> </span>{<span class="tk-s">'trained params'</span>:<span class="tk-s">&gt;15s</span>}<span class="tk-s"> </span>{<span class="tk-s">'domain loss'</span>:<span class="tk-s">&gt;12s</span>}<span class="tk-s"> </span>{<span class="tk-s">'general loss'</span>:<span class="tk-s">&gt;13s</span>}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-s">'base'</span>:<span class="tk-s">22s</span>}<span class="tk-s"> </span>{<span class="tk-n">0</span>:<span class="tk-s">&gt;15,</span>}<span class="tk-s"> </span>{lm.loss(base, D_val):<span class="tk-s">12.3f</span>}<span class="tk-s"> </span>{lm.loss(base, G_val):<span class="tk-s">13.3f</span>}<span class="tk-s">"</span>)
+full = copy.deepcopy(base)
+lm.train(full, mix, steps=<span class="tk-n">600</span>, lr=<span class="tk-n">1e-3</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-s">'full fine-tune'</span>:<span class="tk-s">22s</span>}<span class="tk-s"> </span>{total:<span class="tk-s">&gt;15,</span>}<span class="tk-s"> </span>{lm.loss(full, D_val):<span class="tk-s">12.3f</span>}<span class="tk-s"> </span>{lm.loss(full, G_val):<span class="tk-s">13.3f</span>}<span class="tk-s">"</span>)
+<span class="tk-k">for</span> r <span class="tk-k">in</span> (<span class="tk-n">1</span>, <span class="tk-n">4</span>, <span class="tk-n">16</span>):
+    q = add_lora(base, r)
+    lm.train(q, mix, steps=<span class="tk-n">600</span>, lr=<span class="tk-n">3e-3</span>, train_keys=[<span class="tk-s">"lora_A"</span>, <span class="tk-s">"lora_B"</span>])
+    n = q[<span class="tk-s">"lora_A"</span>].size + q[<span class="tk-s">"lora_B"</span>].size
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-s">'LoRA rank '</span> + <span class="tk-f">str</span>(r):<span class="tk-s">22s</span>}<span class="tk-s"> </span>{n:<span class="tk-s">&gt;15,</span>}<span class="tk-s"> </span>{lm.loss(q, D_val):<span class="tk-s">12.3f</span>}<span class="tk-s"> </span>{lm.loss(q, G_val):<span class="tk-s">13.3f</span>}<span class="tk-s">"</span>)
+    <span class="tk-k">if</span> r == <span class="tk-n">4</span>:
+        lora4 = q
+qb = copy.deepcopy(base)
+qb[<span class="tk-s">"W1"</span>] = quantize4(qb[<span class="tk-s">"W1"</span>])                         <span class="tk-c"># QLoRA: a 4-bit base, adapters trained on top</span>
+ql = add_lora(qb, <span class="tk-n">4</span>)
+lm.train(ql, mix, steps=<span class="tk-n">600</span>, lr=<span class="tk-n">3e-3</span>, train_keys=[<span class="tk-s">"lora_A"</span>, <span class="tk-s">"lora_B"</span>])
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-s">'QLoRA rank 4'</span>:<span class="tk-s">22s</span>}<span class="tk-s"> </span>{ql[<span class="tk-s">'lora_A'</span>].size + ql[<span class="tk-s">'lora_B'</span>].size:<span class="tk-s">&gt;15,</span>}<span class="tk-s"> </span>{lm.loss(ql, D_val):<span class="tk-s">12.3f</span>}<span class="tk-s"> </span>{lm.loss(ql, G_val):<span class="tk-s">13.3f</span>}<span class="tk-s">"</span>)
+
+merged = copy.deepcopy(base)
+merged[<span class="tk-s">"W1"</span>] = lm.w1(lora4)                            <span class="tk-c"># fold B @ A into W1: no extra cost when serving</span>
+X = np.stack([D_val[i:i + <span class="tk-n">8</span>] <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">0</span>, <span class="tk-n">800</span>, <span class="tk-n">8</span>)])
+<span class="tk-f">print</span>(<span class="tk-s">"merged model gives the same outputs:"</span>, np.allclose(lm.forward(merged, X)[<span class="tk-n">2</span>], lm.forward(lora4, X)[<span class="tk-n">2</span>]))
+
+P = <span class="tk-n">8.03e9</span>                                             <span class="tk-c"># memory to fine-tune an 8B model, in GB</span>
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">8B full fine-tune: about </span>{P * <span class="tk-n">16</span> / <span class="tk-n">1e9</span>:<span class="tk-s">.0f</span>}<span class="tk-s"> GB (16-bit weights and gradients, 32-bit optimiser state and master weights)</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">8B LoRA:           about </span>{P * <span class="tk-n">2</span> / <span class="tk-n">1e9</span>:<span class="tk-s">.0f</span>}<span class="tk-s"> GB of frozen 16-bit weights + small adapters</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">8B QLoRA:          about </span>{P * <span class="tk-n">0.5</span> / <span class="tk-n">1e9</span>:<span class="tk-s">.0f</span>}<span class="tk-s"> GB of frozen 4-bit weights + small adapters</span><span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>base model: 50,223 parameters; W1 alone 32,768
+version                 trained params  domain loss  general loss
+base                                 0        2.572         1.737
+full fine-tune                  50,223        2.066         1.842
+LoRA rank 1                        384        2.412         1.770
+LoRA rank 4                      1,536        2.291         1.810
+LoRA rank 16                     6,144        2.207         1.867
+QLoRA rank 4                     1,536        2.310         1.824
+merged model gives the same outputs: True
+8B full fine-tune: about 128 GB (16-bit weights and gradients, 32-bit optimiser state and master weights)
+8B LoRA:           about 16 GB of frozen 16-bit weights + small adapters
+8B QLoRA:          about 4 GB of frozen 4-bit weights + small adapters</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 218" role="img" aria-label="Bars of domain loss improvement for base, full fine-tune, LoRA ranks and QLoRA">
+      <text x="0" y="14" class="h">Domain test loss (bar) and trained parameters (log scale, right)</text>
+      <text x="0" y="45" class="v" style="font-size:11.5px">base</text>
+      <rect x="130" y="30" width="54.9" height="20" rx="4" class="box a"/><text x="190.9" y="45" style="font-size:11px">2.572</text>
+      <text x="640" y="45" style="text-anchor:end;font-size:11px">nothing trained</text>
+      <text x="0" y="75" class="v" style="font-size:11.5px">full fine-tune</text>
+      <rect x="130" y="60" width="271.7" height="20" rx="4" class="box a"/><text x="407.7" y="75" style="font-size:11px">2.066</text>
+      <text x="640" y="75" style="text-anchor:end;font-size:11px">50,223 trained</text>
+      <text x="0" y="105" class="v" style="font-size:11.5px">LoRA rank 1</text>
+      <rect x="130" y="90" width="123.4" height="20" rx="4" class="box a"/><text x="259.4" y="105" style="font-size:11px">2.412</text>
+      <text x="640" y="105" style="text-anchor:end;font-size:11px">384 trained</text>
+      <text x="0" y="135" class="v" style="font-size:11.5px">LoRA rank 4</text>
+      <rect x="130" y="120" width="175.3" height="20" rx="4" class="box a"/><text x="311.3" y="135" style="font-size:11px">2.291</text>
+      <text x="640" y="135" style="text-anchor:end;font-size:11px">1,536 trained</text>
+      <text x="0" y="165" class="v" style="font-size:11.5px">LoRA rank 16</text>
+      <rect x="130" y="150" width="211.3" height="20" rx="4" class="box a"/><text x="347.3" y="165" style="font-size:11px">2.207</text>
+      <text x="640" y="165" style="text-anchor:end;font-size:11px">6,144 trained</text>
+      <text x="0" y="195" class="v" style="font-size:11.5px">QLoRA rank 4</text>
+      <rect x="130" y="180" width="167.1" height="20" rx="4" class="box a"/><text x="303.1" y="195" style="font-size:11px">2.310</text>
+      <text x="640" y="195" style="text-anchor:end;font-size:11px">1,536 trained</text>
+    </svg></div>
+    <figcaption>From lora_run.py. Longer bars mean lower (better) domain loss. LoRA recovers much of full fine-tuning's gain while training 1% to 12% of the parameters and forgetting less.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>add_lora(p, r)</code></strong> copies the base and attaches <code>lora_A</code> (small random numbers) and <code>lora_B</code> (zeros) for the hidden-layer matrix W1.</li>
+    <li><strong><code>train_keys=["lora_A", "lora_B"]</code></strong> tells the training loop to update only those two; every base weight stays frozen.</li>
+    <li><strong><code>quantize4</code></strong> stores the frozen W1 in 4 bits (lesson 3.8) before attaching adapters: QLoRA.</li>
+    <li><strong>Merging</strong>: <code>merged["W1"] = lm.w1(lora4)</code> adds the trained <span class="im">B A</span> into W1 once; <code>np.allclose</code> checks the merged model gives the same outputs.</li>
+    <li><strong>The last lines</strong> estimate fine-tuning memory for an 8B model: about 16 bytes per parameter for full fine-tuning with the Adam optimiser (16-bit weights and gradients, 32-bit optimiser state and a 32-bit master copy), against 2 bytes (16-bit) or 0.5 bytes (4-bit) of frozen weights for LoRA and QLoRA. Activations come on top in every case.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Full fine-tuning gets the best domain loss</strong> (2.066) but trains all 50,223 parameters.</li>
+    <li><strong>LoRA rank 4 trains 1,536 numbers (3% of the model)</strong> and gets most of the way: 2.291, against 2.572 for the base. Rank 16 (6,144 numbers) gets to 2.207. Here LoRA adapts only one matrix; real setups attach adapters to the attention and feed-forward matrices of every layer.</li>
+    <li><strong>LoRA forgets less:</strong> general loss 1.770 to 1.867, against 1.842 for full fine-tuning at a much better domain loss. With so few trainable numbers, it cannot overwrite much.</li>
+    <li><strong>QLoRA with a 4-bit base is nearly as good</strong> as LoRA on the full-precision base (2.310 against 2.291). Training adapts to the quantisation error too.</li>
+    <li><strong>The merged model gives identical outputs</strong> (<code>True</code>).</li>
+    <li><strong>For an 8B model: about 128 GB to fine-tune fully, 16 GB plus adapters with LoRA, 4 GB plus adapters with QLoRA.</strong> That is the difference between a GPU cluster and a single workstation GPU.</li>
+  </ul>
+</section>
+
+<section class="sec" id="practice">
+  <h2><span class="n">3</span>In practice</h2>
+  <ul>
+    <li><strong>Libraries:</strong> Hugging Face PEFT adds LoRA to transformer models in a few lines; TRL and Unsloth wrap supervised fine-tuning and QLoRA. Typical settings: rank 8 to 64, adapters on the attention and feed-forward projections.</li>
+    <li><strong>Hosted fine-tuning</strong> (lesson 6.2) often uses adapter methods behind the scenes; you get a model name, not the weights.</li>
+    <li><strong>One base, many adapters:</strong> servers such as vLLM can load many LoRA adapters on one base model and pick one per request, which makes per-customer or per-task fine-tunes affordable.</li>
+    <li><strong>Evaluate like any version</strong> (lesson 6.1): rank, learning rate and steps are hyperparameters chosen on the validation and evaluation sets.</li>
+  </ul>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Drag the LoRA rank and watch the number of trained parameters and the quality change.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 170" role="img" aria-label="LoRA rank against parameters trained and quality">
+      <text data-k="a" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,40px);text-anchor:start;font-size:12px">trained</text>
+      <rect data-k="ab" rx="5" class="box b" style="opacity:1;x:100px;y:24px;width:24.4px;height:24px"/>
+      <text data-k="at" x="0" y="0" style="opacity:1;transform:translate(130.4px,41px);text-anchor:start;font-size:11px">1,536 of 32,768</text>
+      <text data-k="b" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,100px);text-anchor:start;font-size:12px">domain loss</text>
+      <rect data-k="bb" rx="5" class="box a" style="opacity:1;x:100px;y:84px;width:441.2px;height:24px"/>
+      <text data-k="bt" x="0" y="0" style="opacity:1;transform:translate(547.2px,101px);text-anchor:start;font-size:11px">2.291</text>
+      <text data-k="c" x="0" y="0" style="opacity:1;transform:translate(0px,150px);text-anchor:start;font-size:12px">general loss 1.810</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Six real LoRA runs on the lesson 6.2 base model, 600 steps each on the mixed data.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"rank r","labels":["1","2","4","8","16","32"],"interval":1300,"start":2,"notes":["Rank <b>1<\/b>: 384 trained numbers (1.2% of W1), domain loss <b>2.412<\/b>, general loss 1.770 (base 2.572 and 1.737).","Rank <b>2<\/b>: 768 trained numbers (2.3% of W1), domain loss <b>2.357<\/b>, general loss 1.785 (base 2.572 and 1.737).","Rank <b>4<\/b>: 1,536 trained numbers (4.7% of W1), domain loss <b>2.291<\/b>, general loss 1.810 (base 2.572 and 1.737).","Rank <b>8<\/b>: 3,072 trained numbers (9.4% of W1), domain loss <b>2.226<\/b>, general loss 1.837 (base 2.572 and 1.737).","Rank <b>16<\/b>: 6,144 trained numbers (18.8% of W1), domain loss <b>2.207<\/b>, general loss 1.867 (base 2.572 and 1.737).","Rank <b>32<\/b>: 12,288 trained numbers (37.5% of W1), domain loss <b>2.196<\/b>, general loss 1.895 (base 2.572 and 1.737)."],"frames":[{"a":{"tx":0,"ty":40,"t":"trained","o":1,"c":"v"},"ab":{"x":100,"y":24,"w":6.1,"h":24,"o":1,"c":"box b"},"at":{"tx":112.1,"ty":41,"t":"384 of 32,768","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"domain loss","o":1,"c":"v"},"bb":{"x":100,"y":84,"w":464.5,"h":24,"o":1,"c":"box a"},"bt":{"tx":570.5,"ty":101,"t":"2.412","o":1,"c":""},"c":{"tx":0,"ty":150,"t":"general loss 1.770","o":1,"c":""}},{"a":{"tx":0,"ty":40,"t":"trained","o":1,"c":"v"},"ab":{"x":100,"y":24,"w":12.2,"h":24,"o":1,"c":"box b"},"at":{"tx":118.2,"ty":41,"t":"768 of 32,768","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"domain loss","o":1,"c":"v"},"bb":{"x":100,"y":84,"w":453.9,"h":24,"o":1,"c":"box a"},"bt":{"tx":559.9,"ty":101,"t":"2.357","o":1,"c":""},"c":{"tx":0,"ty":150,"t":"general loss 1.785","o":1,"c":""}},{"a":{"tx":0,"ty":40,"t":"trained","o":1,"c":"v"},"ab":{"x":100,"y":24,"w":24.4,"h":24,"o":1,"c":"box b"},"at":{"tx":130.4,"ty":41,"t":"1,536 of 32,768","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"domain loss","o":1,"c":"v"},"bb":{"x":100,"y":84,"w":441.2,"h":24,"o":1,"c":"box a"},"bt":{"tx":547.2,"ty":101,"t":"2.291","o":1,"c":""},"c":{"tx":0,"ty":150,"t":"general loss 1.810","o":1,"c":""}},{"a":{"tx":0,"ty":40,"t":"trained","o":1,"c":"v"},"ab":{"x":100,"y":24,"w":48.8,"h":24,"o":1,"c":"box b"},"at":{"tx":154.8,"ty":41,"t":"3,072 of 32,768","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"domain loss","o":1,"c":"v"},"bb":{"x":100,"y":84,"w":428.6,"h":24,"o":1,"c":"box a"},"bt":{"tx":534.6,"ty":101,"t":"2.226","o":1,"c":""},"c":{"tx":0,"ty":150,"t":"general loss 1.837","o":1,"c":""}},{"a":{"tx":0,"ty":40,"t":"trained","o":1,"c":"v"},"ab":{"x":100,"y":24,"w":97.5,"h":24,"o":1,"c":"box b"},"at":{"tx":203.5,"ty":41,"t":"6,144 of 32,768","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"domain loss","o":1,"c":"v"},"bb":{"x":100,"y":84,"w":425.1,"h":24,"o":1,"c":"box a"},"bt":{"tx":531.1,"ty":101,"t":"2.207","o":1,"c":""},"c":{"tx":0,"ty":150,"t":"general loss 1.867","o":1,"c":""}},{"a":{"tx":0,"ty":40,"t":"trained","o":1,"c":"v"},"ab":{"x":100,"y":24,"w":195.0,"h":24,"o":1,"c":"box b"},"at":{"tx":301.0,"ty":41,"t":"12,288 of 32,768","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"domain loss","o":1,"c":"v"},"bb":{"x":100,"y":84,"w":423.0,"h":24,"o":1,"c":"box a"},"bt":{"tx":529.0,"ty":101,"t":"2.196","o":1,"c":""},"c":{"tx":0,"ty":150,"t":"general loss 1.895","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Doubling the rank doubles the trained parameters; quality improves, but each doubling buys less.</li>
+    <li>Even at rank 32 only a fraction of W1 is trained.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">How many numbers does LoRA train for a 4,096 × 4,096 matrix at rank 16?</span><span class="chev"></span></summary>
+    <div class="ans"><p>16 × (4,096 + 4,096) = 131,072, against 16,777,216 for the full matrix: 0.8%.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why does B start at zero?</span><span class="chev"></span></summary>
+    <div class="ans"><p>So B·A is zero at the start and the adapted model behaves exactly like the base model before training. Training then moves away from a known-good starting point.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">What does QLoRA change compared with LoRA, and what does it cost?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The frozen base is stored in 4 bits, cutting its memory by four compared with 16-bit, so large models fit on one GPU for fine-tuning. The cost is a small quality loss from quantisation (here 2.310 against 2.291) and some extra compute to dequantise.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Interview question: "Explain LoRA and why it is used."</span><span class="chev"></span></summary>
+    <div class="ans"><p>It freezes the pretrained weights and learns each chosen matrix's update as a product of two thin matrices of rank r, so only a tiny fraction of parameters (and their gradients and optimiser state) are trained. That cuts memory and storage, reduces forgetting, lets one base model serve many adapters, and the adapter can be merged for zero serving overhead. QLoRA adds a 4-bit base for even less memory.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>LoRA learns a small low-rank change to frozen weights; QLoRA does it over a 4-bit base.</p>
+  <ul>
+    <li>Train B (starting at zero) and A, of rank r: r × (d + k) numbers per matrix.</li>
+    <li>Most of full fine-tuning's gain, a few percent of the trainable parameters, and less forgetting.</li>
+    <li>Merge B·A into W for free serving, or keep adapters separate to share one base.</li>
+    <li>Memory for an 8B model: about 128 GB full, 16 GB LoRA, 4 GB QLoRA, plus activations.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>security</strong>. The threats specific to LLM applications, and tests that check the defences.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

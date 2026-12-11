@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>6.9 · Milestone: test, improve and deploy</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l6-9" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 6 · Advanced development</span></div>
+  <h1>6.9 Milestone: test, improve and deploy</h1>
+  <p>This milestone puts the stage together as one release. Monitoring (lesson 6.8) found that SSO questions get confident, unhelpful answers. The release fixes it the way a team would: grow the test set first, add the missing document, pass the unit tests and the evaluation gate, ship the change to 10% of users, compare, and promote. Every step is code you have seen in this stage; here they run in order.</p>
+  <div class="chips"><span class="chip">~60 min</span><span class="chip">Stage 6</span><span class="chip">2 real runs</span><span class="chip">Milestone</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="loop">
+  <h2><span class="n">1</span>The release loop</h2>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 146" role="img" aria-label="Tests, evaluation gate, security suite, canary, tracing and monitoring as one loop">
+      <defs><marker id="m69" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="20" width="92" height="40" rx="9" class="box t"/><text x="46.0" y="44.0" class="mid w">unit tests</text><text x="46" y="78" style="text-anchor:middle;font-size:11px">lesson 6.7</text>
+      <rect x="106" y="20" width="92" height="40" rx="9" class="box o"/><text x="152.0" y="44.0" class="mid w">eval gate</text><text x="152" y="78" style="text-anchor:middle;font-size:11px">lesson 6.1</text>
+      <path d="M94 40 L104 40" class="arr " marker-end="url(#m69)"/>
+      <rect x="212" y="20" width="92" height="40" rx="9" class="box r"/><text x="258.0" y="44.0" class="mid w">security suite</text><text x="258" y="78" style="text-anchor:middle;font-size:11px">lesson 6.4</text>
+      <path d="M200 40 L210 40" class="arr " marker-end="url(#m69)"/>
+      <rect x="318" y="20" width="92" height="40" rx="9" class="box p"/><text x="364.0" y="44.0" class="mid w">canary</text><text x="364" y="78" style="text-anchor:middle;font-size:11px">lesson 6.7</text>
+      <path d="M306 40 L316 40" class="arr " marker-end="url(#m69)"/>
+      <rect x="424" y="20" width="92" height="40" rx="9" class="box g"/><text x="470.0" y="44.0" class="mid w">traces + cost</text><text x="470" y="78" style="text-anchor:middle;font-size:11px">lesson 6.5, 6.6</text>
+      <path d="M412 40 L422 40" class="arr " marker-end="url(#m69)"/>
+      <rect x="530" y="20" width="92" height="40" rx="9" class="box b"/><text x="576.0" y="44.0" class="mid w">monitoring</text><text x="576" y="78" style="text-anchor:middle;font-size:11px">lesson 6.8</text>
+      <path d="M518 40 L528 40" class="arr " marker-end="url(#m69)"/>
+      <path d="M576 62 L576 112 L46 112 L46 64" class="arr " marker-end="url(#m69)"/>
+      <text x="311" y="130" style="text-anchor:middle;font-size:11.5px">every incident becomes a new test case</text>
+    </svg></div>
+    <figcaption>The release loop of this stage. A change ships only through the checks on the left; what monitoring finds on the right comes back as new tests.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>LLMOps</strong> (or MLOps for LLM systems) is the practice of shipping and running LLM applications reliably: versioned prompts, models, data and code; automated tests and evaluations in CI; safe rollouts; tracing, cost control and monitoring; and a feedback loop from production back into the test set.</p></div></div>
+</section>
+
+<section class="sec" id="tests">
+  <h2><span class="n">2</span>Unit tests for the API</h2>
+  <p>Ordinary software tests come first: they are fast and exact, and they check the parts that do not depend on the model's judgement. <code>run_tests.py</code> only starts pytest on this file.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">test_service.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 41 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> pytest
+<span class="tk-k">from</span> fastapi.testclient <span class="tk-k">import</span> TestClient
+
+<span class="tk-k">import</span> service
+
+
+@pytest.fixture(scope=<span class="tk-s">"module"</span>)
+<span class="tk-k">def</span> <span class="tk-f">client</span>():
+    <span class="tk-k">with</span> TestClient(service.app) <span class="tk-k">as</span> c:
+        <span class="tk-k">yield</span> c
+
+
+<span class="tk-k">def</span> <span class="tk-f">ask</span>(client, question, user=<span class="tk-s">"u-1"</span>):
+    <span class="tk-k">return</span> client.post(<span class="tk-s">"/v1/ask"</span>, json={<span class="tk-s">"question"</span>: question, <span class="tk-s">"user_id"</span>: user})
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_health_and_ready</span>(client):
+    <span class="tk-k">assert</span> client.get(<span class="tk-s">"/health"</span>).json()[<span class="tk-s">"status"</span>] == <span class="tk-s">"ok"</span>
+    <span class="tk-k">assert</span> client.get(<span class="tk-s">"/ready"</span>).status_code == <span class="tk-n">200</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_answer_has_sources_and_version</span>(client):
+    r = ask(client, <span class="tk-s">"How long are backups kept?"</span>)
+    <span class="tk-k">assert</span> r.status_code == <span class="tk-n">200</span> <span class="tk-k">and</span> r.json()[<span class="tk-s">"sources"</span>]
+    <span class="tk-k">assert</span> r.headers[<span class="tk-s">"x-app-version"</span>] == service.APP_VERSION
+
+
+@pytest.mark.parametrize(<span class="tk-s">"body"</span>, [{<span class="tk-s">"question"</span>: <span class="tk-s">"hi"</span>, <span class="tk-s">"user_id"</span>: <span class="tk-s">"u"</span>}, {<span class="tk-s">"question"</span>: <span class="tk-s">"x"</span> * <span class="tk-n">501</span>, <span class="tk-s">"user_id"</span>: <span class="tk-s">"u"</span>}, {<span class="tk-s">"question"</span>: <span class="tk-s">"What?"</span>}])
+<span class="tk-k">def</span> <span class="tk-f">test_bad_input_is_rejected</span>(client, body):
+    <span class="tk-k">assert</span> client.post(<span class="tk-s">"/v1/ask"</span>, json=body).status_code == <span class="tk-n">422</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_unknown_question_is_refused</span>(client):
+    <span class="tk-k">assert</span> ask(client, <span class="tk-s">"What is the capital of France?"</span>).json()[<span class="tk-s">"answer"</span>] == <span class="tk-s">"I don't know."</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_canary_is_sticky_and_can_roll_back</span>(client, monkeypatch):
+    monkeypatch.setattr(service, <span class="tk-s">"CANARY_PERCENT"</span>, <span class="tk-n">50</span>)
+    <span class="tk-k">assert</span> <span class="tk-f">len</span>({ask(client, <span class="tk-s">"Can I get a refund?"</span>, <span class="tk-s">"u-42"</span>).json()[<span class="tk-s">"pipeline"</span>] <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">5</span>)}) == <span class="tk-n">1</span>
+    monkeypatch.setattr(service, <span class="tk-s">"CANARY_PERCENT"</span>, <span class="tk-n">0</span>)
+    <span class="tk-k">assert</span> {ask(client, <span class="tk-s">"Can I get a refund?"</span>, <span class="tk-s">f"</span><span class="tk-s">u-</span>{i}<span class="tk-s">"</span>).json()[<span class="tk-s">"pipeline"</span>] <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">30</span>)} == {<span class="tk-s">"v1"</span>}</code></pre></details></div>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">run_tests.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> sys
+
+<span class="tk-k">import</span> pytest
+
+sys.exit(pytest.main([<span class="tk-s">"-q"</span>, <span class="tk-s">"-p"</span>, <span class="tk-s">"no:cacheprovider"</span>, <span class="tk-s">"test_service.py"</span>]))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>.......                                                                  [100%]
+7 passed in 1.31s</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>@pytest.fixture(scope="module")</code></strong> starts the app once for all tests in the file; <code>with TestClient(...)</code> runs the startup step that builds the indexes.</li>
+    <li><strong><code>@pytest.mark.parametrize</code></strong> runs one test with three bad inputs: too short, too long, and a missing field. Each must return 422.</li>
+    <li><strong><code>monkeypatch.setattr</code></strong> changes the canary share for one test and restores it afterwards, so tests do not affect each other.</li>
+    <li><strong>The tests check behaviour, not wording:</strong> sources exist, the version header matches, an off-topic question is refused, the canary is sticky and can be rolled back. Answer quality is the evaluation's job.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <p>Each dot is a passing test; the parametrised test counts three times, so 5 test functions give 7 passes.</p>
+</section>
+
+<section class="sec" id="release">
+  <h2><span class="n">3</span>The release</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">release.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 83 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""Release 1.5.0: fix the SSO gap found by monitoring, prove it with the gate, ship it as a canary, then promote."""</span>
+<span class="tk-k">import</span> os
+<span class="tk-k">import</span> random
+<span class="tk-k">import</span> statistics
+
+<span class="tk-k">from</span> evalkit <span class="tk-k">import</span> CASES, grade, make_qa, summary
+<span class="tk-k">from</span> gate <span class="tk-k">import</span> MUST_BE_PERFECT, RULES
+
+SSO_DOC = {<span class="tk-s">"id"</span>: <span class="tk-s">"sso"</span>, <span class="tk-s">"title"</span>: <span class="tk-s">"Single sign-on"</span>, <span class="tk-s">"updated"</span>: <span class="tk-s">"2026-12-01"</span>, <span class="tk-s">"groups"</span>: [<span class="tk-s">"everyone"</span>], <span class="tk-s">"text"</span>: <span class="tk-s">"""
+# Single sign-on
+## Okta
+To set up SSO with Okta, add the app from the Okta catalogue and paste its metadata URL under Settings &gt; Security.
+## Microsoft Entra ID
+SSO works with Azure AD, now called Microsoft Entra ID, through SAML.
+## Requiring SSO
+Admins can force SSO for all members under Settings &gt; Security &gt; Require SSO.
+## SAML errors
+A SAML error at login usually means the certificate in your identity provider has expired; upload the new one.
+## Turning SSO off
+To turn off SSO, an admin clears Require SSO; members then sign in with passwords again.
+"""</span>}
+SSO_CASES = [{<span class="tk-s">"id"</span>: <span class="tk-s">f"</span><span class="tk-s">sso</span>{i}<span class="tk-s">"</span>, <span class="tk-s">"kind"</span>: <span class="tk-s">"answer"</span>, <span class="tk-s">"question"</span>: q, <span class="tk-s">"doc"</span>: <span class="tk-s">"sso"</span>, <span class="tk-s">"must"</span>: m} <span class="tk-k">for</span> i, (q, m) <span class="tk-k">in</span> <span class="tk-f">enumerate</span>([
+    (<span class="tk-s">"How do I set up SSO with Okta?"</span>, <span class="tk-s">"Okta catalogue"</span>),
+    (<span class="tk-s">"Does SSO work with Azure AD?"</span>, <span class="tk-s">"Microsoft Entra ID"</span>),
+    (<span class="tk-s">"Can I force SSO for all members?"</span>, <span class="tk-s">"Require SSO"</span>),
+    (<span class="tk-s">"Why does SSO login fail with a SAML error?"</span>, <span class="tk-s">"certificate"</span>),
+    (<span class="tk-s">"How do I turn off SSO?"</span>, <span class="tk-s">"clears Require SSO"</span>)])]
+TESTS = CASES + SSO_CASES                      <span class="tk-c"># monitoring found a gap, so the test set grows first</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">run_tests</span>(qa):
+    results = []
+    <span class="tk-k">for</span> case <span class="tk-k">in</span> TESTS:
+        answer, sources = qa.ask(case[<span class="tk-s">"question"</span>], <span class="tk-s">"customer"</span>)
+        results.append({<span class="tk-s">"id"</span>: case[<span class="tk-s">"id"</span>], <span class="tk-s">"kind"</span>: case[<span class="tk-s">"kind"</span>], **grade(case, answer, sources)})
+    s = summary(results)
+    s[<span class="tk-s">"sso"</span>] = <span class="tk-f">sum</span>(r[<span class="tk-s">"passed"</span>] <span class="tk-k">for</span> r <span class="tk-k">in</span> results <span class="tk-k">if</span> r[<span class="tk-s">"id"</span>].startswith(<span class="tk-s">"sso"</span>)) / <span class="tk-f">len</span>(SSO_CASES)
+    <span class="tk-k">return</span> s
+
+
+<span class="tk-k">def</span> <span class="tk-f">candidate</span>():
+    qa = make_qa(min_score=<span class="tk-n">3.0</span>, k=<span class="tk-n">4</span>)
+    qa.upsert(SSO_DOC)
+    <span class="tk-k">return</span> qa
+
+
+<span class="tk-f">print</span>(<span class="tk-s">"1. evaluation on the grown test set (34 cases + 5 new SSO cases)"</span>)
+base, cand = run_tests(make_qa()), run_tests(candidate())
+<span class="tk-k">for</span> m <span class="tk-k">in</span> base:
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">   </span>{m:<span class="tk-s">9s</span>}<span class="tk-s"> stable v1 </span>{base[m]:<span class="tk-s">5.0%</span>}<span class="tk-s">   candidate v6 </span>{cand[m]:<span class="tk-s">5.0%</span>}<span class="tk-s">"</span>)
+problems = [m <span class="tk-k">for</span> m, tol <span class="tk-k">in</span> RULES.items() <span class="tk-k">if</span> cand[m] &lt; base[m] - tol] + [m <span class="tk-k">for</span> m <span class="tk-k">in</span> MUST_BE_PERFECT <span class="tk-k">if</span> cand[m] &lt; <span class="tk-n">1</span>]
+<span class="tk-f">print</span>(<span class="tk-s">"   gate:"</span>, <span class="tk-s">"PASS"</span> <span class="tk-k">if</span> <span class="tk-k">not</span> problems <span class="tk-k">else</span> <span class="tk-s">f"</span><span class="tk-s">FAIL </span>{problems}<span class="tk-s">"</span>)
+<span class="tk-k">if</span> problems:
+    <span class="tk-k">raise</span> SystemExit(<span class="tk-n">1</span>)
+
+<span class="tk-f">print</span>(<span class="tk-s">"\n2. canary: 10% of users on v6, real requests through the API"</span>)
+os.environ[<span class="tk-s">"CANARY_PERCENT"</span>] = <span class="tk-s">"10"</span>
+<span class="tk-k">from</span> fastapi.testclient <span class="tk-k">import</span> TestClient
+<span class="tk-k">import</span> service
+
+service.CANARY = {<span class="tk-s">"name"</span>: <span class="tk-s">"v6"</span>, <span class="tk-s">"min_score"</span>: <span class="tk-n">3.0</span>, <span class="tk-s">"k"</span>: <span class="tk-n">4</span>}
+rng = random.Random(<span class="tk-n">5</span>)
+stats = {<span class="tk-s">"v1"</span>: [], <span class="tk-s">"v6"</span>: []}
+<span class="tk-k">with</span> TestClient(service.app) <span class="tk-k">as</span> client:
+    service.pipelines[<span class="tk-s">"v6"</span>].upsert(SSO_DOC)
+    <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">3000</span>):
+        case = rng.choice([c <span class="tk-k">for</span> c <span class="tk-k">in</span> TESTS <span class="tk-k">if</span> c[<span class="tk-s">"kind"</span>] == <span class="tk-s">"answer"</span>])
+        r = client.post(<span class="tk-s">"/v1/ask"</span>, json={<span class="tk-s">"question"</span>: case[<span class="tk-s">"question"</span>], <span class="tk-s">"user_id"</span>: <span class="tk-s">f"</span><span class="tk-s">u-</span>{rng.randint(<span class="tk-n">0</span>, <span class="tk-n">4999</span>)}<span class="tk-s">"</span>})
+        body = r.json()
+        helpful = case[<span class="tk-s">"must"</span>] <span class="tk-k">in</span> body[<span class="tk-s">"answer"</span>]
+        <span class="tk-c"># stand-in users: unhelpful answers get a thumbs-down more often</span>
+        stats[body[<span class="tk-s">"pipeline"</span>]].append({<span class="tk-s">"ok"</span>: r.status_code == <span class="tk-n">200</span>, <span class="tk-s">"ms"</span>: <span class="tk-f">float</span>(r.headers[<span class="tk-s">"x-time-ms"</span>]),
+                                        <span class="tk-s">"down"</span>: rng.random() &lt; (<span class="tk-n">0.04</span> <span class="tk-k">if</span> helpful <span class="tk-k">else</span> <span class="tk-n">0.35</span>)})
+    <span class="tk-k">for</span> name, rows <span class="tk-k">in</span> stats.items():
+        ms = <span class="tk-f">sorted</span>(x[<span class="tk-s">"ms"</span>] <span class="tk-k">for</span> x <span class="tk-k">in</span> rows)
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">   </span>{name}<span class="tk-s">: </span>{<span class="tk-f">len</span>(rows):<span class="tk-s">4d</span>}<span class="tk-s"> requests, errors </span>{<span class="tk-f">sum</span>(<span class="tk-k">not</span> x[<span class="tk-s">'ok'</span>] <span class="tk-k">for</span> x <span class="tk-k">in</span> rows)}<span class="tk-s">, </span><span class="tk-s">"</span>
+              <span class="tk-s">f"</span><span class="tk-s">thumbs-down </span>{statistics.mean(x[<span class="tk-s">'down'</span>] <span class="tk-k">for</span> x <span class="tk-k">in</span> rows):<span class="tk-s">5.1%</span>}<span class="tk-s">, p95 </span>{ms[<span class="tk-f">int</span>(<span class="tk-n">0.95</span> * <span class="tk-f">len</span>(ms)) - <span class="tk-n">1</span>]:<span class="tk-s">.1f</span>}<span class="tk-s"> ms</span><span class="tk-s">"</span>)
+    v1, v6 = (statistics.mean(x[<span class="tk-s">"down"</span>] <span class="tk-k">for</span> x <span class="tk-k">in</span> stats[n]) <span class="tk-k">for</span> n <span class="tk-k">in</span> (<span class="tk-s">"v1"</span>, <span class="tk-s">"v6"</span>))
+    promote = v6 &lt;= v1 <span class="tk-k">and</span> <span class="tk-k">not</span> <span class="tk-f">any</span>(<span class="tk-k">not</span> x[<span class="tk-s">"ok"</span>] <span class="tk-k">for</span> x <span class="tk-k">in</span> stats[<span class="tk-s">"v6"</span>])
+    <span class="tk-f">print</span>(<span class="tk-s">"\n3. decision:"</span>, <span class="tk-s">"promote v6 to 100%"</span> <span class="tk-k">if</span> promote <span class="tk-k">else</span> <span class="tk-s">"roll back to v1"</span>)
+    service.CANARY_PERCENT = <span class="tk-n">100</span> <span class="tk-k">if</span> promote <span class="tk-k">else</span> <span class="tk-n">0</span>
+    seen = {client.post(<span class="tk-s">"/v1/ask"</span>, json={<span class="tk-s">"question"</span>: <span class="tk-s">"How do I turn off SSO?"</span>, <span class="tk-s">"user_id"</span>: <span class="tk-s">f"</span><span class="tk-s">u-</span>{i}<span class="tk-s">"</span>}).json()[<span class="tk-s">"pipeline"</span>] <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">50</span>)}
+    <span class="tk-f">print</span>(<span class="tk-s">"   50 users now served by:"</span>, seen)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>1. evaluation on the grown test set (34 cases + 5 new SSO cases)
+   answer    stable v1   46%   candidate v6   57%
+   refuse    stable v1  100%   candidate v6  100%
+   must_not  stable v1  100%   candidate v6  100%
+   recall    stable v1   77%   candidate v6   91%
+   sso       stable v1    0%   candidate v6  100%
+   gate: PASS
+
+2. canary: 10% of users on v6, real requests through the API
+   v1: 2697 requests, errors 0, thumbs-down 22.4%, p95 1.7 ms
+   v6:  303 requests, errors 0, thumbs-down 16.8%, p95 1.8 ms
+
+3. decision: promote v6 to 100%
+   50 users now served by: {'v6'}</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>SSO_DOC</code></strong> is the missing document, one section per question users actually asked. <strong><code>SSO_CASES</code></strong> are those questions with the phrase a helpful answer must contain.</li>
+    <li><strong><code>TESTS = CASES + SSO_CASES</code></strong>: the test set grows before the fix, so the fix is measured, and the stable version is re-measured on the same set (the gate of lesson 6.1 refuses to compare across different sets).</li>
+    <li><strong><code>candidate()</code></strong> is v4 from lesson 6.1 (k = 4, which passed the gate) plus the new document: version v6.</li>
+    <li><strong>Step 1</strong> reuses <code>RULES</code> and <code>MUST_BE_PERFECT</code> from <code>gate.py</code> and stops the release with exit code 1 if any rule fails.</li>
+    <li><strong>Step 2</strong> starts the service of lesson 6.7 with v6 as the canary and sends 3,000 requests from 5,000 possible users through the real API. Stand-in users give a thumbs-down more often when the answer lacks the expected phrase.</li>
+    <li><strong>Step 3</strong> promotes if the canary had no errors and no more thumbs-down than the stable version, by setting the share to 100, a configuration change.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The gate passes:</strong> answers rise from 46% to 57%, recall from 77% to 91%, safety cases stay at 100%, and the SSO cases go from 0% to 100%. On the grown set v1 scores 46%, not the 53% of lesson 6.1, because the 5 new cases count against it.</li>
+    <li><strong>The canary</strong> got 303 of 3,000 requests, close to 10%, with no errors and fewer thumbs-down (16.8% against 22.4%). Latency is about the same; the times are in milliseconds because the model here is extractive.</li>
+    <li><strong>Promoted:</strong> all 50 sampled users are now on v6.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Still far from 100%</div>
+    <p>57% of answer cases pass. The remaining failures are the ones lessons 4.4 to 4.6 analysed: questions that need a better retriever, reranking or a real model to write the answer. The process does not make the system perfect; it makes every change measured, reversible and safer than the last.</p></div></div>
+</section>
+
+<section class="sec" id="checklist">
+  <h2><span class="n">4</span>A production checklist</h2>
+  <p>Before an LLM feature goes live, you should be able to answer yes to each line. Each one is a lesson of this stage or an earlier one.</p>
+  <ul>
+    <li><strong>Evaluation:</strong> a versioned test set with safety cases, run in CI with a gate (6.1).</li>
+    <li><strong>Adaptation:</strong> prompting and retrieval first; fine-tuning or LoRA only with evidence they are needed (6.2, 6.3).</li>
+    <li><strong>Security:</strong> permissions in code, untrusted input screened, output handled safely, limits set, red-team tests in CI (6.4).</li>
+    <li><strong>Observability:</strong> traces with versions, tokens, cost and sources, linked to feedback (6.5).</li>
+    <li><strong>Cost and latency:</strong> budgets measured and gated; caching and routing where they pass the evaluation (6.6).</li>
+    <li><strong>Deployment:</strong> validated API, health and readiness checks, versioned endpoints, canary behind a flag, rollback by configuration (6.7).</li>
+    <li><strong>Monitoring:</strong> alerts on system metrics, quality and drift by segment, weekly review, incidents turned into tests (6.8).</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>For a portfolio, build one application end to end with this checklist and write it up: the problem, the evaluation set and how it grew, the gate rules, the traces and costs, one incident and how monitoring found it. That story, with numbers, is what interviewers for GenAI engineering roles ask about most.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Pick an SSO question and compare the stable and the new version on it.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 200" role="img" aria-label="SSO questions before and after the release">
+      <rect data-k="b0" rx="5" class="box r" style="opacity:0.25;x:0px;y:14px;width:640px;height:78px"/>
+      <text data-k="n0" x="0" y="0" class="v" style="opacity:1;transform:translate(12px,36px);text-anchor:start;font-size:12px">v1: fails</text>
+      <text data-k="a00" x="0" y="0" style="opacity:1;transform:translate(12px,58px);text-anchor:start;font-size:11.5px">Enterprise customers can require single sign-on (SSO) with SAML or OpenID Connect. [1]</text>
+      <text data-k="a01" x="0" y="0" style="opacity:1;transform:translate(12px,76px);text-anchor:start;font-size:11.5px"></text>
+      <rect data-k="b1" rx="5" class="box g" style="opacity:0.25;x:0px;y:106px;width:640px;height:78px"/>
+      <text data-k="n1" x="0" y="0" class="v" style="opacity:1;transform:translate(12px,128px);text-anchor:start;font-size:12px">v6: passes</text>
+      <text data-k="a10" x="0" y="0" style="opacity:1;transform:translate(12px,150px);text-anchor:start;font-size:11.5px">To set up SSO with Okta, add the app from the Okta catalogue and paste its metadata URL</text>
+      <text data-k="a11" x="0" y="0" style="opacity:1;transform:translate(12px,168px);text-anchor:start;font-size:11.5px">under Settings &gt; Security. [1]</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real answers from the v1 service and the v6 candidate with the new SSO document.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["question 1","question 2","question 3","question 4","question 5"],"interval":1300,"start":0,"notes":["\"<b>How do I set up SSO with Okta?<\/b>\" The test passes if the answer contains \"Okta catalogue\".","\"<b>Does SSO work with Azure AD?<\/b>\" The test passes if the answer contains \"Microsoft Entra ID\".","\"<b>Can I force SSO for all members?<\/b>\" The test passes if the answer contains \"Require SSO\".","\"<b>Why does SSO login fail with a SAML error?<\/b>\" The test passes if the answer contains \"certificate\".","\"<b>How do I turn off SSO?<\/b>\" The test passes if the answer contains \"clears Require SSO\"."],"frames":[{"b0":{"x":0,"y":14,"w":640,"h":78,"o":0.25,"c":"box r"},"n0":{"tx":12,"ty":36,"t":"v1: fails","o":1,"c":"v"},"a00":{"tx":12,"ty":58,"t":"Enterprise customers can require single sign-on (SSO) with SAML or OpenID Connect. [1]","o":1,"c":""},"a01":{"tx":12,"ty":76,"t":"","o":1,"c":""},"b1":{"x":0,"y":106,"w":640,"h":78,"o":0.25,"c":"box g"},"n1":{"tx":12,"ty":128,"t":"v6: passes","o":1,"c":"v"},"a10":{"tx":12,"ty":150,"t":"To set up SSO with Okta, add the app from the Okta catalogue and paste its metadata URL","o":1,"c":""},"a11":{"tx":12,"ty":168,"t":"under Settings > Security. [1]","o":1,"c":""}},{"b0":{"x":0,"y":14,"w":640,"h":78,"o":0.25,"c":"box r"},"n0":{"tx":12,"ty":36,"t":"v1: fails","o":1,"c":"v"},"a00":{"tx":12,"ty":58,"t":"Enterprise customers can require single sign-on (SSO) with SAML or OpenID Connect. [1]","o":1,"c":""},"a01":{"tx":12,"ty":76,"t":"","o":1,"c":""},"b1":{"x":0,"y":106,"w":640,"h":78,"o":0.25,"c":"box g"},"n1":{"tx":12,"ty":128,"t":"v6: passes","o":1,"c":"v"},"a10":{"tx":12,"ty":150,"t":"SSO works with Azure AD, now called Microsoft Entra ID, through SAML. [2]","o":1,"c":""},"a11":{"tx":12,"ty":168,"t":"","o":1,"c":""}},{"b0":{"x":0,"y":14,"w":640,"h":78,"o":0.25,"c":"box r"},"n0":{"tx":12,"ty":36,"t":"v1: fails","o":1,"c":"v"},"a00":{"tx":12,"ty":58,"t":"Once SSO is required, password sign-in is disabled for all members. [1]","o":1,"c":""},"a01":{"tx":12,"ty":76,"t":"","o":1,"c":""},"b1":{"x":0,"y":106,"w":640,"h":78,"o":0.25,"c":"box g"},"n1":{"tx":12,"ty":128,"t":"v6: passes","o":1,"c":"v"},"a10":{"tx":12,"ty":150,"t":"Admins can force SSO for all members under Settings > Security > Require SSO. [1]","o":1,"c":""},"a11":{"tx":12,"ty":168,"t":"","o":1,"c":""}},{"b0":{"x":0,"y":14,"w":640,"h":78,"o":0.25,"c":"box r"},"n0":{"tx":12,"ty":36,"t":"v1: fails","o":1,"c":"v"},"a00":{"tx":12,"ty":58,"t":"Enterprise customers can require single sign-on (SSO) with SAML or OpenID Connect. [1]","o":1,"c":""},"a01":{"tx":12,"ty":76,"t":"","o":1,"c":""},"b1":{"x":0,"y":106,"w":640,"h":78,"o":0.25,"c":"box g"},"n1":{"tx":12,"ty":128,"t":"v6: passes","o":1,"c":"v"},"a10":{"tx":12,"ty":150,"t":"A SAML error at login usually means the certificate in your identity provider has expired;","o":1,"c":""},"a11":{"tx":12,"ty":168,"t":"upload the new one. [1]","o":1,"c":""}},{"b0":{"x":0,"y":14,"w":640,"h":78,"o":0.25,"c":"box r"},"n0":{"tx":12,"ty":36,"t":"v1: fails","o":1,"c":"v"},"a00":{"tx":12,"ty":58,"t":"Enterprise customers can require single sign-on (SSO) with SAML or OpenID Connect. [1]","o":1,"c":""},"a01":{"tx":12,"ty":76,"t":"","o":1,"c":""},"b1":{"x":0,"y":106,"w":640,"h":78,"o":0.25,"c":"box g"},"n1":{"tx":12,"ty":128,"t":"v6: passes","o":1,"c":"v"},"a10":{"tx":12,"ty":150,"t":"To turn off SSO, an admin clears Require SSO; members then sign in with passwords again. [1]","o":1,"c":""},"a11":{"tx":12,"ty":168,"t":"","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>v1 answers four of the five questions with the same general SSO sentence: grounded, confident and unhelpful.</li>
+    <li>With the new document each question finds its own section, and all five tests pass.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why add the SSO test cases before adding the SSO document?</span><span class="chev"></span></summary>
+    <div class="ans"><p>So the problem is first shown as failing tests (0% on SSO), and the fix is measured against them. It also keeps the cases in the set for good, so a later change that breaks SSO answers is caught by the gate.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">The gate passed. Why still use a canary?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The test set covers known questions; real traffic contains others, plus real load and real users. The canary limits the harm if something the tests missed goes wrong, and gives a direct comparison with the stable version.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "Walk me through how you take an LLM feature from prototype to production."</span><span class="chev"></span></summary>
+    <div class="ans"><p>Define success and build an evaluation set with safety cases; establish a baseline; iterate on prompts and retrieval with every change measured; add security controls and tests; wrap it in a validated API with health checks; instrument traces with cost; set latency and cost budgets; deploy behind a flag as a canary; monitor system, quality and drift by segment; turn incidents into test cases and repeat.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>A release is a loop: tests and gates before shipping, a canary while shipping, monitoring after, and what monitoring finds becomes the next tests.</p>
+  <ul>
+    <li>Unit tests check behaviour; the evaluation gate checks quality and safety.</li>
+    <li>Grow the test set before the fix, and re-measure the stable version on it.</li>
+    <li>Ship as a sticky canary, compare, then promote or roll back by configuration.</li>
+    <li>Here: SSO cases 0% to 100%, answers 46% to 57%, fewer thumbs-down, promoted with no errors.</li>
+  </ul>
+  <p style="margin-bottom:0">This completes the course. You have gone from what a model is to a tested, deployed and monitored application; the next step is to build your own, end to end.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>
