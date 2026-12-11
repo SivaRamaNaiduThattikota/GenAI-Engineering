@@ -146,8 +146,12 @@ const COURSE = [
     title: 'Milestone: a document Q&A app',
     desc: 'Stage 4 put together: a document Q&A service with updates, permissions, hybrid search, refusals, cited and checked answers, and tests.',
     keys: 'milestone document q&a rag service upsert delete permissions hybrid search citations tests' },
-  { id: 'l5-1', stage: 5, num: '5.1', soon: true, title: 'Workflows and agents',
-    desc: 'When a fixed sequence of steps is enough, when a model should choose the steps, and what each costs.' },
+  { id: 'l5-1', stage: 5, num: '5.1', file: 'lessons/5-1-workflows-and-agents.html', mins: 45,
+    title: 'Workflows and agents',
+    desc: 'The same multi-step task as a workflow and as an agent loop, compared under failing tools, workflow patterns, and how to choose.',
+    keys: 'workflow agent agent loop control flow chaining routing parallelisation evaluator optimizer tool calling max steps budget trace failure handling' },
+  { id: 'l5-2', stage: 5, num: '5.2', soon: true, title: 'State and memory',
+    desc: 'What an agent remembers within a task and across tasks, and how to store it safely.' },
 ];
 
 (function () {

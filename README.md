@@ -41,6 +41,7 @@ Live site: https://sivaramanaiduthattikota.github.io/GenAI-Engineering/
 - 4.8 Permissions and freshness
 - 4.9 Evaluating RAG
 - 4.10 Milestone: a document Q&A app
+- 5.1 Workflows and agents
 
 ## Running locally
 

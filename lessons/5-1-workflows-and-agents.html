@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>5.1 · Workflows and agents</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l5-1" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 5 · Agents and workflows</span></div>
+  <h1>5.1 Workflows and agents</h1>
+  <p>Many useful tasks need several steps: look something up, compare, look up something else, then answer. There are two ways to run them. In a <strong>workflow</strong> your code decides the steps; in an <strong>agent</strong> the model decides, one step at a time, in a loop. This lesson builds the same task both ways, breaks the tools on purpose, and works out when each one is the right choice.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 5</span><span class="chip">3 real runs</span><span class="chip">Python</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="two">
+  <h2><span class="n">1</span>Who decides the next step?</h2>
+  <p>Lesson 3.5 had the model ask for one tool and then answer. Real tasks often need more: "Will my order arrive before my trip to Paris on 13 December, and what weather should I pack for?" needs the order's delivery date, a date comparison and a forecast. The question is who sequences those steps.</p>
+  <div class="point"><div class="point-n">W</div><div>
+    <div class="point-t">Workflow: the code decides</div>
+    <p>You write the steps in order: get the order, compare dates, get the weather, write the answer. Some steps may be LLM calls (summarise, classify, draft), but the path is fixed in code, so every run takes the same route.</p></div></div>
+  <div class="point"><div class="point-n">A</div><div>
+    <div class="point-t">Agent: the model decides</div>
+    <p>You give the model a goal and tools, then loop: the model looks at what it knows, chooses the next action (a tool call or the final answer), your code executes it and adds the result, and the model chooses again. The path is decided at run time.</p></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 158" role="img" aria-label="A line from one call to workflow to agent, with predictability on one side and flexibility on the other">
+      <defs><marker id="a51a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="20" width="190" height="58" rx="9" class="box o"/><text x="95.0" y="45.5" class="mid w">one call</text><text x="95.0" y="60.5" class="mid w">prompt → answer</text>
+      <rect x="220" y="20" width="190" height="58" rx="9" class="box a"/><text x="315.0" y="38.0" class="mid w">workflow</text><text x="315.0" y="53.0" class="mid w">your code runs fixed</text><text x="315.0" y="68.0" class="mid w">steps, some are LLM calls</text>
+      <path d="M194 49 L 216 49" class="arr " marker-end="url(#a51a)"/>
+      <rect x="440" y="20" width="190" height="58" rx="9" class="box b"/><text x="535.0" y="38.0" class="mid w">agent</text><text x="535.0" y="53.0" class="mid w">the model chooses the</text><text x="535.0" y="68.0" class="mid w">next step in a loop</text>
+      <path d="M414 49 L 436 49" class="arr " marker-end="url(#a51a)"/>
+      <text x="0" y="110" class="v">more predictable, cheaper, easier to test</text>
+      <text x="640" y="110" class="v" style="text-anchor:end">more flexible, handles the unexpected</text>
+      <line x1="0" y1="122" x2="640" y2="122" class="ax"/>
+      <text x="0" y="146">Use the simplest point on this line that solves the task.</text>
+    </svg></div>
+    <figcaption>Three ways to use a model for a task. Moving right buys flexibility and costs predictability, money and testability.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> A <strong>workflow</strong> is a program whose control flow is written by the developer, with LLM calls as steps. An <strong>agent</strong> is a loop in which the model chooses its next action from the goal and the results so far, using tools, until it decides it is done or hits a limit.</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>A workflow is like a scheduled ETL job or a stored procedure: fixed steps, the same order every night, easy to test and audit. An agent is like an analyst handed the question and access to the database: they decide which queries to run based on what each one returns. More flexible, but you check their work differently.</p></div></div>
+</section>
+
+<section class="sec" id="patterns">
+  <h2><span class="n">2</span>Workflow patterns</h2>
+  <p>Most production systems that look like "agents" are workflows built from a few patterns:</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 206" role="img" aria-label="Four workflow patterns: chain, route, parallel, evaluate and fix">
+      <defs><marker id="a51b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <text x="0" y="34" class="h">chain</text>
+      <rect x="130" y="10" width="150" height="36" rx="9" class="box a"/><text x="205.0" y="32.0" class="mid w">step 1</text>
+      <rect x="298" y="10" width="150" height="36" rx="9" class="box "/><text x="373.0" y="32.0" class="mid v">step 2</text>
+      <path d="M282 28 L 296 28" class="arr " marker-end="url(#a51b)"/>
+      <rect x="466" y="10" width="150" height="36" rx="9" class="box "/><text x="541.0" y="32.0" class="mid v">step 3</text>
+      <path d="M450 28 L 464 28" class="arr " marker-end="url(#a51b)"/>
+      <text x="0" y="82" class="h">route</text>
+      <rect x="130" y="58" width="150" height="36" rx="9" class="box a"/><text x="205.0" y="80.0" class="mid w">classify</text>
+      <rect x="298" y="58" width="150" height="36" rx="9" class="box "/><text x="373.0" y="80.0" class="mid v">handler A or B</text>
+      <path d="M282 76 L 296 76" class="arr " marker-end="url(#a51b)"/>
+      <text x="0" y="130" class="h">parallel</text>
+      <rect x="130" y="106" width="150" height="36" rx="9" class="box a"/><text x="205.0" y="128.0" class="mid w">split</text>
+      <rect x="298" y="106" width="150" height="36" rx="9" class="box "/><text x="373.0" y="128.0" class="mid v">map ×n</text>
+      <path d="M282 124 L 296 124" class="arr " marker-end="url(#a51b)"/>
+      <rect x="466" y="106" width="150" height="36" rx="9" class="box "/><text x="541.0" y="128.0" class="mid v">combine</text>
+      <path d="M450 124 L 464 124" class="arr " marker-end="url(#a51b)"/>
+      <text x="0" y="178" class="h">evaluate &amp; fix</text>
+      <rect x="130" y="154" width="150" height="36" rx="9" class="box a"/><text x="205.0" y="176.0" class="mid w">draft</text>
+      <rect x="298" y="154" width="150" height="36" rx="9" class="box "/><text x="373.0" y="176.0" class="mid v">check</text>
+      <path d="M282 172 L 296 172" class="arr " marker-end="url(#a51b)"/>
+      <rect x="466" y="154" width="150" height="36" rx="9" class="box "/><text x="541.0" y="176.0" class="mid v">revise ↺</text>
+      <path d="M450 172 L 464 172" class="arr " marker-end="url(#a51b)"/>
+    </svg></div>
+    <figcaption>Common workflow patterns. In each, your code fixes the structure; the model only fills in individual steps.</figcaption>
+  </figure>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Chaining</div>
+    <p>The output of one call is the input of the next: extract facts, then write a summary from the facts, then translate it. Each step is simpler and can be checked (lesson 3.3) before the next.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Routing</div>
+    <p>A first step classifies the request and sends it to a specialised handler: billing questions to one prompt and toolset, outages to another. Cheap questions can go to a cheap model (lesson 3.7).</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Parallelisation</div>
+    <p>Independent parts run at the same time: summarise 20 documents separately, then combine (lesson 2.9's map-reduce), or ask three times and take the majority answer.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Evaluate and fix</div>
+    <p>One step drafts, another checks against rules or tests, and the draft is revised until it passes or a limit is reached, like lesson 3.3's repair loop.</p></div></div>
+</section>
+
+<section class="sec" id="workflow">
+  <h2><span class="n">3</span>The task as a workflow</h2>
+  <p>Three small tools stand in for real services (an order system, a weather service and a date helper), with an <code>outage</code> switch to make them fail. Save as <code>tools5.py</code>:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">tools5.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-s">"""Tools for Stage 5: small, deterministic stand-ins for real services."""</span>
+<span class="tk-k">from</span> datetime <span class="tk-k">import</span> date
+
+ORDERS = {<span class="tk-s">"98765"</span>: {<span class="tk-s">"status"</span>: <span class="tk-s">"shipped"</span>, <span class="tk-s">"arrives"</span>: <span class="tk-s">"2026-12-12"</span>}, <span class="tk-s">"55555"</span>: {<span class="tk-s">"status"</span>: <span class="tk-s">"delayed"</span>, <span class="tk-s">"arrives"</span>: <span class="tk-s">"2026-12-20"</span>}}
+FORECAST = {(<span class="tk-s">"Paris"</span>, <span class="tk-s">"2026-12-13"</span>): <span class="tk-s">"4°C, light rain"</span>, (<span class="tk-s">"Hyderabad"</span>, <span class="tk-s">"2026-12-13"</span>): <span class="tk-s">"29°C, sunny"</span>}
+outage = <span class="tk-f">set</span>()                                       <span class="tk-c"># names of tools that are currently failing</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">get_order_status</span>(order_id):
+    <span class="tk-k">if</span> <span class="tk-s">"get_order_status"</span> <span class="tk-k">in</span> outage:
+        <span class="tk-k">raise</span> ConnectionError(<span class="tk-s">"order service unavailable"</span>)
+    <span class="tk-k">if</span> order_id <span class="tk-k">not</span> <span class="tk-k">in</span> ORDERS:
+        <span class="tk-k">return</span> {<span class="tk-s">"error"</span>: <span class="tk-s">f"</span><span class="tk-s">order </span>{order_id}<span class="tk-s"> not found</span><span class="tk-s">"</span>}
+    <span class="tk-k">return</span> ORDERS[order_id]
+
+
+<span class="tk-k">def</span> <span class="tk-f">get_weather</span>(city, day):
+    <span class="tk-k">if</span> <span class="tk-s">"get_weather"</span> <span class="tk-k">in</span> outage:
+        <span class="tk-k">raise</span> ConnectionError(<span class="tk-s">"weather service unavailable"</span>)
+    <span class="tk-k">return</span> {<span class="tk-s">"forecast"</span>: FORECAST.get((city, day), <span class="tk-s">"no forecast available"</span>)}
+
+
+<span class="tk-k">def</span> <span class="tk-f">days_between</span>(a, b):
+    <span class="tk-k">return</span> {<span class="tk-s">"days"</span>: (date.fromisoformat(b) - date.fromisoformat(a)).days}
+
+
+TOOLS = {<span class="tk-s">"get_order_status"</span>: get_order_status, <span class="tk-s">"get_weather"</span>: get_weather, <span class="tk-s">"days_between"</span>: days_between}</code></pre></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>ORDERS</code> and <code>FORECAST</code></strong> are fixed data, so every run is repeatable.</li>
+    <li><strong><code>outage</code></strong> is a set of tool names; a tool whose name is in it raises <code>ConnectionError</code>, like a service that is down.</li>
+    <li><strong><code>days_between(a, b)</code></strong> uses <code>date.fromisoformat</code> to turn "2026-12-12" into a date and subtracts.</li>
+    <li><strong><code>TOOLS</code></strong> maps names to functions, as in lesson 3.5.</li>
+  </ul>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">workflow.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">from</span> tools5 <span class="tk-k">import</span> days_between, get_order_status, get_weather
+
+
+<span class="tk-k">def</span> <span class="tk-f">trip_check_workflow</span>(order_id, city, trip_day):
+    <span class="tk-s">"""A workflow: the code fixes every step and their order in advance."""</span>
+    steps = []
+    order = get_order_status(order_id)                       <span class="tk-c"># step 1, always</span>
+    steps.append((<span class="tk-s">"get_order_status"</span>, order))
+    <span class="tk-k">if</span> <span class="tk-s">"error"</span> <span class="tk-k">in</span> order:
+        <span class="tk-k">return</span> <span class="tk-s">f"</span><span class="tk-s">I could not find order </span>{order_id}<span class="tk-s">.</span><span class="tk-s">"</span>, steps
+    gap = days_between(order[<span class="tk-s">"arrives"</span>], trip_day)           <span class="tk-c"># step 2, always</span>
+    steps.append((<span class="tk-s">"days_between"</span>, gap))
+    weather = get_weather(city, trip_day)                    <span class="tk-c"># step 3, always</span>
+    steps.append((<span class="tk-s">"get_weather"</span>, weather))
+    when = <span class="tk-s">"before"</span> <span class="tk-k">if</span> gap[<span class="tk-s">"days"</span>] &gt; <span class="tk-n">0</span> <span class="tk-k">else</span> <span class="tk-s">"after"</span>
+    answer = (<span class="tk-s">f"</span><span class="tk-s">Order </span>{order_id}<span class="tk-s"> is </span>{order[<span class="tk-s">'status'</span>]}<span class="tk-s"> and arrives on </span>{order[<span class="tk-s">'arrives'</span>]}<span class="tk-s">, </span>{<span class="tk-f">abs</span>(gap[<span class="tk-s">'days'</span>])}<span class="tk-s"> day(s) </span>{when}<span class="tk-s"> </span><span class="tk-s">"</span>
+              <span class="tk-s">f"</span><span class="tk-s">your trip. Forecast for </span>{city}<span class="tk-s"> on </span>{trip_day}<span class="tk-s">: </span>{weather[<span class="tk-s">'forecast'</span>]}<span class="tk-s">.</span><span class="tk-s">"</span>)
+    <span class="tk-k">return</span> answer, steps
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    answer, steps = trip_check_workflow(<span class="tk-s">"98765"</span>, <span class="tk-s">"Paris"</span>, <span class="tk-s">"2026-12-13"</span>)
+    <span class="tk-k">for</span> name, result <span class="tk-k">in</span> steps:
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{name:<span class="tk-s">17s</span>}<span class="tk-s"> -&gt; </span>{result}<span class="tk-s">"</span>)
+    <span class="tk-f">print</span>(<span class="tk-s">"answer:"</span>, answer)
+    <span class="tk-f">print</span>(<span class="tk-s">"tool calls:"</span>, <span class="tk-f">len</span>(steps))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>  get_order_status  -&gt; {'status': 'shipped', 'arrives': '2026-12-12'}
+  days_between      -&gt; {'days': 1}
+  get_weather       -&gt; {'forecast': '4°C, light rain'}
+answer: Order 98765 is shipped and arrives on 2026-12-12, 1 day(s) before your trip. Forecast for Paris on 2026-12-13: 4°C, light rain.
+tool calls: 3</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>Three calls in a fixed order</strong>, each result stored in <code>steps</code> for inspection.</li>
+    <li><strong>One branch</strong>: if the order is not found, stop early with a clear answer. Every branch a workflow has was written by a person.</li>
+    <li><strong>The answer is assembled by code</strong> from the results; in a real system this last step is often an LLM call that writes it nicely from the same facts.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Three tool calls, always the same three</strong>, and a complete answer: the order arrives on 12 December, one day before the trip, with the Paris forecast.</li>
+    <li><strong>The cost and the path are known in advance:</strong> three calls, no surprises. That is the main strength of a workflow.</li>
+  </ul>
+</section>
+
+<section class="sec" id="agent">
+  <h2><span class="n">4</span>The task as an agent</h2>
+  <p>An agent needs a model that decides the next step. To keep this lesson runnable without an account, <code>stand_in_model</code> plays that role with plain rules; a real agent sends the goal, the history and the tool definitions to a model (lesson 3.5) and reads its tool call or answer. Everything else is the real agent loop.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">agent.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 47 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> json
+
+<span class="tk-k">from</span> tools5 <span class="tk-k">import</span> TOOLS
+
+
+<span class="tk-k">def</span> <span class="tk-f">stand_in_model</span>(goal, history):
+    <span class="tk-s">"""Plays the role of the LLM: looks at the goal and what it has learned so far, and decides the next action.
+    A real agent sends the same information to a model with tool definitions (lesson 3.5)."""</span>
+    known = {name: result <span class="tk-k">for</span> name, args, result <span class="tk-k">in</span> history <span class="tk-k">if</span> <span class="tk-s">"error"</span> <span class="tk-k">not</span> <span class="tk-k">in</span> <span class="tk-f">str</span>(result)}
+    failed = [name <span class="tk-k">for</span> name, args, result <span class="tk-k">in</span> history <span class="tk-k">if</span> <span class="tk-s">"error"</span> <span class="tk-k">in</span> <span class="tk-f">str</span>(result)]
+    <span class="tk-k">if</span> <span class="tk-s">"get_order_status"</span> <span class="tk-k">not</span> <span class="tk-k">in</span> known:
+        <span class="tk-k">if</span> failed.count(<span class="tk-s">"get_order_status"</span>) &gt;= <span class="tk-n">2</span>:
+            <span class="tk-k">return</span> {<span class="tk-s">"answer"</span>: <span class="tk-s">f"</span><span class="tk-s">I could not check order </span>{goal[<span class="tk-s">'order_id'</span>]}<span class="tk-s"> right now; please try again later.</span><span class="tk-s">"</span>}
+        <span class="tk-k">if</span> <span class="tk-f">any</span>(<span class="tk-s">"not found"</span> <span class="tk-k">in</span> <span class="tk-f">str</span>(r) <span class="tk-k">for</span> n, a, r <span class="tk-k">in</span> history):
+            <span class="tk-k">return</span> {<span class="tk-s">"answer"</span>: <span class="tk-s">f"</span><span class="tk-s">I could not find order </span>{goal[<span class="tk-s">'order_id'</span>]}<span class="tk-s">. Could you check the number?</span><span class="tk-s">"</span>}
+        <span class="tk-k">return</span> {<span class="tk-s">"tool"</span>: <span class="tk-s">"get_order_status"</span>, <span class="tk-s">"args"</span>: {<span class="tk-s">"order_id"</span>: goal[<span class="tk-s">"order_id"</span>]}}
+    order = known[<span class="tk-s">"get_order_status"</span>]
+    <span class="tk-k">if</span> <span class="tk-s">"days_between"</span> <span class="tk-k">not</span> <span class="tk-k">in</span> known:
+        <span class="tk-k">return</span> {<span class="tk-s">"tool"</span>: <span class="tk-s">"days_between"</span>, <span class="tk-s">"args"</span>: {<span class="tk-s">"a"</span>: order[<span class="tk-s">"arrives"</span>], <span class="tk-s">"b"</span>: goal[<span class="tk-s">"trip_day"</span>]}}
+    <span class="tk-k">if</span> <span class="tk-s">"get_weather"</span> <span class="tk-k">not</span> <span class="tk-k">in</span> known <span class="tk-k">and</span> failed.count(<span class="tk-s">"get_weather"</span>) &lt; <span class="tk-n">2</span>:
+        <span class="tk-k">return</span> {<span class="tk-s">"tool"</span>: <span class="tk-s">"get_weather"</span>, <span class="tk-s">"args"</span>: {<span class="tk-s">"city"</span>: goal[<span class="tk-s">"city"</span>], <span class="tk-s">"day"</span>: goal[<span class="tk-s">"trip_day"</span>]}}
+    gap = known[<span class="tk-s">"days_between"</span>][<span class="tk-s">"days"</span>]
+    weather = known.get(<span class="tk-s">"get_weather"</span>, {}).get(<span class="tk-s">"forecast"</span>, <span class="tk-s">"unavailable right now"</span>)
+    <span class="tk-k">return</span> {<span class="tk-s">"answer"</span>: <span class="tk-s">f"</span><span class="tk-s">Order </span>{goal[<span class="tk-s">'order_id'</span>]}<span class="tk-s"> arrives </span>{order[<span class="tk-s">'arrives'</span>]}<span class="tk-s">, </span>{<span class="tk-f">abs</span>(gap)}<span class="tk-s"> day(s) </span>{<span class="tk-s">'before'</span> <span class="tk-k">if</span> gap &gt; <span class="tk-n">0</span> <span class="tk-k">else</span> <span class="tk-s">'after'</span>}<span class="tk-s"> your trip. </span><span class="tk-s">"</span>
+                      <span class="tk-s">f"</span><span class="tk-s">Forecast for </span>{goal[<span class="tk-s">'city'</span>]}<span class="tk-s">: </span>{weather}<span class="tk-s">.</span><span class="tk-s">"</span>}
+
+
+<span class="tk-k">def</span> <span class="tk-f">run_agent</span>(goal, max_steps=<span class="tk-n">6</span>):
+    <span class="tk-s">"""An agent: a loop in which the model chooses each next step, until it answers or the budget runs out."""</span>
+    history = []
+    <span class="tk-k">for</span> step <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">1</span>, max_steps + <span class="tk-n">1</span>):
+        action = stand_in_model(goal, history)
+        <span class="tk-k">if</span> <span class="tk-s">"answer"</span> <span class="tk-k">in</span> action:
+            <span class="tk-k">return</span> action[<span class="tk-s">"answer"</span>], history
+        <span class="tk-k">try</span>:
+            result = TOOLS[action[<span class="tk-s">"tool"</span>]](**action[<span class="tk-s">"args"</span>])
+        <span class="tk-k">except</span> Exception <span class="tk-k">as</span> e:                       <span class="tk-c"># a failing tool becomes information, not a crash</span>
+            result = {<span class="tk-s">"error"</span>: <span class="tk-s">f"</span>{type(e).__name__}<span class="tk-s">: </span>{e}<span class="tk-s">"</span>}
+        history.append((action[<span class="tk-s">"tool"</span>], action[<span class="tk-s">"args"</span>], result))
+    <span class="tk-k">return</span> <span class="tk-s">"I ran out of steps before finishing."</span>, history
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    answer, history = run_agent({<span class="tk-s">"order_id"</span>: <span class="tk-s">"98765"</span>, <span class="tk-s">"city"</span>: <span class="tk-s">"Paris"</span>, <span class="tk-s">"trip_day"</span>: <span class="tk-s">"2026-12-13"</span>})
+    <span class="tk-k">for</span> n, (tool, args, result) <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(history, start=<span class="tk-n">1</span>):
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  step </span>{n}<span class="tk-s">: </span>{tool}<span class="tk-s">(</span>{json.dumps(args)}<span class="tk-s">) -&gt; </span>{result}<span class="tk-s">"</span>)
+    <span class="tk-f">print</span>(<span class="tk-s">"answer:"</span>, answer)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>  step 1: get_order_status({"order_id": "98765"}) -&gt; {'status': 'shipped', 'arrives': '2026-12-12'}
+  step 2: days_between({"a": "2026-12-12", "b": "2026-12-13"}) -&gt; {'days': 1}
+  step 3: get_weather({"city": "Paris", "day": "2026-12-13"}) -&gt; {'forecast': '4°C, light rain'}
+answer: Order 98765 arrives 2026-12-12, 1 day(s) before your trip. Forecast for Paris: 4°C, light rain.</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>stand_in_model(goal, history)</code></strong> is the decision step. It looks at which tools have succeeded (<code>known</code>) or failed (<code>failed</code>) and returns either <code>{"tool": ..., "args": ...}</code> or <code>{"answer": ...}</code>, the two kinds of output a model gives in tool calling. It gives up on a tool after two failures, and still answers with what it knows.</li>
+    <li><strong><code>run_agent(goal, max_steps)</code></strong> is the loop: ask for an action; if it is an answer, stop; otherwise run the tool and append <code>(tool, args, result)</code> to the history, then repeat.</li>
+    <li><strong><code>except Exception as e</code></strong> turns a failing tool into a result the model can read, instead of crashing the loop (lesson 3.5's rule).</li>
+    <li><strong><code>max_steps=6</code></strong> is the budget. Without it, a confused model could loop and spend forever.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>On the normal case the agent takes the same three steps</strong> as the workflow and gives the same answer. Here the agent adds nothing but uncertainty: a real model might take a different path or more steps on another run.</li>
+  </ul>
+</section>
+
+<section class="sec" id="compare">
+  <h2><span class="n">5</span>When things go wrong</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">compare.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> tools5
+<span class="tk-k">from</span> agent <span class="tk-k">import</span> run_agent
+<span class="tk-k">from</span> workflow <span class="tk-k">import</span> trip_check_workflow
+
+cases = [
+    (<span class="tk-s">"normal"</span>, <span class="tk-s">"98765"</span>, <span class="tk-f">set</span>()),
+    (<span class="tk-s">"unknown order"</span>, <span class="tk-s">"11111"</span>, <span class="tk-f">set</span>()),
+    (<span class="tk-s">"weather service down"</span>, <span class="tk-s">"98765"</span>, {<span class="tk-s">"get_weather"</span>}),
+    (<span class="tk-s">"order service down"</span>, <span class="tk-s">"98765"</span>, {<span class="tk-s">"get_order_status"</span>}),
+]
+<span class="tk-k">for</span> label, order_id, down <span class="tk-k">in</span> cases:
+    tools5.outage.clear()
+    tools5.outage.update(down)
+    <span class="tk-k">try</span>:
+        w_answer, w_steps = trip_check_workflow(order_id, <span class="tk-s">"Paris"</span>, <span class="tk-s">"2026-12-13"</span>)
+        w = <span class="tk-s">f"</span>{<span class="tk-f">len</span>(w_steps)}<span class="tk-s"> call</span>{<span class="tk-s">'s'</span> * (<span class="tk-f">len</span>(w_steps) != <span class="tk-n">1</span>)}<span class="tk-s">, answered</span><span class="tk-s">"</span>
+    <span class="tk-k">except</span> Exception <span class="tk-k">as</span> e:
+        w = <span class="tk-s">f"</span><span class="tk-s">crashed: </span>{type(e).__name__}<span class="tk-s">"</span>
+    a_answer, a_steps = run_agent({<span class="tk-s">"order_id"</span>: order_id, <span class="tk-s">"city"</span>: <span class="tk-s">"Paris"</span>, <span class="tk-s">"trip_day"</span>: <span class="tk-s">"2026-12-13"</span>})
+    n = <span class="tk-f">len</span>(a_steps)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{label:<span class="tk-s">22s</span>}<span class="tk-s"> workflow: </span>{w:<span class="tk-s">28s</span>}<span class="tk-s"> agent: </span>{n}<span class="tk-s"> call</span>{<span class="tk-s">'s'</span> * (n != <span class="tk-n">1</span>)}<span class="tk-s"> -&gt; </span>{a_answer[:<span class="tk-n">62</span>]}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>normal                 workflow: 3 calls, answered            agent: 3 calls -&gt; Order 98765 arrives 2026-12-12, 1 day(s) before your trip. For
+unknown order          workflow: 1 call, answered             agent: 1 call -&gt; I could not find order 11111. Could you check the number?
+weather service down   workflow: crashed: ConnectionError     agent: 4 calls -&gt; Order 98765 arrives 2026-12-12, 1 day(s) before your trip. For
+order service down     workflow: crashed: ConnectionError     agent: 2 calls -&gt; I could not check order 98765 right now; please try again late</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>Four cases</strong>: normal, an unknown order number, the weather service down, the order service down. <code>tools5.outage</code> is set for each.</li>
+    <li><strong>The workflow runs inside <code>try</code></strong> so a crash is reported instead of stopping the script.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Normal and unknown order: both behave well</strong>, because the workflow's author anticipated "not found".</li>
+    <li><strong>A service down: the workflow crashes, the agent adapts.</strong> With the weather down, the agent retries once, then answers with the delivery information and says the forecast is unavailable (4 calls). With the order service down, it retries once and explains it cannot check the order now.</li>
+    <li><strong>Be fair to the workflow:</strong> it crashed because it has no error handling, not because it is a workflow. Adding <code>try</code>/<code>except</code> with the same fallbacks would make it behave like the agent, predictably. Agents earn their place when the possible situations are too many or too varied to write down in advance.</li>
+  </ul>
+</section>
+
+<section class="sec" id="choose">
+  <h2><span class="n">6</span>Choosing</h2>
+  <div class="tbl"><table>
+    <thead><tr><th>Question</th><th>Points to a workflow</th><th>Points to an agent</th></tr></thead>
+    <tbody>
+    <tr><td>Can you list the steps in advance?</td><td>Yes, always the same few</td><td>No, they depend on what is found</td></tr>
+    <tr><td>How costly is a wrong action?</td><td>High: payments, emails, records</td><td>Low, or every action is reviewed</td></tr>
+    <tr><td>Latency and cost limits?</td><td>Tight</td><td>Several calls per task are acceptable</td></tr>
+    <tr><td>How will you test it?</td><td>Each step with fixed inputs</td><td>End-to-end scenarios, many runs</td></tr>
+    <tr><td>Examples</td><td>Ticket triage, document Q&amp;A, report generation</td><td>Coding assistants, research, open-ended support</td></tr>
+    </tbody></table></div>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Start with one call; move to a workflow when one call is not enough; move to an agent only where the workflow keeps growing branches for situations you cannot predict. Even then, keep agents bounded: a small set of tools, a step and cost budget, human approval for consequential actions, and full traces of every step. The rest of Stage 5 builds exactly those controls.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Step through the agent's trace when one of its tools fails.</p>
+  <figure class="fig viz" data-mode="steps">
+    <div class="sv"><svg viewBox="0 0 640 230" role="img" aria-label="The agent working around a failing tool">
+      <text x="0" y="16" class="h">Agent trace (weather service down)</text>
+      <rect data-k="r0" rx="5" class="box a" style="opacity:0;x:0px;y:28px;width:170px;height:32px"/>
+      <text data-k="t0" x="0" y="0" class="w" style="opacity:0;transform:translate(10px,49px);text-anchor:start;font-size:11.5px">1. get_order_status</text>
+      <text data-k="x0" x="0" y="0" class="tk" style="opacity:0;transform:translate(182px,49px);text-anchor:start;font-size:10.5px">{'status': 'shipped', 'arrives': '2026-12-12'}</text>
+      <rect data-k="r1" rx="5" class="box a" style="opacity:0;x:0px;y:68px;width:170px;height:32px"/>
+      <text data-k="t1" x="0" y="0" class="w" style="opacity:0;transform:translate(10px,89px);text-anchor:start;font-size:11.5px">2. days_between</text>
+      <text data-k="x1" x="0" y="0" class="tk" style="opacity:0;transform:translate(182px,89px);text-anchor:start;font-size:10.5px">{'days': 1}</text>
+      <rect data-k="r2" rx="5" class="box r" style="opacity:0;x:0px;y:108px;width:170px;height:32px"/>
+      <text data-k="t2" x="0" y="0" class="w" style="opacity:0;transform:translate(10px,129px);text-anchor:start;font-size:11.5px">3. get_weather</text>
+      <text data-k="x2" x="0" y="0" class="tk" style="opacity:0;transform:translate(182px,129px);text-anchor:start;font-size:10.5px">{'error': 'ConnectionError: weather service unavailable'}</text>
+      <rect data-k="r3" rx="5" class="box r" style="opacity:0;x:0px;y:148px;width:170px;height:32px"/>
+      <text data-k="t3" x="0" y="0" class="w" style="opacity:0;transform:translate(10px,169px);text-anchor:start;font-size:11.5px">4. get_weather</text>
+      <text data-k="x3" x="0" y="0" class="tk" style="opacity:0;transform:translate(182px,169px);text-anchor:start;font-size:10.5px">{'error': 'ConnectionError: weather service unavailable'}</text>
+      <text data-k="ans" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,216px);text-anchor:start;font-size:11.5px"></text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>A real run of run_agent() with the weather tool switched off. The workflow, which fixed its steps in advance, crashed on the same failure.</figcaption>
+    <script type="application/json">{"mode":"steps","name":"","labels":null,"interval":1700,"start":0,"notes":["The agent starts with the goal and no information. Each step: decide, call a tool, look at the result.","Step 1: called <b>get_order_status<\/b> and got {'status': 'shipped', 'arrives': '2026-12-12'}. ","Step 2: called <b>days_between<\/b> and got {'days': 1}. ","Step 3: called <b>get_weather<\/b> and got {'error': 'ConnectionError: weather service unavailable'}. The tool failed; the agent treats the error as information.","Step 4: called <b>get_weather<\/b> and got {'error': 'ConnectionError: weather service unavailable'}. The tool failed; the agent treats the error as information."],"frames":[{"r0":{"x":0,"y":28,"w":170,"h":32,"o":0,"c":"box a"},"t0":{"tx":10,"ty":49,"t":"1. get_order_status","o":0,"c":"w"},"x0":{"tx":182,"ty":49,"t":"{'status': 'shipped', 'arrives': '2026-12-12'}","o":0,"c":"tk"},"r1":{"x":0,"y":68,"w":170,"h":32,"o":0,"c":"box a"},"t1":{"tx":10,"ty":89,"t":"2. days_between","o":0,"c":"w"},"x1":{"tx":182,"ty":89,"t":"{'days': 1}","o":0,"c":"tk"},"r2":{"x":0,"y":108,"w":170,"h":32,"o":0,"c":"box r"},"t2":{"tx":10,"ty":129,"t":"3. get_weather","o":0,"c":"w"},"x2":{"tx":182,"ty":129,"t":"{'error': 'ConnectionError: weather service unavailable'}","o":0,"c":"tk"},"r3":{"x":0,"y":148,"w":170,"h":32,"o":0,"c":"box r"},"t3":{"tx":10,"ty":169,"t":"4. get_weather","o":0,"c":"w"},"x3":{"tx":182,"ty":169,"t":"{'error': 'ConnectionError: weather service unavailable'}","o":0,"c":"tk"},"ans":{"tx":0,"ty":216,"t":"","o":1,"c":"v"}},{"r0":{"x":0,"y":28,"w":170,"h":32,"o":1,"c":"box a"},"t0":{"tx":10,"ty":49,"t":"1. get_order_status","o":1,"c":"w"},"x0":{"tx":182,"ty":49,"t":"{'status': 'shipped', 'arrives': '2026-12-12'}","o":1,"c":"tk"},"r1":{"x":0,"y":68,"w":170,"h":32,"o":0,"c":"box a"},"t1":{"tx":10,"ty":89,"t":"2. days_between","o":0,"c":"w"},"x1":{"tx":182,"ty":89,"t":"{'days': 1}","o":0,"c":"tk"},"r2":{"x":0,"y":108,"w":170,"h":32,"o":0,"c":"box r"},"t2":{"tx":10,"ty":129,"t":"3. get_weather","o":0,"c":"w"},"x2":{"tx":182,"ty":129,"t":"{'error': 'ConnectionError: weather service unavailable'}","o":0,"c":"tk"},"r3":{"x":0,"y":148,"w":170,"h":32,"o":0,"c":"box r"},"t3":{"tx":10,"ty":169,"t":"4. get_weather","o":0,"c":"w"},"x3":{"tx":182,"ty":169,"t":"{'error': 'ConnectionError: weather service unavailable'}","o":0,"c":"tk"},"ans":{"tx":0,"ty":216,"t":"","o":1,"c":"v"}},{"r0":{"x":0,"y":28,"w":170,"h":32,"o":1,"c":"box a"},"t0":{"tx":10,"ty":49,"t":"1. get_order_status","o":1,"c":"w"},"x0":{"tx":182,"ty":49,"t":"{'status': 'shipped', 'arrives': '2026-12-12'}","o":1,"c":"tk"},"r1":{"x":0,"y":68,"w":170,"h":32,"o":1,"c":"box a"},"t1":{"tx":10,"ty":89,"t":"2. days_between","o":1,"c":"w"},"x1":{"tx":182,"ty":89,"t":"{'days': 1}","o":1,"c":"tk"},"r2":{"x":0,"y":108,"w":170,"h":32,"o":0,"c":"box r"},"t2":{"tx":10,"ty":129,"t":"3. get_weather","o":0,"c":"w"},"x2":{"tx":182,"ty":129,"t":"{'error': 'ConnectionError: weather service unavailable'}","o":0,"c":"tk"},"r3":{"x":0,"y":148,"w":170,"h":32,"o":0,"c":"box r"},"t3":{"tx":10,"ty":169,"t":"4. get_weather","o":0,"c":"w"},"x3":{"tx":182,"ty":169,"t":"{'error': 'ConnectionError: weather service unavailable'}","o":0,"c":"tk"},"ans":{"tx":0,"ty":216,"t":"","o":1,"c":"v"}},{"r0":{"x":0,"y":28,"w":170,"h":32,"o":1,"c":"box a"},"t0":{"tx":10,"ty":49,"t":"1. get_order_status","o":1,"c":"w"},"x0":{"tx":182,"ty":49,"t":"{'status': 'shipped', 'arrives': '2026-12-12'}","o":1,"c":"tk"},"r1":{"x":0,"y":68,"w":170,"h":32,"o":1,"c":"box a"},"t1":{"tx":10,"ty":89,"t":"2. days_between","o":1,"c":"w"},"x1":{"tx":182,"ty":89,"t":"{'days': 1}","o":1,"c":"tk"},"r2":{"x":0,"y":108,"w":170,"h":32,"o":1,"c":"box r"},"t2":{"tx":10,"ty":129,"t":"3. get_weather","o":1,"c":"w"},"x2":{"tx":182,"ty":129,"t":"{'error': 'ConnectionError: weather service unavailable'}","o":1,"c":"tk"},"r3":{"x":0,"y":148,"w":170,"h":32,"o":0,"c":"box r"},"t3":{"tx":10,"ty":169,"t":"4. get_weather","o":0,"c":"w"},"x3":{"tx":182,"ty":169,"t":"{'error': 'ConnectionError: weather service unavailable'}","o":0,"c":"tk"},"ans":{"tx":0,"ty":216,"t":"","o":1,"c":"v"}},{"r0":{"x":0,"y":28,"w":170,"h":32,"o":1,"c":"box a"},"t0":{"tx":10,"ty":49,"t":"1. get_order_status","o":1,"c":"w"},"x0":{"tx":182,"ty":49,"t":"{'status': 'shipped', 'arrives': '2026-12-12'}","o":1,"c":"tk"},"r1":{"x":0,"y":68,"w":170,"h":32,"o":1,"c":"box a"},"t1":{"tx":10,"ty":89,"t":"2. days_between","o":1,"c":"w"},"x1":{"tx":182,"ty":89,"t":"{'days': 1}","o":1,"c":"tk"},"r2":{"x":0,"y":108,"w":170,"h":32,"o":1,"c":"box r"},"t2":{"tx":10,"ty":129,"t":"3. get_weather","o":1,"c":"w"},"x2":{"tx":182,"ty":129,"t":"{'error': 'ConnectionError: weather service unavailable'}","o":1,"c":"tk"},"r3":{"x":0,"y":148,"w":170,"h":32,"o":1,"c":"box r"},"t3":{"tx":10,"ty":169,"t":"4. get_weather","o":1,"c":"w"},"x3":{"tx":182,"ty":169,"t":"{'error': 'ConnectionError: weather service unavailable'}","o":1,"c":"tk"},"ans":{"tx":0,"ty":216,"t":"answer: Order 98765 arrives 2026-12-12, 1 day(s) before your trip. Forecast for Paris: unava","o":1,"c":"v"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>After the weather tool fails twice the agent stops asking for it and answers with what it has.</li>
+    <li>Nobody wrote "if the weather fails, skip it" into the loop: the decision function chose it from the state.</li>
+    <li>The same behaviour in a workflow needs explicit error handling in code, which is often the better choice when failures are known.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">What is the one difference that makes something an agent rather than a workflow?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Who chooses the next step. In a workflow the code's control flow does; in an agent the model chooses each next action from the goal and the results so far, in a loop.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why does an agent loop need max_steps?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The model decides when to stop, and it can fail to: repeat a failing tool, chase irrelevant information, or loop. A step budget (and usually a cost budget) bounds time and money, and ends with a clear message.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">The workflow crashed when a service was down. Is that a reason to use an agent?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Not by itself. The crash came from missing error handling; a workflow with try/except and fallbacks handles known failures predictably. Agents help when the situations are too varied to anticipate in code.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Interview question: "When would you build an agent instead of a workflow?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>When the sequence of steps genuinely depends on intermediate results and cannot be enumerated, the cost of extra calls and some unpredictability is acceptable, and wrong actions are cheap or reviewed. Otherwise a workflow is cheaper, faster, easier to test and to audit. Either way: bounded tools, budgets, approvals and traces.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Workflows fix the steps in code; agents let the model choose them in a loop.</p>
+  <ul>
+    <li>Workflow patterns: chaining, routing, parallelisation, evaluate-and-fix.</li>
+    <li>An agent loop: decide, act, observe, repeat, within a step budget; tool errors become information.</li>
+    <li>On predictable tasks an agent only adds cost and variability; it pays off when situations cannot be listed in advance.</li>
+    <li>Use the simplest approach that works, and bound every agent.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>state and memory</strong>. What an agent should remember within a task and across tasks, and how to store it.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

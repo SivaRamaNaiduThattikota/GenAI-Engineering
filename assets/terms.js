@@ -202,4 +202,8 @@ const TERMS = [
   ['Citation', 'A link from a statement in an answer to the source that supports it.', 'l4-7'],
   ['Pre-filtering', 'Applying permission and metadata filters before ranking, so excluded chunks are never candidates.', 'l4-8'],
   ['Faithfulness', 'Whether everything an answer states is supported by its sources.', 'l4-9'],
+  ['Workflow', 'A program whose steps are fixed in code, with LLM calls as some of the steps.', 'l5-1'],
+  ['Agent', 'A loop in which the model chooses each next action (a tool call or the answer) until done or out of budget.', 'l5-1'],
+  ['Agent loop', 'Decide, act, observe, repeat: the cycle an agent runs, bounded by a step budget.', 'l5-1'],
+  ['Routing', 'A workflow pattern: classify the request, then send it to a specialised handler.', 'l5-1'],
 ];
