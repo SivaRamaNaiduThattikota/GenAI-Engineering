@@ -42,8 +42,12 @@ const COURSE = [
     title: 'Embeddings',
     desc: 'How a token ID becomes a learned vector, how similarity is measured, training real embeddings in NumPy, and token vs text embeddings.',
     keys: 'embedding vector embedding table lookup one-hot dimension dot product cosine similarity euclidean distance normalise distributional hypothesis word2vec analogy weight tying static contextual text embedding embedding model rag' },
-  { id: 'l2-3', stage: 2, num: '2.3', soon: true, title: 'Attention',
-    desc: 'How each position looks at the others, and how static embeddings become context-aware vectors.' },
+  { id: 'l2-3', stage: 2, num: '2.3', file: 'lessons/2-3-attention.html', mins: 55,
+    title: 'Attention',
+    desc: 'Attention built by hand in NumPy: weighted averages, queries, keys and values, scaling, the causal mask, multiple heads and the cost of long context.',
+    keys: 'attention self-attention query key value qkv softmax scaled dot-product sqrt d_k causal mask decoder encoder cross-attention multi-head attention heads grouped-query gqa position order kv cache prefill flashattention quadratic context length' },
+  { id: 'l2-4', stage: 2, num: '2.4', soon: true, title: 'The transformer block',
+    desc: 'Position information, the feed-forward layer, residual connections and normalisation: how attention becomes a full model.' },
 ];
 
 (function () {

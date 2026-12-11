@@ -1,0 +1,976 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>2.3 · Attention</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l2-3" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 2 · How LLMs work</span></div>
+  <h1>2.3 Attention</h1>
+  <p>After the lookup, every token has a row of numbers that knows nothing about its sentence. Attention is the step that fixes this: each position reads the other positions and rebuilds its own vector from them. This lesson builds attention by hand in NumPy, from a plain weighted average to the multi-head, masked version inside every LLM.</p>
+  <div class="chips"><span class="chip">~55 min</span><span class="chip">Stage 2</span><span class="chip">7 real runs</span><span class="chip">Python + NumPy</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="problem">
+  <h2><span class="n">1</span>The problem: a row knows nothing about its sentence</h2>
+  <p>Lesson 2.2 ended with a gap. The embedding table gives "bank" the same row in "the river bank flooded" and in "the bank approved the loan". The model must still end up treating these two "bank"s differently, and the only place that information exists is in the <strong>other tokens</strong> of the sentence.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 190" role="img" aria-label="The same embedding row for bank in a river sentence and a loan sentence">
+      <defs><marker id="a23a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <text x="0" y="14" class="h">Sentence A</text>
+      <text x="0" y="104" class="h">Sentence B</text>
+      <rect x="0" y="24" width="70" height="34" rx="9" class="box "/><text x="35.0" y="45.0" class="mid v">the</text>
+      <rect x="78" y="24" width="70" height="34" rx="9" class="box "/><text x="113.0" y="45.0" class="mid v">river</text>
+      <rect x="156" y="24" width="70" height="34" rx="9" class="box a"/><text x="191.0" y="45.0" class="mid w">bank</text>
+      <rect x="234" y="24" width="70" height="34" rx="9" class="box "/><text x="269.0" y="45.0" class="mid v">flooded</text>
+      <rect x="0" y="114" width="70" height="34" rx="9" class="box "/><text x="35.0" y="135.0" class="mid v">the</text>
+      <rect x="78" y="114" width="70" height="34" rx="9" class="box a"/><text x="113.0" y="135.0" class="mid w">bank</text>
+      <rect x="156" y="114" width="70" height="34" rx="9" class="box "/><text x="191.0" y="135.0" class="mid v">approved</text>
+      <rect x="234" y="114" width="70" height="34" rx="9" class="box "/><text x="269.0" y="135.0" class="mid v">the</text>
+      <rect x="312" y="114" width="70" height="34" rx="9" class="box "/><text x="347.0" y="135.0" class="mid v">loan</text>
+      <rect x="420" y="62" width="220" height="44" rx="9" class="box o"/><text x="530.0" y="80.5" class="mid w">row 2 of the table: bank</text><text x="530.0" y="95.5" class="mid w">[1, 1, 0, 0] in both sentences</text>
+      <path d="M191 58 C 191 84, 300 84, 416 80" class="arr " marker-end="url(#a23a)"/>
+      <path d="M113 114 C 113 96, 300 96, 416 92" class="arr " marker-end="url(#a23a)"/>
+      <text x="0" y="178">The lookup hands "bank" the same numbers in both. Only the neighbours ("river", "loan") can tell the two apart.</text>
+    </svg></div>
+    <figcaption>After lesson 2.2 every token has a row of numbers, but the row ignores the sentence. Attention is the step that lets "bank" read its neighbours.</figcaption>
+  </figure>
+  <p>So each position needs a way to collect information from the others. Three requirements shape how that is done:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">It must work for any sentence length</div>
+    <p>A sentence can be 4 tokens or 100,000. The method cannot have a fixed number of inputs, the way a normal layer with one weight per input does.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Some neighbours matter more than others</div>
+    <p>For "bank", the word "river" is decisive and the word "the" is useless. The method must decide, separately for every pair of positions, how much one should take from the other.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Distance must not matter by itself</div>
+    <p>In "the bank, which my family has used for forty years, approved the loan", the word that settles the meaning of "bank" is 12 words away. Older models (RNNs, lesson 1.5) passed information along one step at a time and it faded over distance. Here every position should be able to reach every other position in one step.</p></div></div>
+  <p>A <strong>weighted average</strong> meets all three: it works for any number of items, each item gets its own weight, and every item is one step away. That is all attention is at its core. The rest of this lesson is about where the weights come from.</p>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Attention</strong> computes, for every position, a new vector that is a weighted average of vectors from all the positions it is allowed to see. The weights are computed from the vectors themselves, so they change with every sentence. When all the vectors come from the same sequence, it is called <strong>self-attention</strong>.</p></div></div>
+</section>
+
+<section class="sec" id="average">
+  <h2><span class="n">2</span>The core idea: a weighted average of the sentence</h2>
+  <p>Start with the simplest version that could work. To keep the numbers readable, the embeddings below are made by hand with 4 columns that have names: <strong>nature, money, grammar, action</strong>. Real embeddings have unnamed columns (lesson 2.2), but the arithmetic is identical. For each position, three steps:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Score: compare this position with every position</div>
+    <p>Take the dot product of its vector with every vector in the sentence (lesson 2.2, section 3). A high score means "points the same way". With all positions at once this is one matrix product, <span class="im">X Xᵀ</span>, which gives an <span class="im">n × n</span> table of scores for a sentence of <span class="im">n</span> tokens.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Weigh: turn each row of scores into weights</div>
+    <p>Apply softmax to each row (lesson 1.2): every weight becomes positive and each row adds up to 1. A score 1 higher than another gets e ≈ 2.7 times the weight.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Mix: add up the vectors, each times its weight</div>
+    <p>The new vector for the position is the weighted sum of all the vectors. Again one matrix product for all positions: <span class="im">weights · X</span>.</p></div></div>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">attention_basic.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-c"># hand-made embeddings with 4 readable columns: [nature, money, grammar, action]</span>
+emb = {
+    <span class="tk-s">"the"</span>:      [<span class="tk-n">0.0</span>, <span class="tk-n">0.0</span>, <span class="tk-n">1.0</span>, <span class="tk-n">0.0</span>],
+    <span class="tk-s">"river"</span>:    [<span class="tk-n">2.0</span>, <span class="tk-n">0.0</span>, <span class="tk-n">0.0</span>, <span class="tk-n">0.0</span>],
+    <span class="tk-s">"bank"</span>:     [<span class="tk-n">1.0</span>, <span class="tk-n">1.0</span>, <span class="tk-n">0.0</span>, <span class="tk-n">0.0</span>],
+    <span class="tk-s">"loan"</span>:     [<span class="tk-n">0.0</span>, <span class="tk-n">2.0</span>, <span class="tk-n">0.0</span>, <span class="tk-n">0.0</span>],
+    <span class="tk-s">"flooded"</span>:  [<span class="tk-n">1.0</span>, <span class="tk-n">0.0</span>, <span class="tk-n">0.0</span>, <span class="tk-n">2.0</span>],
+    <span class="tk-s">"approved"</span>: [<span class="tk-n">0.0</span>, <span class="tk-n">1.0</span>, <span class="tk-n">0.0</span>, <span class="tk-n">2.0</span>],
+}
+
+
+<span class="tk-k">def</span> <span class="tk-f">softmax</span>(z):
+    e = np.exp(z - z.max(axis=-<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>))
+    <span class="tk-k">return</span> e / e.sum(axis=-<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">attend</span>(words):
+    X = np.array([emb[w] <span class="tk-k">for</span> w <span class="tk-k">in</span> words])
+    scores = X @ X.T             <span class="tk-c"># every position compared with every position</span>
+    weights = softmax(scores)    <span class="tk-c"># each row now sums to 1</span>
+    <span class="tk-k">return</span> weights, weights @ X  <span class="tk-c"># each new vector is a weighted average of all rows</span>
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    <span class="tk-k">for</span> words <span class="tk-k">in</span> ([<span class="tk-s">"the"</span>, <span class="tk-s">"river"</span>, <span class="tk-s">"bank"</span>, <span class="tk-s">"flooded"</span>], [<span class="tk-s">"the"</span>, <span class="tk-s">"bank"</span>, <span class="tk-s">"approved"</span>, <span class="tk-s">"the"</span>, <span class="tk-s">"loan"</span>]):
+        w, out = attend(words)
+        i = words.index(<span class="tk-s">"bank"</span>)
+        <span class="tk-f">print</span>(<span class="tk-s">" "</span>.join(words))
+        <span class="tk-f">print</span>(<span class="tk-s">"  bank's weights:"</span>, <span class="tk-s">"  "</span>.join(<span class="tk-s">f"</span>{t}<span class="tk-s"> </span>{x:<span class="tk-s">.2f</span>}<span class="tk-s">"</span> <span class="tk-k">for</span> t, x <span class="tk-k">in</span> <span class="tk-f">zip</span>(words, w[i])))
+        <span class="tk-f">print</span>(<span class="tk-s">"  bank before:"</span>, emb[<span class="tk-s">"bank"</span>])
+        <span class="tk-f">print</span>(<span class="tk-s">"  bank after: "</span>, out[i].round(<span class="tk-n">2</span>).tolist())
+
+    w, _ = attend([<span class="tk-s">"the"</span>, <span class="tk-s">"river"</span>, <span class="tk-s">"bank"</span>, <span class="tk-s">"flooded"</span>])
+    <span class="tk-f">print</span>(<span class="tk-s">"weights, one row per position:"</span>)
+    <span class="tk-f">print</span>(w.round(<span class="tk-n">2</span>))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>the river bank flooded
+  bank's weights: the 0.05  river 0.40  bank 0.40  flooded 0.15
+  bank before: [1.0, 1.0, 0.0, 0.0]
+  bank after:  [1.35, 0.4, 0.05, 0.29]
+the bank approved the loan
+  bank's weights: the 0.05  bank 0.38  approved 0.14  the 0.05  loan 0.38
+  bank before: [1.0, 1.0, 0.0, 0.0]
+  bank after:  [0.38, 1.28, 0.1, 0.28]
+weights, one row per position:
+[[0.48 0.17 0.17 0.17]
+ [0.01 0.78 0.1  0.1 ]
+ [0.05 0.4  0.4  0.15]
+ [0.01 0.05 0.02 0.93]]</pre></div></div>
+  <p>Save this file as <code>attention_basic.py</code>: the later scripts in this lesson import <code>emb</code> and <code>softmax</code> from it, so keep them all in one folder.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 224" role="img" aria-label="Bank attention weights over the, river, bank, flooded and the weighted average they produce">
+      <defs><marker id="a23b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <text x="0" y="14" class="h">token</text><text x="92" y="14" class="h">its row</text>
+      <text x="232" y="14" class="h">weight from bank</text>
+      <rect x="0" y="26" width="80" height="34" rx="9" class="box "/><text x="40.0" y="47.0" class="mid v">the</text>
+      <text x="92" y="47" class="tk" style="text-anchor:start">[0, 0, 1, 0]</text>
+      <rect x="232" y="33" width="13.5" height="20" rx="5" class="box a"/>
+      <text x="251.5" y="47" class="v">0.05</text>
+      <rect x="0" y="70" width="80" height="34" rx="9" class="box "/><text x="40.0" y="91.0" class="mid v">river</text>
+      <text x="92" y="91" class="tk" style="text-anchor:start">[2, 0, 0, 0]</text>
+      <rect x="232" y="77" width="99.9" height="20" rx="5" class="box a"/>
+      <text x="337.9" y="91" class="v">0.40</text>
+      <rect x="0" y="114" width="80" height="34" rx="9" class="box a"/><text x="40.0" y="135.0" class="mid w">bank</text>
+      <text x="92" y="135" class="tk" style="text-anchor:start">[1, 1, 0, 0]</text>
+      <rect x="232" y="121" width="99.9" height="20" rx="5" class="box a"/>
+      <text x="337.9" y="135" class="v">0.40</text>
+      <rect x="0" y="158" width="80" height="34" rx="9" class="box "/><text x="40.0" y="179.0" class="mid v">flooded</text>
+      <text x="92" y="179" class="tk" style="text-anchor:start">[1, 0, 0, 2]</text>
+      <rect x="232" y="165" width="36.7" height="20" rx="5" class="box a"/>
+      <text x="274.7" y="179" class="v">0.15</text>
+      <path d="M388 96 L 446 96" class="arr " marker-end="url(#a23b)"/>
+      <text x="417" y="86" class="mid">add up</text>
+      <rect x="452" y="70" width="188" height="52" rx="9" class="box b"/><text x="546.0" y="92.5" class="mid w">bank after attention</text><text x="546.0" y="107.5" class="mid w">[1.35, 0.40, 0.05, 0.29]</text>
+      <text x="0" y="212">Nature column: 0.05 × 0 + 0.40 × 2 + 0.40 × 1 + 0.15 × 1 = 1.35. Every column is mixed the same way.</text>
+    </svg></div>
+    <figcaption>Real weights from attention_basic.py for sentence A. Each row is multiplied by its weight and the results are added: the new "bank" is 40% "river", 40% itself, 15% "flooded", 5% "the".</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Same input row, two different outputs.</strong> "bank" starts as [1, 1, 0, 0] in both sentences. Next to "river" it becomes [1.35, 0.40, …]: mostly nature. Next to "loan" it becomes [0.38, 1.28, …]: mostly money. This is the whole point of attention.</li>
+    <li><strong>The weights came from the sentence, not from training.</strong> "bank" gave "river" 0.40 because their dot product is 2 (they share the nature column), and "the" only 0.05 because "the" shares nothing with "bank" (dot product 0). Nothing in the code mentions rivers or money.</li>
+    <li><strong>The second "the" gets the same weight as the first</strong> (0.05 each): attention compares contents, and both are the same row. Hold on to this; section 8 shows it is a real problem.</li>
+    <li><strong>"bank" gives itself 0.40</strong>, as much as "river". A position always scores well against itself in this version, which section 3 picks up.</li>
+  </ul>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 240" role="img" aria-label="Plot of nature against money: bank moves towards river in sentence A and towards loan in sentence B">
+      <defs><marker id="a23c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <line x1="70" y1="214" x2="262.0" y2="214" class="ax"/>
+      <line x1="70" y1="214" x2="70" y2="22.0" class="ax"/>
+      <text x="266.0" y="218">nature →</text>
+      <text x="60" y="26.0" style="text-anchor:end">money ↑</text>
+      <line x1="150" y1="214" x2="150" y2="22.0" class="grid"/>
+      <line x1="70" y1="134" x2="262.0" y2="134" class="grid"/>
+      <text x="150" y="232" class="mid">1</text><text x="62" y="138" style="text-anchor:end">1</text>
+      <line x1="230" y1="214" x2="230" y2="22.0" class="grid"/>
+      <line x1="70" y1="54" x2="262.0" y2="54" class="grid"/>
+      <text x="230" y="232" class="mid">2</text><text x="62" y="58" style="text-anchor:end">2</text>
+      <circle cx="230" cy="214" r="7" class="box"/><text x="242" y="204" class="v" style="text-anchor:start">river</text>
+      <circle cx="70" cy="54" r="7" class="box"/><text x="82" y="58" class="v" style="text-anchor:start">loan</text>
+      <circle cx="150" cy="134" r="7" class="box"/><text x="162" y="144" class="v" style="text-anchor:start">bank (table row)</text>
+      <path d="M150 134 L 174.3 176.3" class="arr " marker-end="url(#a23c)"/>
+      <circle cx="177.6" cy="182.0" r="8" class="box a"/>
+      <text x="191.6" y="186.0" class="v">bank in A (river): (1.35, 0.40)</text>
+      <path d="M150 134 L 106.3 114.5" class="arr " marker-end="url(#a23c)"/>
+      <circle cx="100.3" cy="111.9" r="8" class="box b"/>
+      <text x="114.3" y="115.9" class="v">bank in B (loan): (0.38, 1.28)</text>
+      <text x="380" y="60" class="h">Same start, two destinations</text>
+      <text x="380" y="84">The grey dot is the static row, halfway</text>
+      <text x="380" y="100">between nature and money.</text>
+      <text x="380" y="124">Next to "river" it moves towards nature;</text>
+      <text x="380" y="140">next to "loan" towards money.</text>
+      <text x="380" y="164">Only 2 of the 4 columns are drawn.</text>
+    </svg></div>
+    <figcaption>The two "bank after" vectors from the output, plotted on the nature and money columns. This is what "context-aware vector" means: the same token ends up in different places depending on its sentence.</figcaption>
+  </figure>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Think of the sentence as a small table where each row has a <strong>key</strong> (what to match on) and a <strong>value</strong> (what to return). A normal lookup, <code>WHERE key = 'river'</code> or <code>LOOKUPVALUE</code> in DAX, returns exactly one row's value. Attention is a <strong>soft lookup</strong>: the query matches every key a little, the match strengths become weights that sum to 1, and you get back a weighted blend of every value. In this first version the key and the value of a row are both just its embedding; the next sections separate them.</p></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 224" role="img" aria-label="An exact SQL key lookup next to attention as a soft lookup over the same rows">
+      <text x="0" y="14" class="h">SQL: an exact lookup</text>
+      <text x="340" y="14" class="h">Attention: a soft lookup</text>
+      <text x="0" y="40" class="v">key</text><text x="90" y="40" class="v">value</text><text x="214" y="40" class="v">weight</text>
+      <rect x="0" y="50" width="280" height="28" rx="7" class="box"/>
+      <rect x="0" y="50" width="280" height="28" rx="7" style="fill:var(--accent);fill-opacity:0.00"/>
+      <text x="10" y="68" class="v">the</text><text x="90" y="68" class="tk v" style="text-anchor:start">[0, 0, 1, 0]</text><text x="214" y="68" class="v">0.00</text>
+      <rect x="0" y="82" width="280" height="28" rx="7" class="box"/>
+      <rect x="0" y="82" width="280" height="28" rx="7" style="fill:var(--accent);fill-opacity:1.00"/>
+      <text x="10" y="100" class="w">river</text><text x="90" y="100" class="tk w" style="text-anchor:start">[2, 0, 0, 0]</text><text x="214" y="100" class="w">1.00</text>
+      <rect x="0" y="114" width="280" height="28" rx="7" class="box"/>
+      <rect x="0" y="114" width="280" height="28" rx="7" style="fill:var(--accent);fill-opacity:0.00"/>
+      <text x="10" y="132" class="v">bank</text><text x="90" y="132" class="tk v" style="text-anchor:start">[1, 1, 0, 0]</text><text x="214" y="132" class="v">0.00</text>
+      <rect x="0" y="146" width="280" height="28" rx="7" class="box"/>
+      <rect x="0" y="146" width="280" height="28" rx="7" style="fill:var(--accent);fill-opacity:0.00"/>
+      <text x="10" y="164" class="v">flooded</text><text x="90" y="164" class="tk v" style="text-anchor:start">[1, 0, 0, 2]</text><text x="214" y="164" class="v">0.00</text>
+      <text x="340" y="40" class="v">key</text><text x="430" y="40" class="v">value</text><text x="554" y="40" class="v">weight</text>
+      <rect x="340" y="50" width="280" height="28" rx="7" class="box"/>
+      <rect x="340" y="50" width="280" height="28" rx="7" style="fill:var(--accent);fill-opacity:0.09"/>
+      <text x="350" y="68" class="v">the</text><text x="430" y="68" class="tk v" style="text-anchor:start">[0, 0, 1, 0]</text><text x="554" y="68" class="v">0.05</text>
+      <rect x="340" y="82" width="280" height="28" rx="7" class="box"/>
+      <rect x="340" y="82" width="280" height="28" rx="7" style="fill:var(--accent);fill-opacity:0.64"/>
+      <text x="350" y="100" class="v">river</text><text x="430" y="100" class="tk v" style="text-anchor:start">[2, 0, 0, 0]</text><text x="554" y="100" class="v">0.40</text>
+      <rect x="340" y="114" width="280" height="28" rx="7" class="box"/>
+      <rect x="340" y="114" width="280" height="28" rx="7" style="fill:var(--accent);fill-opacity:0.64"/>
+      <text x="350" y="132" class="v">bank</text><text x="430" y="132" class="tk v" style="text-anchor:start">[1, 1, 0, 0]</text><text x="554" y="132" class="v">0.40</text>
+      <rect x="340" y="146" width="280" height="28" rx="7" class="box"/>
+      <rect x="340" y="146" width="280" height="28" rx="7" style="fill:var(--accent);fill-opacity:0.24"/>
+      <text x="350" y="164" class="v">flooded</text><text x="430" y="164" class="tk v" style="text-anchor:start">[1, 0, 0, 2]</text><text x="554" y="164" class="v">0.15</text>
+      <text x="0" y="196">WHERE key = 'river': one row matches,</text><text x="0" y="212">you get exactly its value.</text>
+      <text x="340" y="196">Every row matches a little. You get all values,</text><text x="340" y="212">blended by weight: [1.35, 0.40, 0.05, 0.29].</text>
+    </svg></div>
+    <figcaption>The SQL view of attention. A lookup with = returns one row. Attention compares the query with every key, turns the matches into weights that add up to 1, and returns the weighted blend of all the values.</figcaption>
+  </figure>
+</section>
+
+<section class="sec" id="limits">
+  <h2><span class="n">3</span>Two problems with the plain version</h2>
+  <p>Look at the whole weight matrix of the first sentence, one row per position:</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 294" role="img" aria-label="Four by four attention weight matrix of the plain version with a strong diagonal">
+      <text x="220.0" y="26" class="mid h">attention_basic.py: weights for "the river bank flooded"</text>
+      <text x="143.5" y="52" class="mid" style="font-size:11.5px">the</text>
+      <text x="193.5" y="52" class="mid" style="font-size:11.5px">river</text>
+      <text x="243.5" y="52" class="mid" style="font-size:11.5px">bank</text>
+      <text x="293.5" y="52" class="mid" style="font-size:11.5px">flooded</text>
+      <text x="112" y="88.0" style="text-anchor:end;font-size:11.5px">the</text>
+      <rect x="120" y="60" width="47" height="47" rx="6" class="box"/>
+      <rect x="120" y="60" width="47" height="47" rx="6" style="fill:var(--accent);fill-opacity:0.48"/>
+      <text x="143.5" y="87.0" class="mid v" style="font-size:11.5px">0.48</text>
+      <rect x="170" y="60" width="47" height="47" rx="6" class="box"/>
+      <rect x="170" y="60" width="47" height="47" rx="6" style="fill:var(--accent);fill-opacity:0.17"/>
+      <text x="193.5" y="87.0" class="mid v" style="font-size:11.5px">0.17</text>
+      <rect x="220" y="60" width="47" height="47" rx="6" class="box"/>
+      <rect x="220" y="60" width="47" height="47" rx="6" style="fill:var(--accent);fill-opacity:0.17"/>
+      <text x="243.5" y="87.0" class="mid v" style="font-size:11.5px">0.17</text>
+      <rect x="270" y="60" width="47" height="47" rx="6" class="box"/>
+      <rect x="270" y="60" width="47" height="47" rx="6" style="fill:var(--accent);fill-opacity:0.17"/>
+      <text x="293.5" y="87.0" class="mid v" style="font-size:11.5px">0.17</text>
+      <text x="112" y="138.0" style="text-anchor:end;font-size:11.5px">river</text>
+      <rect x="120" y="110" width="47" height="47" rx="6" class="box"/>
+      <rect x="120" y="110" width="47" height="47" rx="6" style="fill:var(--accent);fill-opacity:0.01"/>
+      <text x="143.5" y="137.0" class="mid v" style="font-size:11.5px">0.01</text>
+      <rect x="170" y="110" width="47" height="47" rx="6" class="box"/>
+      <rect x="170" y="110" width="47" height="47" rx="6" style="fill:var(--accent);fill-opacity:0.78"/>
+      <text x="193.5" y="137.0" class="mid w" style="font-size:11.5px">0.78</text>
+      <rect x="220" y="110" width="47" height="47" rx="6" class="box"/>
+      <rect x="220" y="110" width="47" height="47" rx="6" style="fill:var(--accent);fill-opacity:0.10"/>
+      <text x="243.5" y="137.0" class="mid v" style="font-size:11.5px">0.10</text>
+      <rect x="270" y="110" width="47" height="47" rx="6" class="box"/>
+      <rect x="270" y="110" width="47" height="47" rx="6" style="fill:var(--accent);fill-opacity:0.10"/>
+      <text x="293.5" y="137.0" class="mid v" style="font-size:11.5px">0.10</text>
+      <text x="112" y="188.0" style="text-anchor:end;font-size:11.5px">bank</text>
+      <rect x="120" y="160" width="47" height="47" rx="6" class="box"/>
+      <rect x="120" y="160" width="47" height="47" rx="6" style="fill:var(--accent);fill-opacity:0.05"/>
+      <text x="143.5" y="187.0" class="mid v" style="font-size:11.5px">0.05</text>
+      <rect x="170" y="160" width="47" height="47" rx="6" class="box"/>
+      <rect x="170" y="160" width="47" height="47" rx="6" style="fill:var(--accent);fill-opacity:0.40"/>
+      <text x="193.5" y="187.0" class="mid v" style="font-size:11.5px">0.40</text>
+      <rect x="220" y="160" width="47" height="47" rx="6" class="box"/>
+      <rect x="220" y="160" width="47" height="47" rx="6" style="fill:var(--accent);fill-opacity:0.40"/>
+      <text x="243.5" y="187.0" class="mid v" style="font-size:11.5px">0.40</text>
+      <rect x="270" y="160" width="47" height="47" rx="6" class="box"/>
+      <rect x="270" y="160" width="47" height="47" rx="6" style="fill:var(--accent);fill-opacity:0.15"/>
+      <text x="293.5" y="187.0" class="mid v" style="font-size:11.5px">0.15</text>
+      <text x="112" y="238.0" style="text-anchor:end;font-size:11.5px">flooded</text>
+      <rect x="120" y="210" width="47" height="47" rx="6" class="box"/>
+      <rect x="120" y="210" width="47" height="47" rx="6" style="fill:var(--accent);fill-opacity:0.01"/>
+      <text x="143.5" y="237.0" class="mid v" style="font-size:11.5px">0.01</text>
+      <rect x="170" y="210" width="47" height="47" rx="6" class="box"/>
+      <rect x="170" y="210" width="47" height="47" rx="6" style="fill:var(--accent);fill-opacity:0.05"/>
+      <text x="193.5" y="237.0" class="mid v" style="font-size:11.5px">0.05</text>
+      <rect x="220" y="210" width="47" height="47" rx="6" class="box"/>
+      <rect x="220" y="210" width="47" height="47" rx="6" style="fill:var(--accent);fill-opacity:0.02"/>
+      <text x="243.5" y="237.0" class="mid v" style="font-size:11.5px">0.02</text>
+      <rect x="270" y="210" width="47" height="47" rx="6" class="box"/>
+      <rect x="270" y="210" width="47" height="47" rx="6" style="fill:var(--accent);fill-opacity:0.93"/>
+      <text x="293.5" y="237.0" class="mid w" style="font-size:11.5px">0.93</text>
+      <text x="120" y="282">rows: the position that is looking · columns: the position it looks at · each row adds up to 1</text>
+      <text x="350" y="104" class="v">Diagonal is strongest:</text>
+      <text x="350" y="122">"river" keeps 0.78 for itself,</text>
+      <text x="350" y="140">"flooded" keeps 0.93.</text>
+      <text x="350" y="172" class="v">Mirror image:</text>
+      <text x="350" y="190">the scores are symmetric (bank · river</text>
+      <text x="350" y="208">= river · bank), so a preference in one</text>
+      <text x="350" y="226">direction is forced in the other too.</text>
+    </svg></div>
+    <figcaption>The full weight matrix from the output. Row 3 is "bank" (the bars in the figure above). A darker cell means more weight.</figcaption>
+  </figure>
+  <h3>How to read the matrix</h3>
+  <ul>
+    <li><strong>Each row is one position looking at the sentence.</strong> Row "bank" is 0.05, 0.40, 0.40, 0.15: the four bars of the earlier figure. Every row adds up to 1.</li>
+    <li><strong>Each column is one position being looked at.</strong> A dark column means many positions take a lot from that token.</li>
+    <li><strong>The diagonal is how much a position keeps of itself.</strong> Here it is dark everywhere: "river" keeps 0.78, "flooded" 0.93.</li>
+  </ul>
+  <p>Two flaws follow from using the raw embedding for everything:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Every token mostly looks at itself</div>
+    <p>A vector's dot product with itself is its squared length, which is usually the largest score in the row. So "flooded" takes 93% from itself and learns almost nothing from "river", even though "river flooded" is exactly the information it needs. Being <em>similar</em> to a token and <em>needing information from</em> it are different things.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Relations are forced to be mutual</div>
+    <p>The dot product does not care about order: <span class="im">a · b = b · a</span>, so the score matrix is a mirror image across the diagonal. (The weights are not perfectly mirrored, because each row gets its own softmax, but the raw preference is.) But language relations are one-directional. In "the cat sat because it was tired", "it" must look hard at "cat" to know what it refers to; "cat" has no need to look at "it". With one vector per token doing every job, there is no way to express that.</p></div></div>
+  <p>The fix is to give every token <strong>three different vectors</strong>, one per job.</p>
+</section>
+
+<section class="sec" id="qkv">
+  <h2><span class="n">4</span>Queries, keys and values</h2>
+  <p>Each token's embedding <span class="im">x</span> is multiplied by three learned matrices, producing three new vectors with three different jobs:</p>
+  <div class="point"><div class="point-n">Q</div><div>
+    <div class="point-t">Query: what this position is looking for</div>
+    <p><span class="im">q = x W_q</span>. For "it", a good query would describe "a noun earlier in the sentence that a pronoun can refer to". It is used only when this position is the one doing the looking.</p></div></div>
+  <div class="point"><div class="point-n">K</div><div>
+    <div class="point-t">Key: what this position offers to be found by</div>
+    <p><span class="im">k = x W_k</span>. For "cat", the key would advertise "I am a noun, singular, an animal". It is used only when this position is being looked at. The score between position <span class="im">i</span> and position <span class="im">j</span> is now <span class="im">qᵢ · kⱼ</span>: the query of one against the key of the other.</p></div></div>
+  <div class="point"><div class="point-n">V</div><div>
+    <div class="point-t">Value: what this position hands over if chosen</div>
+    <p><span class="im">v = x W_v</span>. The content that gets mixed in. Separating it from the key means that <em>how a token is found</em> and <em>what it contributes</em> can be different: "cat" can be found because it is a noun and contribute what kind of animal it is.</p></div></div>
+  <p>Back to the two problems. The query and the key of the same token are different vectors, so a token no longer automatically matches itself. And <span class="im">qᵢ · kⱼ</span> is not the same as <span class="im">qⱼ · kᵢ</span>, so "it" can look at "cat" without "cat" looking back. Put together, with one more detail explained in section 5, this is the formula from the 2017 Transformer paper:</p>
+  <div class="math">Attention(<i>Q</i>, <i>K</i>, <i>V</i>) = softmax(<i>Q Kᵀ</i> / √<i>d<sub>k</sub></i>) <i>V</i><span class="cap"><i>Q</i>, <i>K</i>, <i>V</i> = <i>X W<sub>q</sub></i>, <i>X W<sub>k</sub></i>, <i>X W<sub>v</sub></i> · <i>d<sub>k</sub></i> = the length of each query and key vector · softmax is applied to each row</span></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 234" role="img" aria-label="Pipeline: X projected to Q, K and V, scores Q times K transposed over root d_k, softmax, then weights times V">
+      <defs><marker id="a23d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="76" width="76" height="56" rx="9" class="box o"/><text x="38.0" y="100.5" class="mid w">X</text><text x="38.0" y="115.5" class="mid w">n × d_model</text>
+      <rect x="140" y="8" width="98" height="44" rx="9" class="box a"/><text x="189.0" y="26.5" class="mid w">Q = X W_q</text><text x="189.0" y="41.5" class="mid w">n × d_k</text>
+      <rect x="140" y="80" width="98" height="44" rx="9" class="box a"/><text x="189.0" y="98.5" class="mid w">K = X W_k</text><text x="189.0" y="113.5" class="mid w">n × d_k</text>
+      <rect x="140" y="152" width="98" height="44" rx="9" class="box b"/><text x="189.0" y="170.5" class="mid w">V = X W_v</text><text x="189.0" y="185.5" class="mid w">n × d_k</text>
+      <path d="M78 96 L 136 34" class="arr " marker-end="url(#a23d)"/>
+      <path d="M78 104 L 136 102" class="arr " marker-end="url(#a23d)"/>
+      <path d="M78 112 L 136 170" class="arr " marker-end="url(#a23d)"/>
+      <rect x="282" y="34" width="112" height="64" rx="9" class="box "/><text x="338.0" y="55.0" class="mid v">scores</text><text x="338.0" y="70.0" class="mid v">Q Kᵀ / √d_k</text><text x="338.0" y="85.0" class="mid v">n × n</text>
+      <path d="M240 30 L 278 56" class="arr " marker-end="url(#a23d)"/>
+      <path d="M240 100 L 278 78" class="arr " marker-end="url(#a23d)"/>
+      <rect x="424" y="34" width="100" height="64" rx="9" class="box a"/><text x="474.0" y="55.0" class="mid w">weights</text><text x="474.0" y="70.0" class="mid w">softmax per row</text><text x="474.0" y="85.0" class="mid w">n × n</text>
+      <path d="M396 66 L 420 66" class="arr " marker-end="url(#a23d)"/>
+      <rect x="530" y="132" width="110" height="64" rx="9" class="box b"/><text x="585.0" y="153.0" class="mid w">output</text><text x="585.0" y="168.0" class="mid w">weights × V</text><text x="585.0" y="183.0" class="mid w">n × d_k</text>
+      <path d="M474 100 L 560 128" class="arr " marker-end="url(#a23d)"/>
+      <path d="M240 174 L 526 166" class="arr " marker-end="url(#a23d)"/>
+      <text x="0" y="222">Q asks "what am I looking for?", K answers "what do I contain?", V is "what I hand over if chosen".</text>
+    </svg></div>
+    <figcaption>Scaled dot-product attention. The three weight matrices W_q, W_k and W_v are the learned parameters; everything else is fixed arithmetic.</figcaption>
+  </figure>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">qkv.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">from</span> attention_basic <span class="tk-k">import</span> emb, softmax
+
+words = [<span class="tk-s">"the"</span>, <span class="tk-s">"river"</span>, <span class="tk-s">"bank"</span>, <span class="tk-s">"flooded"</span>]
+X = np.array([emb[w] <span class="tk-k">for</span> w <span class="tk-k">in</span> words])      <span class="tk-c"># (n, d_model) = (4, 4)</span>
+
+rng = np.random.default_rng(<span class="tk-n">0</span>)
+d_model, d_k = <span class="tk-n">4</span>, <span class="tk-n">3</span>
+W_q = rng.normal(size=(d_model, d_k))      <span class="tk-c"># learned in a real model, random here</span>
+W_k = rng.normal(size=(d_model, d_k))
+W_v = rng.normal(size=(d_model, d_k))
+
+Q, K, V = X @ W_q, X @ W_k, X @ W_v        <span class="tk-c"># three different views of every token</span>
+scores = Q @ K.T / np.sqrt(d_k)            <span class="tk-c"># (n, n): query of row i against key of column j</span>
+weights = softmax(scores)
+out = weights @ V                          <span class="tk-c"># (n, d_k)</span>
+
+<span class="tk-f">print</span>(<span class="tk-s">"X"</span>, X.shape, <span class="tk-s">" Q"</span>, Q.shape, <span class="tk-s">" K"</span>, K.shape, <span class="tk-s">" V"</span>, V.shape)
+<span class="tk-f">print</span>(<span class="tk-s">"scores"</span>, scores.shape, <span class="tk-s">" out"</span>, out.shape)
+<span class="tk-f">print</span>(<span class="tk-s">"rows of weights sum to"</span>, weights.sum(axis=<span class="tk-n">1</span>).round(<span class="tk-n">6</span>).tolist())
+<span class="tk-f">print</span>(<span class="tk-s">"plain X @ X.T symmetric?"</span>, np.allclose(X @ X.T, (X @ X.T).T))
+<span class="tk-f">print</span>(<span class="tk-s">"Q @ K.T symmetric?      "</span>, np.allclose(scores, scores.T))
+<span class="tk-f">print</span>(<span class="tk-s">"bank -&gt; river"</span>, <span class="tk-f">round</span>(<span class="tk-f">float</span>(weights[<span class="tk-n">2</span>, <span class="tk-n">1</span>]), <span class="tk-n">2</span>), <span class="tk-s">"  river -&gt; bank"</span>, <span class="tk-f">round</span>(<span class="tk-f">float</span>(weights[<span class="tk-n">1</span>, <span class="tk-n">2</span>]), <span class="tk-n">2</span>))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>X (4, 4)  Q (4, 3)  K (4, 3)  V (4, 3)
+scores (4, 4)  out (4, 3)
+rows of weights sum to [1.0, 1.0, 1.0, 1.0]
+plain X @ X.T symmetric? True
+Q @ K.T symmetric?       False
+bank -&gt; river 0.06   river -&gt; bank 0.11</pre></div></div>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The shapes tell the whole story.</strong> 4 tokens of 4 numbers go in. Q, K and V are each (4, 3): every token got three new vectors of length <span class="im">d_k</span> = 3. The scores are (4, 4), one per pair of positions, whatever <span class="im">d_k</span> is. The output is (4, 3), one new vector per position.</li>
+    <li><strong>Each row of weights still adds up to 1</strong>, so every output is still a weighted average, now of value vectors instead of raw embeddings.</li>
+    <li><strong>The plain scores are symmetric, the Q·K scores are not.</strong> With random matrices, "bank" gives "river" 0.06 while "river" gives "bank" 0.11. The direction of a relation can now differ.</li>
+    <li><strong>The weights here are meaningless,</strong> because <code>W_q</code>, <code>W_k</code> and <code>W_v</code> are random. In a real model they are parameters, trained by next-token prediction exactly like the embedding table in lesson 2.2. Training is what turns "random query" into "looks for the noun a pronoun refers to".</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">The parameters are the three matrices, not the weights</div>
+    <p>Two different things are called "weights" here, and it is worth keeping them apart. <code>W_q</code>, <code>W_k</code>, <code>W_v</code> are <strong>parameters</strong>: learned once, fixed after training, the same for every sentence. The <strong>attention weights</strong> (the softmax output) are computed fresh for every sentence from those parameters and the tokens. That is why the same model attends differently in every prompt.</p></div></div>
+</section>
+
+<section class="sec" id="scaling">
+  <h2><span class="n">5</span>Why divide by √d<sub>k</sub></h2>
+  <p>A dot product adds up <span class="im">d_k</span> products. If the numbers in the query and the key are typical random values (average 0, spread 1), each product is random too, and adding more of them makes the total spread wider: the spread grows like <span class="im">√d_k</span>. With <span class="im">d_k</span> = 128, a common size in real models, raw scores would routinely be ±20 or more.</p>
+  <p>Softmax reacts to differences between scores, not to their level. Large differences make it put almost all the weight on the single highest score, so attention stops being an average and becomes a hard pick. The original paper also notes the training consequence: in that regime softmax barely changes when the scores change, so the gradients that train <code>W_q</code> and <code>W_k</code> become tiny and learning stalls. Dividing by <span class="im">√d_k</span> cancels the growth.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">scaling.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">from</span> attention_basic <span class="tk-k">import</span> softmax
+
+rng = np.random.default_rng(<span class="tk-n">0</span>)
+n, trials = <span class="tk-n">8</span>, <span class="tk-n">2000</span>                        <span class="tk-c"># 8 keys to choose from, many random tries</span>
+
+<span class="tk-k">for</span> d_k <span class="tk-k">in</span> (<span class="tk-n">4</span>, <span class="tk-n">64</span>, <span class="tk-n">512</span>):
+    q = rng.normal(size=(trials, <span class="tk-n">1</span>, d_k))
+    K = rng.normal(size=(trials, n, d_k))
+    raw = (q * K).sum(axis=-<span class="tk-n">1</span>)             <span class="tk-c"># (trials, n) dot products</span>
+    top_raw = softmax(raw).max(axis=-<span class="tk-n">1</span>).mean()
+    top_scaled = softmax(raw / np.sqrt(d_k)).max(axis=-<span class="tk-n">1</span>).mean()
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">d_k=</span>{d_k:<span class="tk-s">3d</span>}<span class="tk-s">  spread of scores </span>{raw.std():<span class="tk-s">5.1f</span>}<span class="tk-s">   </span><span class="tk-s">"</span>
+          <span class="tk-s">f"</span><span class="tk-s">largest weight: unscaled </span>{top_raw:<span class="tk-s">.2f</span>}<span class="tk-s">  scaled </span>{top_scaled:<span class="tk-s">.2f</span>}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>d_k=  4  spread of scores   2.0   largest weight: unscaled 0.52  scaled 0.34
+d_k= 64  spread of scores   8.0   largest weight: unscaled 0.88  scaled 0.36
+d_k=512  spread of scores  22.7   largest weight: unscaled 0.96  scaled 0.37</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 242" role="img" aria-label="Bar chart: without scaling the largest weight grows from 0.52 to 0.96 as d_k grows; with scaling it stays near 0.35">
+      <line x1="40" y1="196" x2="640" y2="196" class="ax"/>
+      <line x1="40" y1="177.2" x2="640" y2="177.2" class="grid"/>
+      <text x="640" y="171.2" style="text-anchor:end">all 8 equal: 0.125</text>
+      <rect x="380" y="8" width="14" height="14" rx="3" class="box o"/><text x="400" y="19">unscaled: Q Kᵀ</text>
+      <rect x="510" y="8" width="14" height="14" rx="3" class="box a"/><text x="530" y="19">scaled: / √d_k</text>
+      <text x="0" y="19" class="h">Largest of 8 weights (average of 2,000 tries)</text>
+      <rect x="66" y="118.0" width="50" height="78.0" rx="5" class="box o"/>
+      <text x="91" y="112.0" class="mid v">0.52</text>
+      <rect x="124" y="145.0" width="50" height="51.0" rx="5" class="box a"/>
+      <text x="149" y="139.0" class="mid v">0.34</text>
+      <text x="120" y="214" class="mid v">d_k = 4</text><text x="120" y="230" class="mid">scores spread 2.0</text>
+      <rect x="236" y="64.0" width="50" height="132.0" rx="5" class="box o"/>
+      <text x="261" y="58.0" class="mid v">0.88</text>
+      <rect x="294" y="142.0" width="50" height="54.0" rx="5" class="box a"/>
+      <text x="319" y="136.0" class="mid v">0.36</text>
+      <text x="290" y="214" class="mid v">d_k = 64</text><text x="290" y="230" class="mid">scores spread 8.0</text>
+      <rect x="406" y="52.0" width="50" height="144.0" rx="5" class="box o"/>
+      <text x="431" y="46.0" class="mid v">0.96</text>
+      <rect x="464" y="140.5" width="50" height="55.5" rx="5" class="box a"/>
+      <text x="489" y="134.5" class="mid v">0.37</text>
+      <text x="460" y="214" class="mid v">d_k = 512</text><text x="460" y="230" class="mid">scores spread 22.7</text>
+    </svg></div>
+    <figcaption>Real numbers from scaling.py. Without scaling, bigger d_k makes the scores spread wider and softmax puts almost everything on one key. Dividing by √d_k keeps the spread the same at every size.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The spread of the scores is √d_k:</strong> 2.0 for 4 (√4 = 2), 8.0 for 64 (√64 = 8), 22.7 for 512 (√512 ≈ 22.6). The prediction holds almost exactly.</li>
+    <li><strong>Unscaled, the largest of 8 weights climbs from 0.52 to 0.96.</strong> At <span class="im">d_k</span> = 512, one key takes 96% of the attention on average, picked by chance, since these vectors are random.</li>
+    <li><strong>Scaled, it stays at about 0.35 for every size.</strong> The model can choose its <span class="im">d_k</span> without the softmax changing character. Sharp attention is still possible, but it has to be learned through <code>W_q</code> and <code>W_k</code>, not forced by the size.</li>
+  </ul>
+</section>
+
+<section class="sec" id="mask">
+  <h2><span class="n">6</span>The causal mask: no looking ahead</h2>
+  <p>A GPT-style model (a decoder, lesson 1.4) is trained to predict the next token. Training is efficient because one sentence of <span class="im">n</span> tokens gives <span class="im">n</span> examples at once: position 1 predicts token 2, position 2 predicts token 3, and so on, all computed in one pass. That only works if position 2 cannot see token 3. Otherwise it would simply read the answer.</p>
+  <p>The fix is a <strong>causal mask</strong>: before the softmax, every score where the key comes after the query is set to minus infinity. Since <span class="im">e<sup>−∞</sup> = 0</span>, those positions get exactly zero weight, and the remaining weights still add up to 1.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">mask.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">from</span> attention_basic <span class="tk-k">import</span> emb, softmax
+
+words = [<span class="tk-s">"the"</span>, <span class="tk-s">"river"</span>, <span class="tk-s">"bank"</span>, <span class="tk-s">"flooded"</span>]
+X = np.array([emb[w] <span class="tk-k">for</span> w <span class="tk-k">in</span> words])
+n = <span class="tk-f">len</span>(words)
+
+scores = X @ X.T
+future = np.triu(np.ones((n, n), dtype=bool), k=<span class="tk-n">1</span>)   <span class="tk-c"># True above the diagonal</span>
+scores[future] = -np.inf                             <span class="tk-c"># exp(-inf) = 0: no weight at all</span>
+weights = softmax(scores)
+<span class="tk-f">print</span>(weights.round(<span class="tk-n">2</span>))
+<span class="tk-f">print</span>(<span class="tk-s">"bank after:"</span>, (weights @ X)[<span class="tk-n">2</span>].round(<span class="tk-n">2</span>).tolist())</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>[[1.   0.   0.   0.  ]
+ [0.02 0.98 0.   0.  ]
+ [0.06 0.47 0.47 0.  ]
+ [0.01 0.05 0.02 0.93]]
+bank after: [1.4, 0.47, 0.06, 0.0]</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 296" role="img" aria-label="Two weight matrices: without a mask every cell is filled; with a causal mask only the lower triangle is">
+      <text x="182.0" y="26" class="mid h">No mask (an encoder)</text>
+      <text x="111.5" y="52" class="mid" style="font-size:11.5px">the</text>
+      <text x="157.5" y="52" class="mid" style="font-size:11.5px">river</text>
+      <text x="203.5" y="52" class="mid" style="font-size:11.5px">bank</text>
+      <text x="249.5" y="52" class="mid" style="font-size:11.5px">flooded</text>
+      <text x="82" y="86.0" style="text-anchor:end;font-size:11.5px">the</text>
+      <rect x="90" y="60" width="43" height="43" rx="6" class="box"/>
+      <rect x="90" y="60" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.48"/>
+      <text x="111.5" y="85.0" class="mid v" style="font-size:11.5px">0.48</text>
+      <rect x="136" y="60" width="43" height="43" rx="6" class="box"/>
+      <rect x="136" y="60" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.17"/>
+      <text x="157.5" y="85.0" class="mid v" style="font-size:11.5px">0.17</text>
+      <rect x="182" y="60" width="43" height="43" rx="6" class="box"/>
+      <rect x="182" y="60" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.17"/>
+      <text x="203.5" y="85.0" class="mid v" style="font-size:11.5px">0.17</text>
+      <rect x="228" y="60" width="43" height="43" rx="6" class="box"/>
+      <rect x="228" y="60" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.17"/>
+      <text x="249.5" y="85.0" class="mid v" style="font-size:11.5px">0.17</text>
+      <text x="82" y="132.0" style="text-anchor:end;font-size:11.5px">river</text>
+      <rect x="90" y="106" width="43" height="43" rx="6" class="box"/>
+      <rect x="90" y="106" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.01"/>
+      <text x="111.5" y="131.0" class="mid v" style="font-size:11.5px">0.01</text>
+      <rect x="136" y="106" width="43" height="43" rx="6" class="box"/>
+      <rect x="136" y="106" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.78"/>
+      <text x="157.5" y="131.0" class="mid w" style="font-size:11.5px">0.78</text>
+      <rect x="182" y="106" width="43" height="43" rx="6" class="box"/>
+      <rect x="182" y="106" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.10"/>
+      <text x="203.5" y="131.0" class="mid v" style="font-size:11.5px">0.10</text>
+      <rect x="228" y="106" width="43" height="43" rx="6" class="box"/>
+      <rect x="228" y="106" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.10"/>
+      <text x="249.5" y="131.0" class="mid v" style="font-size:11.5px">0.10</text>
+      <text x="82" y="178.0" style="text-anchor:end;font-size:11.5px">bank</text>
+      <rect x="90" y="152" width="43" height="43" rx="6" class="box"/>
+      <rect x="90" y="152" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.05"/>
+      <text x="111.5" y="177.0" class="mid v" style="font-size:11.5px">0.05</text>
+      <rect x="136" y="152" width="43" height="43" rx="6" class="box"/>
+      <rect x="136" y="152" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.40"/>
+      <text x="157.5" y="177.0" class="mid v" style="font-size:11.5px">0.40</text>
+      <rect x="182" y="152" width="43" height="43" rx="6" class="box"/>
+      <rect x="182" y="152" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.40"/>
+      <text x="203.5" y="177.0" class="mid v" style="font-size:11.5px">0.40</text>
+      <rect x="228" y="152" width="43" height="43" rx="6" class="box"/>
+      <rect x="228" y="152" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.15"/>
+      <text x="249.5" y="177.0" class="mid v" style="font-size:11.5px">0.15</text>
+      <text x="82" y="224.0" style="text-anchor:end;font-size:11.5px">flooded</text>
+      <rect x="90" y="198" width="43" height="43" rx="6" class="box"/>
+      <rect x="90" y="198" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.01"/>
+      <text x="111.5" y="223.0" class="mid v" style="font-size:11.5px">0.01</text>
+      <rect x="136" y="198" width="43" height="43" rx="6" class="box"/>
+      <rect x="136" y="198" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.05"/>
+      <text x="157.5" y="223.0" class="mid v" style="font-size:11.5px">0.05</text>
+      <rect x="182" y="198" width="43" height="43" rx="6" class="box"/>
+      <rect x="182" y="198" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.02"/>
+      <text x="203.5" y="223.0" class="mid v" style="font-size:11.5px">0.02</text>
+      <rect x="228" y="198" width="43" height="43" rx="6" class="box"/>
+      <rect x="228" y="198" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.93"/>
+      <text x="249.5" y="223.0" class="mid w" style="font-size:11.5px">0.93</text>
+      <text x="512.0" y="26" class="mid h">Causal mask (a decoder)</text>
+      <text x="441.5" y="52" class="mid" style="font-size:11.5px">the</text>
+      <text x="487.5" y="52" class="mid" style="font-size:11.5px">river</text>
+      <text x="533.5" y="52" class="mid" style="font-size:11.5px">bank</text>
+      <text x="579.5" y="52" class="mid" style="font-size:11.5px">flooded</text>
+      <text x="412" y="86.0" style="text-anchor:end;font-size:11.5px">the</text>
+      <rect x="420" y="60" width="43" height="43" rx="6" class="box"/>
+      <rect x="420" y="60" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:1.00"/>
+      <text x="441.5" y="85.0" class="mid w" style="font-size:11.5px">1.00</text>
+      <rect x="466" y="60" width="43" height="43" rx="6" class="box"/>
+      <text x="487.5" y="85.0" class="mid" style="font-size:9.5px">masked</text>
+      <rect x="512" y="60" width="43" height="43" rx="6" class="box"/>
+      <text x="533.5" y="85.0" class="mid" style="font-size:9.5px">masked</text>
+      <rect x="558" y="60" width="43" height="43" rx="6" class="box"/>
+      <text x="579.5" y="85.0" class="mid" style="font-size:9.5px">masked</text>
+      <text x="412" y="132.0" style="text-anchor:end;font-size:11.5px">river</text>
+      <rect x="420" y="106" width="43" height="43" rx="6" class="box"/>
+      <rect x="420" y="106" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.02"/>
+      <text x="441.5" y="131.0" class="mid v" style="font-size:11.5px">0.02</text>
+      <rect x="466" y="106" width="43" height="43" rx="6" class="box"/>
+      <rect x="466" y="106" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.98"/>
+      <text x="487.5" y="131.0" class="mid w" style="font-size:11.5px">0.98</text>
+      <rect x="512" y="106" width="43" height="43" rx="6" class="box"/>
+      <text x="533.5" y="131.0" class="mid" style="font-size:9.5px">masked</text>
+      <rect x="558" y="106" width="43" height="43" rx="6" class="box"/>
+      <text x="579.5" y="131.0" class="mid" style="font-size:9.5px">masked</text>
+      <text x="412" y="178.0" style="text-anchor:end;font-size:11.5px">bank</text>
+      <rect x="420" y="152" width="43" height="43" rx="6" class="box"/>
+      <rect x="420" y="152" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.06"/>
+      <text x="441.5" y="177.0" class="mid v" style="font-size:11.5px">0.06</text>
+      <rect x="466" y="152" width="43" height="43" rx="6" class="box"/>
+      <rect x="466" y="152" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.47"/>
+      <text x="487.5" y="177.0" class="mid v" style="font-size:11.5px">0.47</text>
+      <rect x="512" y="152" width="43" height="43" rx="6" class="box"/>
+      <rect x="512" y="152" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.47"/>
+      <text x="533.5" y="177.0" class="mid v" style="font-size:11.5px">0.47</text>
+      <rect x="558" y="152" width="43" height="43" rx="6" class="box"/>
+      <text x="579.5" y="177.0" class="mid" style="font-size:9.5px">masked</text>
+      <text x="412" y="224.0" style="text-anchor:end;font-size:11.5px">flooded</text>
+      <rect x="420" y="198" width="43" height="43" rx="6" class="box"/>
+      <rect x="420" y="198" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.01"/>
+      <text x="441.5" y="223.0" class="mid v" style="font-size:11.5px">0.01</text>
+      <rect x="466" y="198" width="43" height="43" rx="6" class="box"/>
+      <rect x="466" y="198" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.05"/>
+      <text x="487.5" y="223.0" class="mid v" style="font-size:11.5px">0.05</text>
+      <rect x="512" y="198" width="43" height="43" rx="6" class="box"/>
+      <rect x="512" y="198" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.02"/>
+      <text x="533.5" y="223.0" class="mid v" style="font-size:11.5px">0.02</text>
+      <rect x="558" y="198" width="43" height="43" rx="6" class="box"/>
+      <rect x="558" y="198" width="43" height="43" rx="6" style="fill:var(--accent);fill-opacity:0.93"/>
+      <text x="579.5" y="223.0" class="mid w" style="font-size:11.5px">0.93</text>
+      <text x="90" y="268">"the" can read the whole sentence,</text><text x="90" y="284">including words that come later.</text>
+      <text x="420" y="268">Each position reads only itself and</text><text x="420" y="284">what came before it.</text>
+    </svg></div>
+    <figcaption>Left: the weights from attention_basic.py. Right: the same scores with the future masked, from mask.py. Masked cells get exactly zero weight, and each row still adds up to 1.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Everything above the diagonal is 0.</strong> Row 1 ("the") can only see itself, so it gets 1.00 for itself. Row 4 ("flooded") sees all four.</li>
+    <li><strong>"bank" lost "flooded".</strong> Its weights are now 0.06, 0.47, 0.47 and its new vector is [1.40, 0.47, 0.06, 0.00]: the action column is 0, because the only word with action, "flooded", comes later.</li>
+    <li><strong>The last row is unchanged</strong> (0.01, 0.05, 0.02, 0.93), because the last position had nothing ahead of it to hide.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Encoders do not mask</div>
+    <p>An encoder such as BERT reads a whole text to understand it, not to continue it, so every position may look both ways (the left matrix). That is why encoders make better text embeddings (lesson 2.2) and why they cannot generate text one token at a time. A decoder's mask is what lets it be trained on next-token prediction.</p></div></div>
+  <div class="callout c-extra"><div class="ci">+</div><div><div class="ct">Extra · cross-attention</div>
+    <p>In self-attention, the queries, keys and values all come from one sequence. In <strong>cross-attention</strong>, the queries come from one sequence and the keys and values from another. The original Transformer used it for translation: each position of the French output being written sends queries into the encoded English input. Encoder-decoder models like T5, and many image-to-text models (queries from text, keys and values from image patches), use it today. The arithmetic is the same formula.</p></div></div>
+</section>
+
+<section class="sec" id="heads">
+  <h2><span class="n">7</span>Multi-head attention: several patterns at once</h2>
+  <p>One softmax row can only describe one way of looking at the sentence. But a token needs several things at once: "flooded" wants to know what flooded (the subject), when (a time word), and what came just before it. One set of weights that averages all of these would blur them.</p>
+  <p>The solution is to run several attentions side by side, called <strong>heads</strong>. The vector of size <span class="im">d_model</span> is split into <span class="im">h</span> slices of size <span class="im">d_k = d_model / h</span>. Each head gets its own slice of Q, K and V, computes its own <span class="im">n × n</span> weights, and produces its own output. The outputs are joined back into one vector of size <span class="im">d_model</span> and mixed by one more learned matrix, <span class="im">W_o</span>, so the heads can combine what they found.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">multihead.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">from</span> attention_basic <span class="tk-k">import</span> softmax
+
+rng = np.random.default_rng(<span class="tk-n">2</span>)
+n, d_model, h = <span class="tk-n">5</span>, <span class="tk-n">12</span>, <span class="tk-n">3</span>
+d_k = d_model // h                                   <span class="tk-c"># 4 numbers per head</span>
+
+X = rng.normal(size=(n, d_model))
+W_q, W_k, W_v, W_o = (rng.normal(scale=<span class="tk-n">0.3</span>, size=(d_model, d_model)) <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">4</span>))
+
+
+<span class="tk-k">def</span> <span class="tk-f">split</span>(M):                                        <span class="tk-c"># (n, d_model) -&gt; (h, n, d_k)</span>
+    <span class="tk-k">return</span> M.reshape(n, h, d_k).transpose(<span class="tk-n">1</span>, <span class="tk-n">0</span>, <span class="tk-n">2</span>)
+
+
+Q, K, V = split(X @ W_q), split(X @ W_k), split(X @ W_v)
+weights = softmax(Q @ K.transpose(<span class="tk-n">0</span>, <span class="tk-n">2</span>, <span class="tk-n">1</span>) / np.sqrt(d_k))   <span class="tk-c"># (h, n, n): one pattern per head</span>
+heads = weights @ V                                  <span class="tk-c"># (h, n, d_k)</span>
+joined = heads.transpose(<span class="tk-n">1</span>, <span class="tk-n">0</span>, <span class="tk-n">2</span>).reshape(n, d_model)
+out = joined @ W_o                                   <span class="tk-c"># mix the heads back together</span>
+
+<span class="tk-f">print</span>(<span class="tk-s">"Q per head"</span>, Q.shape, <span class="tk-s">" weights"</span>, weights.shape, <span class="tk-s">" heads"</span>, heads.shape)
+<span class="tk-f">print</span>(<span class="tk-s">"joined"</span>, joined.shape, <span class="tk-s">" out"</span>, out.shape)
+<span class="tk-f">print</span>(<span class="tk-s">"parameters:"</span>, <span class="tk-n">4</span> * d_model * d_model, <span class="tk-s">"(the same as one head of size 12)"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"position 0 looks at, per head:"</span>)
+<span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(h):
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  head </span>{i}<span class="tk-s">:</span><span class="tk-s">"</span>, weights[i, <span class="tk-n">0</span>].round(<span class="tk-n">2</span>).tolist())</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>Q per head (3, 5, 4)  weights (3, 5, 5)  heads (3, 5, 4)
+joined (5, 12)  out (5, 12)
+parameters: 576 (the same as one head of size 12)
+position 0 looks at, per head:
+  head 0: [0.03, 0.07, 0.73, 0.01, 0.16]
+  head 1: [0.07, 0.31, 0.13, 0.3, 0.19]
+  head 2: [0.38, 0.2, 0.23, 0.04, 0.16]</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 294" role="img" aria-label="Multi-head attention: a 12-number vector split into three heads, each with its own weight grid, joined and mixed by W_o">
+      <defs><marker id="a23e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <text x="0" y="14" class="h">one position</text><text x="0" y="30">d_model = 12</text>
+      <rect x="20" y="40" width="20" height="13" rx="3" class="box a"/>
+      <rect x="20" y="56" width="20" height="13" rx="3" class="box a"/>
+      <rect x="20" y="72" width="20" height="13" rx="3" class="box a"/>
+      <rect x="20" y="88" width="20" height="13" rx="3" class="box a"/>
+      <rect x="20" y="104" width="20" height="13" rx="3" class="box b"/>
+      <rect x="20" y="120" width="20" height="13" rx="3" class="box b"/>
+      <rect x="20" y="136" width="20" height="13" rx="3" class="box b"/>
+      <rect x="20" y="152" width="20" height="13" rx="3" class="box b"/>
+      <rect x="20" y="168" width="20" height="13" rx="3" class="box p"/>
+      <rect x="20" y="184" width="20" height="13" rx="3" class="box p"/>
+      <rect x="20" y="200" width="20" height="13" rx="3" class="box p"/>
+      <rect x="20" y="216" width="20" height="13" rx="3" class="box p"/>
+      <path d="M46 66 L 150 50" class="arr " marker-end="url(#a23e)"/>
+      <text x="160" y="24" class="v">head 1: 4 numbers</text>
+      <rect x="160" y="32" width="11" height="11" rx="2" class="box"/><rect x="160" y="32" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.03"/>
+      <rect x="172" y="32" width="11" height="11" rx="2" class="box"/><rect x="172" y="32" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.07"/>
+      <rect x="184" y="32" width="11" height="11" rx="2" class="box"/><rect x="184" y="32" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.73"/>
+      <rect x="196" y="32" width="11" height="11" rx="2" class="box"/><rect x="196" y="32" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.01"/>
+      <rect x="208" y="32" width="11" height="11" rx="2" class="box"/><rect x="208" y="32" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.16"/>
+      <rect x="160" y="44" width="11" height="11" rx="2" class="box"/><rect x="160" y="44" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.16"/>
+      <rect x="172" y="44" width="11" height="11" rx="2" class="box"/><rect x="172" y="44" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.17"/>
+      <rect x="184" y="44" width="11" height="11" rx="2" class="box"/><rect x="184" y="44" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.40"/>
+      <rect x="196" y="44" width="11" height="11" rx="2" class="box"/><rect x="196" y="44" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.07"/>
+      <rect x="208" y="44" width="11" height="11" rx="2" class="box"/><rect x="208" y="44" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.20"/>
+      <rect x="160" y="56" width="11" height="11" rx="2" class="box"/><rect x="160" y="56" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.13"/>
+      <rect x="172" y="56" width="11" height="11" rx="2" class="box"/><rect x="172" y="56" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.19"/>
+      <rect x="184" y="56" width="11" height="11" rx="2" class="box"/><rect x="184" y="56" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.24"/>
+      <rect x="196" y="56" width="11" height="11" rx="2" class="box"/><rect x="196" y="56" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.20"/>
+      <rect x="208" y="56" width="11" height="11" rx="2" class="box"/><rect x="208" y="56" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.24"/>
+      <rect x="160" y="68" width="11" height="11" rx="2" class="box"/><rect x="160" y="68" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.11"/>
+      <rect x="172" y="68" width="11" height="11" rx="2" class="box"/><rect x="172" y="68" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.15"/>
+      <rect x="184" y="68" width="11" height="11" rx="2" class="box"/><rect x="184" y="68" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.42"/>
+      <rect x="196" y="68" width="11" height="11" rx="2" class="box"/><rect x="196" y="68" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.07"/>
+      <rect x="208" y="68" width="11" height="11" rx="2" class="box"/><rect x="208" y="68" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.25"/>
+      <rect x="160" y="80" width="11" height="11" rx="2" class="box"/><rect x="160" y="80" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.08"/>
+      <rect x="172" y="80" width="11" height="11" rx="2" class="box"/><rect x="172" y="80" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.14"/>
+      <rect x="184" y="80" width="11" height="11" rx="2" class="box"/><rect x="184" y="80" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.18"/>
+      <rect x="196" y="80" width="11" height="11" rx="2" class="box"/><rect x="196" y="80" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.36"/>
+      <rect x="208" y="80" width="11" height="11" rx="2" class="box"/><rect x="208" y="80" width="11" height="11" rx="2" class="box a" style="fill-opacity:0.24"/>
+      <text x="232" y="66">its own 5 × 5 weights</text>
+      <path d="M360 60 L 418 86" class="arr " marker-end="url(#a23e)"/>
+      <path d="M46 130 L 150 132" class="arr " marker-end="url(#a23e)"/>
+      <text x="160" y="106" class="v">head 2: 4 numbers</text>
+      <rect x="160" y="114" width="11" height="11" rx="2" class="box"/><rect x="160" y="114" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.07"/>
+      <rect x="172" y="114" width="11" height="11" rx="2" class="box"/><rect x="172" y="114" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.31"/>
+      <rect x="184" y="114" width="11" height="11" rx="2" class="box"/><rect x="184" y="114" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.13"/>
+      <rect x="196" y="114" width="11" height="11" rx="2" class="box"/><rect x="196" y="114" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.30"/>
+      <rect x="208" y="114" width="11" height="11" rx="2" class="box"/><rect x="208" y="114" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.19"/>
+      <rect x="160" y="126" width="11" height="11" rx="2" class="box"/><rect x="160" y="126" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.09"/>
+      <rect x="172" y="126" width="11" height="11" rx="2" class="box"/><rect x="172" y="126" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.19"/>
+      <rect x="184" y="126" width="11" height="11" rx="2" class="box"/><rect x="184" y="126" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.15"/>
+      <rect x="196" y="126" width="11" height="11" rx="2" class="box"/><rect x="196" y="126" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.49"/>
+      <rect x="208" y="126" width="11" height="11" rx="2" class="box"/><rect x="208" y="126" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.09"/>
+      <rect x="160" y="138" width="11" height="11" rx="2" class="box"/><rect x="160" y="138" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.20"/>
+      <rect x="172" y="138" width="11" height="11" rx="2" class="box"/><rect x="172" y="138" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.14"/>
+      <rect x="184" y="138" width="11" height="11" rx="2" class="box"/><rect x="184" y="138" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.45"/>
+      <rect x="196" y="138" width="11" height="11" rx="2" class="box"/><rect x="196" y="138" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.02"/>
+      <rect x="208" y="138" width="11" height="11" rx="2" class="box"/><rect x="208" y="138" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.20"/>
+      <rect x="160" y="150" width="11" height="11" rx="2" class="box"/><rect x="160" y="150" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.13"/>
+      <rect x="172" y="150" width="11" height="11" rx="2" class="box"/><rect x="172" y="150" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.19"/>
+      <rect x="184" y="150" width="11" height="11" rx="2" class="box"/><rect x="184" y="150" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.19"/>
+      <rect x="196" y="150" width="11" height="11" rx="2" class="box"/><rect x="196" y="150" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.35"/>
+      <rect x="208" y="150" width="11" height="11" rx="2" class="box"/><rect x="208" y="150" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.14"/>
+      <rect x="160" y="162" width="11" height="11" rx="2" class="box"/><rect x="160" y="162" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.30"/>
+      <rect x="172" y="162" width="11" height="11" rx="2" class="box"/><rect x="172" y="162" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.17"/>
+      <rect x="184" y="162" width="11" height="11" rx="2" class="box"/><rect x="184" y="162" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.22"/>
+      <rect x="196" y="162" width="11" height="11" rx="2" class="box"/><rect x="196" y="162" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.12"/>
+      <rect x="208" y="162" width="11" height="11" rx="2" class="box"/><rect x="208" y="162" width="11" height="11" rx="2" class="box b" style="fill-opacity:0.19"/>
+      <text x="232" y="148">its own 5 × 5 weights</text>
+      <path d="M360 142 L 418 150" class="arr " marker-end="url(#a23e)"/>
+      <path d="M46 194 L 150 214" class="arr " marker-end="url(#a23e)"/>
+      <text x="160" y="188" class="v">head 3: 4 numbers</text>
+      <rect x="160" y="196" width="11" height="11" rx="2" class="box"/><rect x="160" y="196" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.38"/>
+      <rect x="172" y="196" width="11" height="11" rx="2" class="box"/><rect x="172" y="196" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.20"/>
+      <rect x="184" y="196" width="11" height="11" rx="2" class="box"/><rect x="184" y="196" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.23"/>
+      <rect x="196" y="196" width="11" height="11" rx="2" class="box"/><rect x="196" y="196" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.04"/>
+      <rect x="208" y="196" width="11" height="11" rx="2" class="box"/><rect x="208" y="196" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.16"/>
+      <rect x="160" y="208" width="11" height="11" rx="2" class="box"/><rect x="160" y="208" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.20"/>
+      <rect x="172" y="208" width="11" height="11" rx="2" class="box"/><rect x="172" y="208" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.21"/>
+      <rect x="184" y="208" width="11" height="11" rx="2" class="box"/><rect x="184" y="208" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.16"/>
+      <rect x="196" y="208" width="11" height="11" rx="2" class="box"/><rect x="196" y="208" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.29"/>
+      <rect x="208" y="208" width="11" height="11" rx="2" class="box"/><rect x="208" y="208" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.14"/>
+      <rect x="160" y="220" width="11" height="11" rx="2" class="box"/><rect x="160" y="220" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.44"/>
+      <rect x="172" y="220" width="11" height="11" rx="2" class="box"/><rect x="172" y="220" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.12"/>
+      <rect x="184" y="220" width="11" height="11" rx="2" class="box"/><rect x="184" y="220" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.33"/>
+      <rect x="196" y="220" width="11" height="11" rx="2" class="box"/><rect x="196" y="220" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.01"/>
+      <rect x="208" y="220" width="11" height="11" rx="2" class="box"/><rect x="208" y="220" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.10"/>
+      <rect x="160" y="232" width="11" height="11" rx="2" class="box"/><rect x="160" y="232" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.17"/>
+      <rect x="172" y="232" width="11" height="11" rx="2" class="box"/><rect x="172" y="232" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.19"/>
+      <rect x="184" y="232" width="11" height="11" rx="2" class="box"/><rect x="184" y="232" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.31"/>
+      <rect x="196" y="232" width="11" height="11" rx="2" class="box"/><rect x="196" y="232" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.06"/>
+      <rect x="208" y="232" width="11" height="11" rx="2" class="box"/><rect x="208" y="232" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.28"/>
+      <rect x="160" y="244" width="11" height="11" rx="2" class="box"/><rect x="160" y="244" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.12"/>
+      <rect x="172" y="244" width="11" height="11" rx="2" class="box"/><rect x="172" y="244" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.10"/>
+      <rect x="184" y="244" width="11" height="11" rx="2" class="box"/><rect x="184" y="244" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.62"/>
+      <rect x="196" y="244" width="11" height="11" rx="2" class="box"/><rect x="196" y="244" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.00"/>
+      <rect x="208" y="244" width="11" height="11" rx="2" class="box"/><rect x="208" y="244" width="11" height="11" rx="2" class="box p" style="fill-opacity:0.15"/>
+      <text x="232" y="230">its own 5 × 5 weights</text>
+      <path d="M360 224 L 418 214" class="arr " marker-end="url(#a23e)"/>
+      <text x="440" y="14" class="mid h">joined</text><text x="440" y="30" class="mid">12 again</text>
+      <rect x="430" y="40" width="20" height="13" rx="3" class="box a"/>
+      <rect x="430" y="56" width="20" height="13" rx="3" class="box a"/>
+      <rect x="430" y="72" width="20" height="13" rx="3" class="box a"/>
+      <rect x="430" y="88" width="20" height="13" rx="3" class="box a"/>
+      <rect x="430" y="104" width="20" height="13" rx="3" class="box b"/>
+      <rect x="430" y="120" width="20" height="13" rx="3" class="box b"/>
+      <rect x="430" y="136" width="20" height="13" rx="3" class="box b"/>
+      <rect x="430" y="152" width="20" height="13" rx="3" class="box b"/>
+      <rect x="430" y="168" width="20" height="13" rx="3" class="box p"/>
+      <rect x="430" y="184" width="20" height="13" rx="3" class="box p"/>
+      <rect x="430" y="200" width="20" height="13" rx="3" class="box p"/>
+      <rect x="430" y="216" width="20" height="13" rx="3" class="box p"/>
+      <path d="M458 136 L 532 136" class="arr " marker-end="url(#a23e)"/>
+      <text x="495" y="126" class="mid">× W_o</text>
+      <text x="550" y="14" class="mid h">output</text><text x="550" y="30" class="mid">12, mixed</text>
+      <rect x="540" y="40" width="20" height="13" rx="3" class="box b" style="fill-opacity:.85"/>
+      <rect x="540" y="56" width="20" height="13" rx="3" class="box b" style="fill-opacity:.85"/>
+      <rect x="540" y="72" width="20" height="13" rx="3" class="box b" style="fill-opacity:.85"/>
+      <rect x="540" y="88" width="20" height="13" rx="3" class="box b" style="fill-opacity:.85"/>
+      <rect x="540" y="104" width="20" height="13" rx="3" class="box b" style="fill-opacity:.85"/>
+      <rect x="540" y="120" width="20" height="13" rx="3" class="box b" style="fill-opacity:.85"/>
+      <rect x="540" y="136" width="20" height="13" rx="3" class="box b" style="fill-opacity:.85"/>
+      <rect x="540" y="152" width="20" height="13" rx="3" class="box b" style="fill-opacity:.85"/>
+      <rect x="540" y="168" width="20" height="13" rx="3" class="box b" style="fill-opacity:.85"/>
+      <rect x="540" y="184" width="20" height="13" rx="3" class="box b" style="fill-opacity:.85"/>
+      <rect x="540" y="200" width="20" height="13" rx="3" class="box b" style="fill-opacity:.85"/>
+      <rect x="540" y="216" width="20" height="13" rx="3" class="box b" style="fill-opacity:.85"/>
+      <text x="0" y="282">Three heads, three different weight patterns over the same 5 positions (real values from multihead.py).</text>
+    </svg></div>
+    <figcaption>Multi-head attention splits each 12-number vector into three groups of 4, runs attention separately on each, joins the results and mixes them with W_o. Each small grid is one head's full weight matrix.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The weights have shape (3, 5, 5):</strong> three heads, each with a complete 5 × 5 weight matrix. Same tokens, three separate ways of looking at them.</li>
+    <li><strong>Position 0 looks in three different directions.</strong> Head 0 puts 0.73 on position 2, head 1 spreads over positions 1 and 3, head 2 prefers position 0 itself. With random matrices the patterns mean nothing, but they are already different from each other.</li>
+    <li><strong>Splitting is free.</strong> The four matrices hold 4 × 12 × 12 = 576 parameters, exactly what one big head of size 12 would use. Multi-head attention costs no extra parameters; it uses the same numbers as several smaller, independent attentions.</li>
+    <li><strong>The reshape is the whole trick.</strong> <code>split</code> turns (5, 12) into (3, 5, 4), and NumPy's batched <code>@</code> runs the three heads in one call. Real implementations do exactly this on the GPU.</li>
+  </ul>
+  <div class="tbl"><table>
+    <thead><tr><th>Model</th><th>d_model</th><th>Heads</th><th>d_k per head</th><th>Layers</th></tr></thead>
+    <tbody>
+    <tr><td>Transformer, base (2017)</td><td>512</td><td>8</td><td>64</td><td>6 + 6</td></tr>
+    <tr><td>GPT-2 small (2019)</td><td>768</td><td>12</td><td>64</td><td>12</td></tr>
+    <tr><td>Llama 3 8B (2024)</td><td>4,096</td><td>32 (8 for keys and values)</td><td>128</td><td>32</td></tr>
+    </tbody></table></div>
+  <p>Every layer has its own heads, so Llama 3 8B has 32 × 32 = 1,024 attention patterns for every token it processes.</p>
+  <div class="callout c-extra"><div class="ci">+</div><div><div class="ct">Extra · what trained heads actually do</div>
+    <p>Researchers who open up trained models find heads with recognisable jobs. Clark et al. (2019, "What Does BERT Look At?") found heads that attend to the previous or next token, heads that link verbs to their direct objects, nouns to their determiners, and pronouns to the noun they refer to. Nobody programmed these; next-token or masked-token training produced them, just as it made "cat" and "dog" similar in lesson 2.2.</p>
+    <p>Treat attention pictures with care, though. A heatmap shows where weight went, not why the model answered as it did. Jain and Wallace (2019, "Attention is not Explanation") showed that quite different attention patterns can lead to the same prediction. In interviews and in projects, do not present attention weights as an explanation of a model's decision.</p></div></div>
+  <div class="callout c-extra"><div class="ci">+</div><div><div class="ct">Extra · grouped-query attention (the "8 for keys and values")</div>
+    <p>Llama 3 8B has 32 query heads but only 8 key/value heads: every group of 4 query heads shares one key head and one value head. This is <strong>grouped-query attention</strong> (GQA). The keys and values are what a model must store while it generates (section 9), so sharing them makes that memory 4 times smaller at a small cost in quality. Most recent open models use it.</p></div></div>
+</section>
+
+<section class="sec" id="order">
+  <h2><span class="n">8</span>Attention cannot see word order</h2>
+  <p>Section 2 showed the two "the"s getting identical weights. That was a hint of something bigger. Every step of attention (dot products, softmax, weighted sums) treats the tokens as a set: nothing in the formula knows which token is first.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">order.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">from</span> attention_basic <span class="tk-k">import</span> softmax
+
+rng = np.random.default_rng(<span class="tk-n">1</span>)
+emb = {w: rng.normal(size=<span class="tk-n">6</span>) <span class="tk-k">for</span> w <span class="tk-k">in</span> [<span class="tk-s">"dog"</span>, <span class="tk-s">"bites"</span>, <span class="tk-s">"man"</span>]}
+W_q, W_k, W_v = (rng.normal(size=(<span class="tk-n">6</span>, <span class="tk-n">6</span>)) <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">3</span>))
+
+
+<span class="tk-k">def</span> <span class="tk-f">attention</span>(words):
+    X = np.array([emb[w] <span class="tk-k">for</span> w <span class="tk-k">in</span> words])
+    Q, K, V = X @ W_q, X @ W_k, X @ W_v
+    <span class="tk-k">return</span> softmax(Q @ K.T / np.sqrt(<span class="tk-n">6</span>)) @ V
+
+
+a = attention([<span class="tk-s">"dog"</span>, <span class="tk-s">"bites"</span>, <span class="tk-s">"man"</span>])
+b = attention([<span class="tk-s">"man"</span>, <span class="tk-s">"bites"</span>, <span class="tk-s">"dog"</span>])
+<span class="tk-f">print</span>(<span class="tk-s">"dog in 'dog bites man':"</span>, a[<span class="tk-n">0</span>].round(<span class="tk-n">2</span>).tolist())
+<span class="tk-f">print</span>(<span class="tk-s">"dog in 'man bites dog':"</span>, b[<span class="tk-n">2</span>].round(<span class="tk-n">2</span>).tolist())
+<span class="tk-f">print</span>(<span class="tk-s">"identical:"</span>, np.allclose(a[<span class="tk-n">0</span>], b[<span class="tk-n">2</span>]))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>dog in 'dog bites man': [0.49, -0.6, -1.58, 0.7, -0.15, 1.06]
+dog in 'man bites dog': [0.49, -0.6, -1.58, 0.7, -0.15, 1.06]
+identical: True</pre></div></div>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>"dog" gets exactly the same vector</strong> in "dog bites man" and "man bites dog", down to every decimal. <code>np.allclose</code> confirms it.</li>
+    <li><strong>The reason:</strong> "dog" compares its query with the same three keys in both sentences, just listed in a different order. A weighted sum does not depend on the order of its terms.</li>
+    <li><strong>The consequence:</strong> on its own, attention would treat these two very different sentences as the same bag of words. Every real model therefore adds information about <strong>position</strong> to the vectors, so that "dog at position 1" and "dog at position 3" differ. How that is done (learned position vectors, sine waves, or the rotation method called RoPE used by most current LLMs) is part of the next lesson.</li>
+  </ul>
+</section>
+
+<section class="sec" id="cost">
+  <h2><span class="n">9</span>The cost: n² scores, and the KV cache</h2>
+  <p>Attention compares every position with every position, so a sequence of <span class="im">n</span> tokens needs <span class="im">n × n</span> scores, per head, per layer. This is the main reason long context is expensive, and why context limits exist at all (lesson 2.1 showed how quickly tokens add up).</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">cost.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-c"># sizes of an 8B-class model (Llama 3 8B): 32 layers, 32 query heads, 8 key/value heads of 128 numbers</span>
+layers, kv_heads, head_dim, bytes_per_number = <span class="tk-n">32</span>, <span class="tk-n">8</span>, <span class="tk-n">128</span>, <span class="tk-n">2</span>      <span class="tk-c"># 2 bytes = 16-bit numbers</span>
+
+<span class="tk-f">print</span>(<span class="tk-s">"attention scores, one head in one layer:"</span>)
+<span class="tk-k">for</span> n <span class="tk-k">in</span> (<span class="tk-n">1_000</span>, <span class="tk-n">8_000</span>, <span class="tk-n">32_000</span>, <span class="tk-n">128_000</span>):
+    entries = n * n                                  <span class="tk-c"># one score for every (query, key) pair</span>
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  n=</span>{n:<span class="tk-s">&gt;7,</span>}<span class="tk-s">  </span>{entries:<span class="tk-s">&gt;15,</span>}<span class="tk-s"> scores = </span>{entries * bytes_per_number / <span class="tk-n">1e9</span>:<span class="tk-s">7.3f</span>}<span class="tk-s"> GB</span><span class="tk-s">"</span>)
+
+kv_per_token = <span class="tk-n">2</span> * layers * kv_heads * head_dim * bytes_per_number   <span class="tk-c"># one key and one value per head per layer</span>
+<span class="tk-f">print</span>(<span class="tk-s">"KV cache per token:"</span>, <span class="tk-s">f"</span>{kv_per_token:<span class="tk-s">,</span>}<span class="tk-s"> bytes</span><span class="tk-s">"</span>)
+<span class="tk-k">for</span> n <span class="tk-k">in</span> (<span class="tk-n">8_000</span>, <span class="tk-n">128_000</span>):
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  KV cache for </span>{n:<span class="tk-s">,</span>}<span class="tk-s"> tokens: </span>{kv_per_token * n / <span class="tk-n">1e9</span>:<span class="tk-s">.1f</span>}<span class="tk-s"> GB</span><span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>attention scores, one head in one layer:
+  n=  1,000        1,000,000 scores =   0.002 GB
+  n=  8,000       64,000,000 scores =   0.128 GB
+  n= 32,000    1,024,000,000 scores =   2.048 GB
+  n=128,000   16,384,000,000 scores =  32.768 GB
+KV cache per token: 131,072 bytes
+  KV cache for 8,000 tokens: 1.0 GB
+  KV cache for 128,000 tokens: 16.8 GB</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 302" role="img" aria-label="Squares with sides 1,000, 8,000, 32,000 and 128,000 showing attention scores growing with n squared">
+      <text x="0" y="14" class="h">One score per (query, key) pair: the area grows with n × n</text>
+      <rect x="38.75" y="233.5" width="2.5" height="2.5" rx="0.8" class="box a" style="fill-opacity:.8"/>
+      <text x="40" y="254" class="mid v">n = 1,000</text><text x="40" y="270" class="mid">0.002 GB</text>
+      <rect x="140.0" y="216" width="20" height="20" rx="4.0" class="box a" style="fill-opacity:.8"/>
+      <text x="150" y="254" class="mid v">n = 8,000</text><text x="150" y="270" class="mid">0.128 GB</text>
+      <rect x="250.0" y="156" width="80" height="80" rx="4.0" class="box a" style="fill-opacity:.8"/>
+      <text x="290" y="254" class="mid v">n = 32,000</text><text x="290" y="270" class="mid">2.048 GB</text>
+      <rect x="420.0" y="36" width="200" height="200" rx="4.0" class="box a" style="fill-opacity:.8"/>
+      <text x="520" y="254" class="mid v">n = 128,000</text><text x="520" y="270" class="mid">32.768 GB</text>
+      <text x="0" y="292">GB = one head in one layer, 16-bit numbers. Four times the tokens means sixteen times the scores.</text>
+    </svg></div>
+    <figcaption>Each square's side is the sequence length n, so its area is the number of attention scores. Drawn to scale from cost.py.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Doubling the prompt quadruples the scores.</strong> 8,000 to 32,000 tokens is 4 times longer and 16 times the scores: 0.128 GB to 2.048 GB, for one head in one layer.</li>
+    <li><strong>At 128,000 tokens, one head's score matrix would be 32.8 GB,</strong> more than a single consumer GPU holds, and the model has 32 heads in each of 32 layers. Long-context models work only because of the trick in the extra below: the full matrix is never stored.</li>
+    <li><strong>The KV cache is 131,072 bytes per token</strong> (2 for key and value × 32 layers × 8 heads × 128 numbers × 2 bytes). At 128,000 tokens that is 16.8 GB, about the size of the model's own weights in 16-bit numbers. This, not the scores, is what limits how many long conversations a server can run at once.</li>
+  </ul>
+  <h3>The KV cache: why generation does not start over</h3>
+  <p>When a decoder generates, it adds one token at a time (lesson 1.2). Because of the causal mask, a past token never looks at a later one, so its key and value vectors never change once computed. The server keeps them in memory: the <strong>KV cache</strong>. For each new token it computes only that token's own query, key and value, and compares the one new query with all stored keys.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 252" role="img" aria-label="KV cache: stored keys and values for five earlier tokens, and the new token's query compared with all of them">
+      <defs><marker id="a23f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <text x="0" y="14" class="h">Generating token 6</text>
+      <rect x="70" y="26" width="84" height="30" rx="9" class="box "/><text x="112.0" y="45.0" class="mid v">The</text>
+      <rect x="70" y="76" width="84" height="26" rx="7" class="box "/><text x="112" y="93" class="mid v">v1</text>
+      <rect x="70" y="108" width="84" height="26" rx="7" class="box "/><text x="112" y="125" class="mid v">k1</text>
+      <rect x="162" y="26" width="84" height="30" rx="9" class="box "/><text x="204.0" y="45.0" class="mid v">bank</text>
+      <rect x="162" y="76" width="84" height="26" rx="7" class="box "/><text x="204" y="93" class="mid v">v2</text>
+      <rect x="162" y="108" width="84" height="26" rx="7" class="box "/><text x="204" y="125" class="mid v">k2</text>
+      <rect x="254" y="26" width="84" height="30" rx="9" class="box "/><text x="296.0" y="45.0" class="mid v">raised</text>
+      <rect x="254" y="76" width="84" height="26" rx="7" class="box "/><text x="296" y="93" class="mid v">v3</text>
+      <rect x="254" y="108" width="84" height="26" rx="7" class="box "/><text x="296" y="125" class="mid v">k3</text>
+      <rect x="346" y="26" width="84" height="30" rx="9" class="box "/><text x="388.0" y="45.0" class="mid v">its</text>
+      <rect x="346" y="76" width="84" height="26" rx="7" class="box "/><text x="388" y="93" class="mid v">v4</text>
+      <rect x="346" y="108" width="84" height="26" rx="7" class="box "/><text x="388" y="125" class="mid v">k4</text>
+      <rect x="438" y="26" width="84" height="30" rx="9" class="box "/><text x="480.0" y="45.0" class="mid v">rates</text>
+      <rect x="438" y="76" width="84" height="26" rx="7" class="box "/><text x="480" y="93" class="mid v">v5</text>
+      <rect x="438" y="108" width="84" height="26" rx="7" class="box "/><text x="480" y="125" class="mid v">k5</text>
+      <rect x="530" y="26" width="84" height="30" rx="9" class="box a"/><text x="572.0" y="45.0" class="mid w">again</text>
+      <rect x="530" y="76" width="84" height="26" rx="7" class="box b"/><text x="572" y="93" class="mid w">v6</text>
+      <rect x="530" y="108" width="84" height="26" rx="7" class="box b"/><text x="572" y="125" class="mid w">k6</text>
+      <text x="0" y="93" class="v">values</text><text x="0" y="125" class="v">keys</text>
+      <rect x="530" y="176" width="84" height="26" rx="7" class="box a"/><text x="572" y="193" class="mid w">q6</text>
+      <text x="0" y="193" class="v">query</text>
+      <path d="M540 178 L 112 138" class="arr dash" marker-end="url(#a23f)"/>
+      <path d="M540 178 L 204 138" class="arr dash" marker-end="url(#a23f)"/>
+      <path d="M540 178 L 296 138" class="arr dash" marker-end="url(#a23f)"/>
+      <path d="M540 178 L 388 138" class="arr dash" marker-end="url(#a23f)"/>
+      <path d="M540 178 L 480 138" class="arr dash" marker-end="url(#a23f)"/>
+      <rect x="66" y="70" width="458" height="70" rx="10" style="fill:none;stroke:var(--accent2);stroke-dasharray:5 4;stroke-width:1.5"/>
+      <text x="0" y="226">KV cache: k1..k5 and v1..v5 were computed for earlier tokens and kept. The new token computes</text>
+      <text x="0" y="242">only its own q6, k6 and v6, then q6 is compared with all six keys.</text>
+    </svg></div>
+    <figcaption>Why generation does not redo all the work. Keys and values of past tokens never change in a decoder (the mask stops them from seeing the new token), so they are stored. Prompt caching (lesson 1.3) keeps this cache between requests.</figcaption>
+  </figure>
+  <p>Three things from earlier lessons now have a mechanical explanation:</p>
+  <ul>
+    <li><strong>Prefill vs decode (lesson 1.2).</strong> Prefill computes keys and values for the whole prompt at once, in parallel. Decode then adds one row per step, each step reading the entire cache.</li>
+    <li><strong>Prompt caching (lesson 1.3).</strong> A provider that keeps the KV cache of your system prompt can skip its prefill on the next request. It only works for an identical prefix, because a changed token changes the keys and values of every token after it, as the mask and the layers pass information forward.</li>
+    <li><strong>Output tokens cost more than input tokens.</strong> Input tokens are processed together in one parallel prefill; every output token is a separate step through the whole model that reads the growing cache.</li>
+  </ul>
+  <div class="callout c-extra"><div class="ci">+</div><div><div class="ct">Extra · FlashAttention</div>
+    <p><strong>FlashAttention</strong> (Dao et al., 2022) computes exactly the same result as the formula, but in tiles: it loads a block of queries and a block of keys into the GPU's small, fast on-chip memory, computes their scores, softmax and weighted sum there, and keeps running totals so the full <span class="im">n × n</span> matrix is never written to the GPU's main memory. It is not an approximation. The number of operations is still <span class="im">n²</span>, but memory grows only with <span class="im">n</span>, and it runs much faster because moving data, not arithmetic, was the bottleneck. Every serious LLM runtime uses this idea or a descendant of it.</p></div></div>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>When a provider advertises a 200,000-token context, the model can attend over that much, but it pays for it in memory, time and money, and quality often drops for facts buried in the middle of very long inputs. For applications this is the argument for RAG (Stage 4): retrieve the few chunks that matter instead of sending everything and hoping attention finds it.</p></div></div>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">In attention_basic.py, why did "bank" give "river" 0.40 but "the" only 0.05?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Its scores were dot products: bank · river = 1 × 2 = 2, bank · the = 0. Softmax turned the score gap of 2 into a weight ratio of e² ≈ 7.4, and 0.40 / 0.05 ≈ 8 (the small difference is rounding). Nothing was learned; the weights came only from the vectors in this sentence.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why do models use separate query and key vectors instead of comparing embeddings directly?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Two reasons. With one vector, each token scores highest against itself (the strong diagonal), and every relation is symmetric because a · b = b · a. Separate learned projections let a token look for something different from what it is, and let "it" attend to "cat" without "cat" attending back.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">A model uses d_k = 256 and someone removes the division by √d_k. What happens?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The scores spread about 16 times wider (√256 = 16), softmax puts nearly all weight on one key per row, and the gradients through the softmax become tiny, so W_q and W_k barely learn. The scaling.py run shows the effect: unscaled, the largest weight was 0.88 at d_k = 64 and 0.96 at 512, against about 0.36 when scaled.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">During training, what would go wrong in a decoder without the causal mask?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Every position could read the token it is supposed to predict, so the training task would be trivial copying. The loss would drop fast and the model would learn nothing useful, then fail at generation, where the future tokens do not exist yet.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q5</span><span class="q">A model has d_model = 4,096 and 32 heads. What is d_k, and does going from 1 head to 32 heads add parameters?</span><span class="chev"></span></summary>
+    <div class="ans"><p>d_k = 4,096 / 32 = 128. No extra parameters: W_q, W_k, W_v and W_o stay 4,096 × 4,096 each; the heads only split them into 32 slices (multihead.py showed 576 for both cases). Grouped-query attention then removes some parameters by sharing key and value heads.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q6</span><span class="q">Your chatbot's prompt grows from 4,000 to 16,000 tokens. Roughly how do the attention scores and the KV cache grow?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The prompt is 4 times longer. The attention scores grow with n², so 16 times. The KV cache grows with n, so 4 times (with the cost.py numbers, from about 0.5 GB to 2.1 GB). Both explain why long prompts are slower and more expensive, and why trimming context is worth engineering effort.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q7</span><span class="q">Interview question: "Can you explain the model's decision using its attention weights?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Only very loosely. Attention weights show where each head took information from at one layer, but there are many heads and layers, the values are mixed further by W_o and later layers, and different attention patterns can produce the same output (Jain and Wallace, 2019). They are a useful debugging view, not a faithful explanation.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Attention rebuilds every position's vector as a weighted average of the other positions, with weights computed from the sentence itself. That is how a static row like "bank" becomes a context-aware vector.</p>
+  <ul>
+    <li>Scores are dot products, softmax turns each row into weights that sum to 1, and the output mixes the values by those weights.</li>
+    <li>Queries (what I look for), keys (what I offer) and values (what I hand over) come from three learned matrices; they stop tokens from only matching themselves and allow one-way relations.</li>
+    <li>Dividing by √d_k keeps softmax from collapsing onto one key as vectors get longer.</li>
+    <li>The causal mask hides later tokens, which makes next-token training possible and makes the KV cache valid.</li>
+    <li>Multi-head attention runs several smaller attentions in parallel for the same parameter count.</li>
+    <li>Attention ignores order on its own, and its cost grows with n²; the KV cache grows with n.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>the transformer block</strong>. How position information is added, and how attention, a feed-forward layer, residual connections and normalisation are stacked into the full model.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>
