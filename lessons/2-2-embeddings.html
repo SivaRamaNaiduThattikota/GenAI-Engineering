@@ -455,7 +455,7 @@ after normalising, dot = cosine: 1.0</pre></div></div>
   <p>Nobody writes the numbers in the table. They start as small random values, so at first every token is a random arrow and similarities are meaningless. Then the model is trained on next-token prediction (lesson 1.2), and the embedding rows are parameters like any others: after each batch, the gradient of the loss says how each <em>used</em> row should move to make the true next token more likely, and the row moves a little.</p>
   <p>Why would that make related tokens similar? Because of what the model is asked to do. If "cat" and "dog" are both often followed by "chased", "drank" and "slept", the model can only predict well if their rows produce similar scores for those next words. The cheapest way to do that is to give them similar rows. This idea, that a word is characterised by the contexts it appears in, is called the <strong>distributional hypothesis</strong>; the linguist J. R. Firth put it as "you shall know a word by the company it keeps" (1957).</p>
   <h3>Train embeddings yourself</h3>
-  <p>A tiny corpus of 30 sentences about pets, drinks and vehicles. Save it as <code>corpus.py</code>:</p>
+  <p>A tiny corpus of 29 sentences about pets, drinks and vehicles. Save it as <code>corpus.py</code>:</p>
   <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">corpus.py</span><button class="copy">Copy</button></div>
 <pre><code>corpus = <span class="tk-s">"""
 the cat chased the mouse
@@ -494,7 +494,7 @@ sentences = [s.split() <span class="tk-k">for</span> s <span class="tk-k">in</sp
   <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">learn_embeddings.py</span><button class="copy">Copy</button></div>
 <pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
 
-<span class="tk-k">from</span> corpus <span class="tk-k">import</span> sentences  <span class="tk-c"># the 30 sentences above</span>
+<span class="tk-k">from</span> corpus <span class="tk-k">import</span> sentences  <span class="tk-c"># the 29 sentences above</span>
 vocab = <span class="tk-f">sorted</span>({w <span class="tk-k">for</span> s <span class="tk-k">in</span> sentences <span class="tk-k">for</span> w <span class="tk-k">in</span> s} | {<span class="tk-s">"&lt;end&gt;"</span>})
 ix = {w: i <span class="tk-k">for</span> i, w <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(vocab)}
 V, d = <span class="tk-f">len</span>(vocab), <span class="tk-n">12</span>
@@ -597,7 +597,7 @@ matrix [[1.0, 0.55, -0.1, -0.12, -0.21, 0.01], [0.55, 1.0, -0.3, -0.44, -0.33, -
     <li><strong>Before training</strong> the similarities are random (car/bus is even −0.36). The vectors carry no knowledge yet.</li>
     <li><strong>The loss starts at 4.25</strong>, which is ln(70): with 70 vocabulary entries (69 words plus <code>&lt;end&gt;</code>), random guessing gives each word a 1-in-70 chance. It falls to 0.85 as the model learns what tends to come next.</li>
     <li><strong>After training</strong> cat/dog, tea/coffee and car/bus all point roughly the same way (+0.55 to +0.79), while cat/tea stays near zero (−0.10). The categories were never given to the model. They came out of next-word prediction alone.</li>
-    <li><strong>Each word's nearest neighbour is right</strong> (cat → dog, tea → coffee, bus → car), but the next ones are noise ("was", "barked", "light"). Thirty sentences is far too little data for more.</li>
+    <li><strong>Each word's nearest neighbour is right</strong> (cat → dog, tea → coffee, bus → car), but the next ones are noise ("was", "barked", "light"). Twenty-nine sentences is far too little data for more.</li>
     <li><strong>"morning" gets poor neighbours</strong> (floor, tree, lazy). It appears in only two sentences, so its row was updated only a few times. Real models have the same weakness for rare tokens, which is one of the costs of a very large vocabulary (lesson 2.1).</li>
   </ul>
   <figure class="fig">

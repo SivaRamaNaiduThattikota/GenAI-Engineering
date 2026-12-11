@@ -15,6 +15,13 @@ Live site: https://sivaramanaiduthattikota.github.io/GenAI-Engineering/
 - 1.5 How language models got here, and how they are measured
 - 2.1 Tokens and tokenization
 - 2.2 Embeddings
+- 2.3 Attention
+- 2.4 The transformer block
+- 2.5 Autoregressive generation
+- 2.6 Pretraining
+- 2.7 Post-training
+- 2.8 Decoding
+- 2.9 Context limits
 
 ## Running locally
 

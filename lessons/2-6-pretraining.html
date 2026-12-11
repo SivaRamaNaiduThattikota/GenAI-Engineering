@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>2.6 · Pretraining</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l2-6" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 2 · How LLMs work</span></div>
+  <h1>2.6 Pretraining</h1>
+  <p>Lessons 2.1 to 2.5 described a model whose weights were random. Pretraining is how they get their values: the model predicts the next token across trillions of tokens of text and is corrected after every batch. This lesson cleans a small dataset, trains a real character-level language model in NumPy with the same loop the big labs use, and computes what the real runs cost.</p>
+  <div class="chips"><span class="chip">~55 min</span><span class="chip">Stage 2</span><span class="chip">3 real runs</span><span class="chip">Python + NumPy</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="what">
+  <h2><span class="n">1</span>What pretraining is</h2>
+  <p>Lesson 1.4 placed pretraining in the pipeline: it is the first, largest training stage, and it produces a <strong>base model</strong>. Three facts define it:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">One task: predict the next token</div>
+    <p>No labels, no instructions, no human ratings. The text supplies its own answers: every position's target is simply the token that follows. This is called <strong>self-supervised</strong> learning, and it is why the training data can be as large as the readable internet.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Huge scale</div>
+    <p>Trillions of tokens (Llama 3 used about 15 trillion), thousands of GPUs, weeks to months of training. Almost all of a model's cost and almost all of its knowledge come from this stage.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">The result completes text; it does not answer</div>
+    <p>A base model continues whatever it is given in the style of its training data. Ask it a question and it may answer, or continue with five more questions, as a quiz page would. Turning it into an assistant is post-training, lesson 2.7.</p></div></div>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Pretraining</strong> trains all of a model's parameters, starting from random values, to minimise the next-token prediction loss (cross-entropy) over a very large, general text corpus. Its output is a <strong>base model</strong> (also called a foundation or pretrained model).</p></div></div>
+</section>
+
+<section class="sec" id="data">
+  <h2><span class="n">2</span>The data: most of it is thrown away</h2>
+  <p>The quality of a model is limited by its data, and raw web text is mostly not worth learning from: navigation menus, cookie banners, spam, the same article copied to a thousand sites. Teams spend as much effort on the data pipeline as on the model.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 250" role="img" aria-label="Funnel of pretraining data stages from raw web crawl to the training mixture">
+      <defs><marker id="a26a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0.0" y="6" width="640" height="32" rx="9" class="box o"/>
+      <text x="320" y="20" class="w" style="text-anchor:middle;font-size:12.5px">raw web crawl</text>
+      <text x="320" y="33" class="w" style="text-anchor:middle;font-size:10.5px">billions of pages, every language, ads, menus, spam</text>
+      <rect x="25.0" y="46" width="590" height="32" rx="9" class="box "/>
+      <text x="320" y="60" class="h" style="text-anchor:middle;font-size:12.5px">extract + language filter</text>
+      <text x="320" y="73" style="text-anchor:middle;font-size:10.5px">pull the main text out of the HTML, keep the target languages</text>
+      <rect x="50.0" y="86" width="540" height="32" rx="9" class="box "/>
+      <text x="320" y="100" class="h" style="text-anchor:middle;font-size:12.5px">quality filtering</text>
+      <text x="320" y="113" style="text-anchor:middle;font-size:10.5px">rules and small classifiers remove spam, boilerplate, gibberish</text>
+      <rect x="75.0" y="126" width="490" height="32" rx="9" class="box "/>
+      <text x="320" y="140" class="h" style="text-anchor:middle;font-size:12.5px">deduplication</text>
+      <text x="320" y="153" style="text-anchor:middle;font-size:10.5px">exact and near-duplicate pages removed</text>
+      <rect x="95.0" y="166" width="450" height="32" rx="9" class="box "/>
+      <text x="320" y="180" class="h" style="text-anchor:middle;font-size:12.5px">safety + privacy</text>
+      <text x="320" y="193" style="text-anchor:middle;font-size:10.5px">personal data and the worst content removed</text>
+      <rect x="110.0" y="206" width="420" height="32" rx="9" class="box a"/>
+      <text x="320" y="220" class="w" style="text-anchor:middle;font-size:12.5px">training mixture</text>
+      <text x="320" y="233" class="w" style="text-anchor:middle;font-size:10.5px">web + code + books + papers + maths, mixed in chosen ratios</text>
+    </svg></div>
+    <figcaption>A typical pretraining data pipeline. Most of the raw crawl is thrown away; the open FineWeb dataset (2024), for example, kept about 15 trillion tokens from 96 monthly crawls.</figcaption>
+  </figure>
+  <p>Three of these steps are worth seeing in code. Below are eight "web pages": the same router instructions in different forms, a page with real content, and three kinds of junk.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">clean_data.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> hashlib
+<span class="tk-k">import</span> re
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+docs = [
+    <span class="tk-s">"How to reset your router: unplug it, wait thirty seconds, and plug it back in. The lights will blink while it restarts."</span>,
+    <span class="tk-s">"How to reset your router:  unplug it, wait thirty seconds, and plug it back in.  The lights will blink while it restarts."</span>,
+    <span class="tk-s">"HOW TO RESET YOUR ROUTER: unplug it, wait thirty seconds, and plug it back in. The lights will blink while it restarts."</span>,
+    <span class="tk-s">"How to reset your router: unplug it, wait thirty seconds, and plug it back in. The lights will blink while it restarts. Posted by admin."</span>,
+    <span class="tk-s">"Photosynthesis turns light, water and carbon dioxide into sugar and oxygen. It happens in the chloroplasts of plant cells."</span>,
+    <span class="tk-s">"buy cheap buy cheap buy cheap best price best price click here click here click here now now now"</span>,
+    <span class="tk-s">"Home | About | Contact"</span>,
+    <span class="tk-s">"$$$ 50% OFF !!! &gt;&gt;&gt; www.deal.example &lt;&lt;&lt; ### ***"</span>,
+]
+
+
+<span class="tk-k">def</span> <span class="tk-f">normalise</span>(t):
+    <span class="tk-k">return</span> re.sub(<span class="tk-s">r"\s+"</span>, <span class="tk-s">" "</span>, t.lower()).strip()
+
+
+<span class="tk-k">def</span> <span class="tk-f">shingles</span>(t, k=<span class="tk-n">5</span>):
+    w = normalise(t).split()
+    <span class="tk-k">return</span> {<span class="tk-s">" "</span>.join(w[i:i + k]) <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-f">len</span>(w) - k + <span class="tk-n">1</span>)}
+
+
+<span class="tk-k">def</span> <span class="tk-f">jaccard</span>(a, b):
+    <span class="tk-k">return</span> <span class="tk-f">len</span>(a &amp; b) / <span class="tk-f">len</span>(a | b)
+
+
+<span class="tk-k">def</span> <span class="tk-f">minhash</span>(sh, n=<span class="tk-n">128</span>, seed=<span class="tk-n">0</span>):
+    <span class="tk-s">"""A short signature whose agreement rate estimates the Jaccard similarity."""</span>
+    salts = np.random.default_rng(seed).integers(<span class="tk-n">0</span>, <span class="tk-n">2</span>**<span class="tk-n">32</span>, size=n)
+    <span class="tk-k">return</span> np.array([<span class="tk-f">min</span>(<span class="tk-f">int</span>(hashlib.md5(<span class="tk-s">f"</span>{s}<span class="tk-s">:</span>{x}<span class="tk-s">"</span>.encode()).hexdigest()[:<span class="tk-n">8</span>], <span class="tk-n">16</span>) <span class="tk-k">for</span> x <span class="tk-k">in</span> sh) <span class="tk-k">for</span> s <span class="tk-k">in</span> salts])
+
+
+<span class="tk-k">def</span> <span class="tk-f">quality</span>(t):
+    words = t.split()
+    letters = <span class="tk-f">sum</span>(c.isalpha() <span class="tk-k">for</span> c <span class="tk-k">in</span> t) / <span class="tk-f">max</span>(<span class="tk-f">len</span>(t), <span class="tk-n">1</span>)
+    unique = <span class="tk-f">len</span>(<span class="tk-f">set</span>(w.lower() <span class="tk-k">for</span> w <span class="tk-k">in</span> words)) / <span class="tk-f">max</span>(<span class="tk-f">len</span>(words), <span class="tk-n">1</span>)
+    reasons = []
+    <span class="tk-k">if</span> <span class="tk-f">len</span>(words) &lt; <span class="tk-n">8</span>:
+        reasons.append(<span class="tk-s">"too short"</span>)
+    <span class="tk-k">if</span> letters &lt; <span class="tk-n">0.6</span>:
+        reasons.append(<span class="tk-s">f"</span><span class="tk-s">letters </span>{letters:<span class="tk-s">.0%</span>}<span class="tk-s">"</span>)
+    <span class="tk-k">if</span> unique &lt; <span class="tk-n">0.5</span>:
+        reasons.append(<span class="tk-s">f"</span><span class="tk-s">unique words </span>{unique:<span class="tk-s">.0%</span>}<span class="tk-s">"</span>)
+    <span class="tk-k">return</span> reasons
+
+
+<span class="tk-c"># step 1: exact duplicates after normalising spaces and case</span>
+seen, kept = {}, []
+<span class="tk-k">for</span> i, d <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(docs):
+    h = hashlib.sha256(normalise(d).encode()).hexdigest()[:<span class="tk-n">12</span>]
+    <span class="tk-k">if</span> h <span class="tk-k">in</span> seen:
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">doc </span>{i}<span class="tk-s">: exact duplicate of doc </span>{seen[h]}<span class="tk-s">  (hash </span>{h}<span class="tk-s">)</span><span class="tk-s">"</span>)
+    <span class="tk-k">else</span>:
+        seen[h] = i
+        kept.append(i)
+
+<span class="tk-c"># step 2: near duplicates</span>
+a, b = shingles(docs[<span class="tk-n">0</span>]), shingles(docs[<span class="tk-n">3</span>])
+ma, mb = minhash(a), minhash(b)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">doc 0 vs doc 3: true Jaccard </span>{jaccard(a, b):<span class="tk-s">.2f</span>}<span class="tk-s">, MinHash estimate </span>{(ma == mb).mean():<span class="tk-s">.2f</span>}<span class="tk-s"> -&gt; near duplicate</span><span class="tk-s">"</span>)
+kept.remove(<span class="tk-n">3</span>)
+
+<span class="tk-c"># step 3: quality rules</span>
+<span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">list</span>(kept):
+    r = quality(docs[i])
+    <span class="tk-k">if</span> r:
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">doc </span>{i}<span class="tk-s">: dropped by quality rules (</span>{<span class="tk-s">', '</span>.join(r)}<span class="tk-s">)</span><span class="tk-s">"</span>)
+        kept.remove(i)
+<span class="tk-f">print</span>(<span class="tk-s">"kept:"</span>, kept)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>doc 1: exact duplicate of doc 0  (hash a37aa393d154)
+doc 2: exact duplicate of doc 0  (hash a37aa393d154)
+doc 0 vs doc 3: true Jaccard 0.86, MinHash estimate 0.85 -&gt; near duplicate
+doc 5: dropped by quality rules (unique words 37%)
+doc 6: dropped by quality rules (too short)
+doc 7: dropped by quality rules (letters 35%)
+kept: [0, 4]</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 246" role="img" aria-label="Eight documents labelled kept, exact duplicate, near duplicate or dropped by quality rules">
+      <rect x="0" y="4" width="172" height="24" rx="6" class="box g"/><text x="86" y="20" class="w" style="text-anchor:middle;font-size:11px">doc 0: kept</text>
+      <text x="182" y="20" style="font-size:11px">How to reset your router: unplug it, wait thirty seconds, and plug it…</text>
+      <rect x="0" y="34" width="172" height="24" rx="6" class="box r"/><text x="86" y="50" class="w" style="text-anchor:middle;font-size:11px">doc 1: exact duplicate</text>
+      <text x="182" y="50" style="font-size:11px">How to reset your router:  unplug it, wait thirty seconds, and plug i…</text>
+      <rect x="0" y="64" width="172" height="24" rx="6" class="box r"/><text x="86" y="80" class="w" style="text-anchor:middle;font-size:11px">doc 2: exact duplicate</text>
+      <text x="182" y="80" style="font-size:11px">HOW TO RESET YOUR ROUTER: unplug it, wait thirty seconds, and plug it…</text>
+      <rect x="0" y="94" width="172" height="24" rx="6" class="box o"/><text x="86" y="110" class="w" style="text-anchor:middle;font-size:11px">doc 3: near duplicate</text>
+      <text x="182" y="110" style="font-size:11px">How to reset your router: unplug it, wait thirty seconds, and plug it…</text>
+      <rect x="0" y="124" width="172" height="24" rx="6" class="box g"/><text x="86" y="140" class="w" style="text-anchor:middle;font-size:11px">doc 4: kept</text>
+      <text x="182" y="140" style="font-size:11px">Photosynthesis turns light, water and carbon dioxide into sugar and o…</text>
+      <rect x="0" y="154" width="172" height="24" rx="6" class="box "/><text x="86" y="170" class="v" style="text-anchor:middle;font-size:11px">doc 5: quality: repetitive</text>
+      <text x="182" y="170" style="font-size:11px">buy cheap buy cheap buy cheap best price best price click here click …</text>
+      <rect x="0" y="184" width="172" height="24" rx="6" class="box "/><text x="86" y="200" class="v" style="text-anchor:middle;font-size:11px">doc 6: quality: too short</text>
+      <text x="182" y="200" style="font-size:11px">Home | About | Contact</text>
+      <rect x="0" y="214" width="172" height="24" rx="6" class="box "/><text x="86" y="230" class="v" style="text-anchor:middle;font-size:11px">doc 7: quality: symbols</text>
+      <text x="182" y="230" style="font-size:11px">$$$ 50% OFF !!! &gt;&gt;&gt; www.deal.example &lt;&lt;&lt; ### ***</text>
+    </svg></div>
+    <figcaption>The eight documents of clean_data.py and what happened to each. Only two survive: one copy of the router text and the photosynthesis text.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Exact duplicates are found by hashing.</strong> After lowercasing and collapsing spaces, docs 1 and 2 give the same hash as doc 0. A hash turns any text into a short fixed fingerprint, so finding duplicates among billions of pages is a lookup, not a comparison of every pair.</li>
+    <li><strong>Near duplicates need a similarity measure.</strong> Doc 3 adds "Posted by admin." to doc 0, so its hash is different. Comparing sets of 5-word <em>shingles</em> (overlapping word windows) gives a Jaccard similarity (shared shingles divided by all shingles) of 0.86.</li>
+    <li><strong>MinHash estimates that similarity cheaply:</strong> 0.85 against the true 0.86, from 128 numbers per document instead of the full set of shingles. At web scale, documents with similar signatures are grouped and compared, never all pairs.</li>
+    <li><strong>Simple rules catch a lot of junk:</strong> doc 5 repeats its words (only 37% unique), doc 6 is a menu (too short), doc 7 is mostly symbols (35% letters). Real pipelines add small classifiers trained to recognise "educational" or "well-written" text, such as the one behind FineWeb-Edu (2024).</li>
+  </ul>
+  <h3>Why deduplication matters so much</h3>
+  <p>Duplicates waste compute, and they do something worse: text seen many times gets <strong>memorised</strong>. Carlini et al. (2021) extracted verbatim training text, including names and phone numbers, from GPT-2 by prompting it, and the most extractable passages were those repeated many times in the data. Deduplication makes models both better and less likely to reproduce their training data word for word.</p>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">The mixture is a design choice</div>
+    <p>After cleaning, data is combined from sources in chosen proportions: web text, code, academic papers, books, maths, multilingual text. Code and maths are often <em>upsampled</em> (repeated more than their natural share) because they appear to improve reasoning. These ratios are among the most closely guarded details of commercial models, and the reason two models of the same size can be good at very different things.</p></div></div>
+  <div class="callout c-extra"><div class="ci">+</div><div><div class="ct">Extra · data and the law</div>
+    <p>Much pretraining data is copyrighted text collected without explicit permission, and several lawsuits over this are ongoing in different countries. Some sites now block AI crawlers in their robots.txt file. For an engineer this matters in two places: choosing models (licences and the provider's data statements, lesson 1.4) and building your own datasets, where your company's legal team, not the model, decides what you may use.</p></div></div>
+</section>
+
+<section class="sec" id="loop">
+  <h2><span class="n">3</span>The training loop</h2>
+  <p>Every pretraining run, from this lesson's toy to the largest model, repeats four steps millions of times:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Take a batch</div>
+    <p>A few hundred random windows of text. Each window gives one training example per position: the context so far, and the true next token.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Forward pass and loss</div>
+    <p>Run the model, take the probability it gave the true next token, and average <span class="im">−log p</span> over every example: the cross-entropy loss from lesson 1.2.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Backward pass</div>
+    <p>Compute the gradient: for every parameter, which direction would lower the loss. Frameworks (PyTorch, JAX) do this automatically; below it is written out by hand.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Update</div>
+    <p>Move every parameter a small step against its gradient. The size of the step is the <strong>learning rate</strong>. Nearly all LLMs use the <strong>Adam</strong> optimiser (or its variant AdamW), which keeps a running average of each parameter's gradients and their size, so each parameter gets a sensible step size of its own.</p></div></div>
+  <p>The model is a small character-level network in the style of Bengio et al. (2003): it reads the last 8 characters through an embedding table (lesson 2.2) and one hidden layer and predicts the 9th. It is not a transformer, so it trains in about a minute on a laptop, but the data handling, loss, gradients, optimiser, learning-rate schedule and validation are exactly those of a real run. The training text is the plain text of this course's own lessons, lowercased: about 142,000 characters. Any long text file saved as <code>corpus.txt</code> works.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">train_lm.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> json
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+text = <span class="tk-f">open</span>(<span class="tk-s">"corpus.txt"</span>, encoding=<span class="tk-s">"utf8"</span>).read()   <span class="tk-c"># any long plain-text file works</span>
+chars = <span class="tk-f">sorted</span>(<span class="tk-f">set</span>(text))
+stoi = {c: i <span class="tk-k">for</span> i, c <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(chars)}
+data = np.array([stoi[c] <span class="tk-k">for</span> c <span class="tk-k">in</span> text])
+split = <span class="tk-f">int</span>(<span class="tk-n">0.9</span> * <span class="tk-f">len</span>(data))
+train_data, val_data = data[:split], data[split:]   <span class="tk-c"># the model never trains on the last 10%</span>
+
+V, CTX, EMB, HID = <span class="tk-f">len</span>(chars), <span class="tk-n">8</span>, <span class="tk-n">16</span>, <span class="tk-n">256</span>           <span class="tk-c"># vocabulary, context length, embedding size, hidden size</span>
+rng = np.random.default_rng(<span class="tk-n">0</span>)
+params = {
+    <span class="tk-s">"C"</span>: rng.normal(scale=<span class="tk-n">0.3</span>, size=(V, EMB)),       <span class="tk-c"># embedding table</span>
+    <span class="tk-s">"W1"</span>: rng.normal(scale=<span class="tk-n">1</span> / np.sqrt(CTX * EMB), size=(CTX * EMB, HID)), <span class="tk-s">"b1"</span>: np.zeros(HID),
+    <span class="tk-s">"W2"</span>: rng.normal(scale=<span class="tk-n">0.01</span>, size=(HID, V)), <span class="tk-s">"b2"</span>: np.zeros(V),
+}
+n_params = <span class="tk-f">sum</span>(p.size <span class="tk-k">for</span> p <span class="tk-k">in</span> params.values())
+
+
+<span class="tk-k">def</span> <span class="tk-f">batch</span>(source, size):
+    starts = rng.integers(<span class="tk-n">0</span>, <span class="tk-f">len</span>(source) - CTX - <span class="tk-n">1</span>, size=size)
+    X = np.stack([source[s:s + CTX] <span class="tk-k">for</span> s <span class="tk-k">in</span> starts])        <span class="tk-c"># 8 characters of context</span>
+    y = source[starts + CTX]                                  <span class="tk-c"># the character that follows</span>
+    <span class="tk-k">return</span> X, y
+
+
+<span class="tk-k">def</span> <span class="tk-f">forward</span>(X):
+    h0 = params[<span class="tk-s">"C"</span>][X].reshape(<span class="tk-f">len</span>(X), -<span class="tk-n">1</span>)
+    a = np.tanh(h0 @ params[<span class="tk-s">"W1"</span>] + params[<span class="tk-s">"b1"</span>])
+    logits = a @ params[<span class="tk-s">"W2"</span>] + params[<span class="tk-s">"b2"</span>]
+    <span class="tk-k">return</span> h0, a, logits
+
+
+<span class="tk-k">def</span> <span class="tk-f">loss_and_grads</span>(X, y):
+    h0, a, logits = forward(X)
+    logits = logits - logits.max(axis=<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>)
+    p = np.exp(logits)
+    p /= p.sum(axis=<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>)
+    loss = -np.log(p[np.arange(<span class="tk-f">len</span>(y)), y]).mean()
+    dl = p
+    dl[np.arange(<span class="tk-f">len</span>(y)), y] -= <span class="tk-n">1</span>
+    dl /= <span class="tk-f">len</span>(y)
+    g = {<span class="tk-s">"W2"</span>: a.T @ dl, <span class="tk-s">"b2"</span>: dl.sum(<span class="tk-n">0</span>)}
+    dz = (dl @ params[<span class="tk-s">"W2"</span>].T) * (<span class="tk-n">1</span> - a ** <span class="tk-n">2</span>)                 <span class="tk-c"># back through tanh</span>
+    g[<span class="tk-s">"W1"</span>], g[<span class="tk-s">"b1"</span>] = h0.T @ dz, dz.sum(<span class="tk-n">0</span>)
+    g[<span class="tk-s">"C"</span>] = np.zeros_like(params[<span class="tk-s">"C"</span>])
+    np.add.at(g[<span class="tk-s">"C"</span>], X, (dz @ params[<span class="tk-s">"W1"</span>].T).reshape(<span class="tk-f">len</span>(X), CTX, EMB))
+    <span class="tk-k">return</span> loss, g
+
+
+<span class="tk-k">def</span> <span class="tk-f">lr_at</span>(step, total, peak=<span class="tk-n">3e-3</span>, warmup=<span class="tk-n">200</span>):
+    <span class="tk-k">if</span> step &lt; warmup:
+        <span class="tk-k">return</span> peak * step / warmup                           <span class="tk-c"># warm up from zero</span>
+    t = (step - warmup) / (total - warmup)
+    <span class="tk-k">return</span> peak * (<span class="tk-n">0.1</span> + <span class="tk-n">0.9</span> * <span class="tk-n">0.5</span> * (<span class="tk-n">1</span> + np.cos(np.pi * t)))   <span class="tk-c"># cosine down to 10% of peak</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">val_loss</span>():
+    X, y = val_fixed
+    _, _, logits = forward(X)
+    logits = logits - logits.max(axis=<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>)
+    <span class="tk-k">return</span> <span class="tk-f">float</span>((np.log(np.exp(logits).sum(axis=<span class="tk-n">1</span>)) - logits[np.arange(<span class="tk-f">len</span>(y)), y]).mean())
+
+
+<span class="tk-k">def</span> <span class="tk-f">sample</span>(prompt, n=<span class="tk-n">110</span>, temperature=<span class="tk-n">0.8</span>, seed=<span class="tk-n">1</span>):
+    r = np.random.default_rng(seed)
+    ids = [stoi[c] <span class="tk-k">for</span> c <span class="tk-k">in</span> prompt]
+    <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(n):
+        _, _, logits = forward(np.array([ids[-CTX:]]))
+        q = np.exp((logits[<span class="tk-n">0</span>] - logits[<span class="tk-n">0</span>].max()) / temperature)
+        ids.append(<span class="tk-f">int</span>(r.choice(V, p=q / q.sum())))
+    <span class="tk-k">return</span> <span class="tk-s">""</span>.join(chars[i] <span class="tk-k">for</span> i <span class="tk-k">in</span> ids)
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    val_fixed = batch(val_data, <span class="tk-n">20_000</span>)
+    STEPS, BATCH = <span class="tk-n">4000</span>, <span class="tk-n">512</span>
+    m = {k: np.zeros_like(v) <span class="tk-k">for</span> k, v <span class="tk-k">in</span> params.items()}       <span class="tk-c"># Adam's running averages</span>
+    s = {k: np.zeros_like(v) <span class="tk-k">for</span> k, v <span class="tk-k">in</span> params.items()}
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-f">len</span>(text):<span class="tk-s">,</span>}<span class="tk-s"> characters, vocabulary </span>{V}<span class="tk-s">, </span>{n_params:<span class="tk-s">,</span>}<span class="tk-s"> parameters</span><span class="tk-s">"</span>)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">random guessing would score ln(</span>{V}<span class="tk-s">) = </span>{np.log(V):<span class="tk-s">.2f</span>}<span class="tk-s">"</span>)
+    <span class="tk-f">print</span>(<span class="tk-s">"sample before training:"</span>, repr(sample(<span class="tk-s">"the model "</span>)))
+    history = []
+    <span class="tk-k">for</span> step <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">1</span>, STEPS + <span class="tk-n">1</span>):
+        loss, g = loss_and_grads(*batch(train_data, BATCH))
+        lr = lr_at(step, STEPS)
+        <span class="tk-k">for</span> k <span class="tk-k">in</span> params:                                       <span class="tk-c"># Adam update</span>
+            m[k] = <span class="tk-n">0.9</span> * m[k] + <span class="tk-n">0.1</span> * g[k]
+            s[k] = <span class="tk-n">0.999</span> * s[k] + <span class="tk-n">0.001</span> * g[k] ** <span class="tk-n">2</span>
+            mh, sh = m[k] / (<span class="tk-n">1</span> - <span class="tk-n">0.9</span> ** step), s[k] / (<span class="tk-n">1</span> - <span class="tk-n">0.999</span> ** step)
+            params[k] -= lr * mh / (np.sqrt(sh) + <span class="tk-n">1e-8</span>)
+        <span class="tk-k">if</span> step % <span class="tk-n">100</span> == <span class="tk-n">0</span> <span class="tk-k">or</span> step == <span class="tk-n">1</span>:
+            history.append((step, <span class="tk-f">float</span>(loss), val_loss(), lr))
+        <span class="tk-k">if</span> step <span class="tk-k">in</span> (<span class="tk-n">1</span>, <span class="tk-n">250</span>, <span class="tk-n">500</span>, <span class="tk-n">1000</span>, <span class="tk-n">2000</span>, <span class="tk-n">3000</span>, <span class="tk-n">4000</span>):
+            <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">step </span>{step:<span class="tk-s">4d</span>}<span class="tk-s">  lr </span>{lr:<span class="tk-s">.5f</span>}<span class="tk-s">  train loss </span>{loss:<span class="tk-s">.3f</span>}<span class="tk-s">  val loss </span>{val_loss():<span class="tk-s">.3f</span>}<span class="tk-s">"</span>)
+        <span class="tk-k">if</span> step == <span class="tk-n">500</span>:
+            <span class="tk-f">print</span>(<span class="tk-s">"sample at step 500:  "</span>, repr(sample(<span class="tk-s">"the model "</span>)))
+    <span class="tk-f">print</span>(<span class="tk-s">"sample at step 4000: "</span>, repr(sample(<span class="tk-s">"the model "</span>)))
+    json.dump(history, <span class="tk-f">open</span>(<span class="tk-s">"history.json"</span>, <span class="tk-s">"w"</span>))           <span class="tk-c"># for the loss-curve figure</span>
+    tokens_seen = STEPS * BATCH
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">characters processed: </span>{tokens_seen:<span class="tk-s">,</span>}<span class="tk-s"> (about </span>{tokens_seen / <span class="tk-f">len</span>(train_data):<span class="tk-s">.0f</span>}<span class="tk-s"> passes over the training text)</span><span class="tk-s">"</span>)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">compute, 6 x parameters x tokens: </span>{<span class="tk-n">6</span> * n_params * tokens_seen:<span class="tk-s">.2e</span>}<span class="tk-s"> FLOPs</span><span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>142,445 characters, vocabulary 63, 50,223 parameters
+random guessing would score ln(63) = 4.14
+sample before training: 'the model ]z,z6=s&lt;a na7p6?+&lt;/3n4[|{la4-|])fpex!_?"gtd3s]]n,rip/q.\'ttv@4\ngls40gr{,[w=d ixswh2o0s%s-:7j.;\n3=(f;lh&gt;ugr8a/}2'
+step    1  lr 0.00002  train loss 4.143  val loss 4.145
+step  250  lr 0.00300  train loss 2.371  val loss 2.292
+step  500  lr 0.00296  train loss 1.959  val loss 2.089
+sample at step 500:   'the model it the model seage cometurinds, sont he sosen no the sactot a sowectay ore.\nstous ses seanl. " fexher. the cti'
+step 1000  lr 0.00272  train loss 1.826  val loss 1.830
+step 2000  lr 0.00176  train loss 1.454  val loss 1.672
+step 3000  lr 0.00074  train loss 1.325  val loss 1.636
+step 4000  lr 0.00030  train loss 1.294  val loss 1.625
+sample at step 4000:  'the model ks so the seluct and cours caun outpers oven problem, and the residuny one answer only added "dog" nothing ave'
+characters processed: 2,048,000 (about 16 passes over the training text)
+compute, 6 x parameters x tokens: 6.17e+11 FLOPs</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 256" role="img" aria-label="Line chart of training and validation loss over 4,000 steps">
+      <line x1="50" y1="214" x2="610" y2="214" class="ax"/>
+      <line x1="50" y1="24" x2="50" y2="214" class="ax"/>
+      <line x1="50.0" y1="24" x2="50.0" y2="214" class="grid"/><text x="50.0" y="230" class="mid" style="font-size:11px">0</text>
+      <line x1="190.0" y1="24" x2="190.0" y2="214" class="grid"/><text x="190.0" y="230" class="mid" style="font-size:11px">1000</text>
+      <line x1="330.0" y1="24" x2="330.0" y2="214" class="grid"/><text x="330.0" y="230" class="mid" style="font-size:11px">2000</text>
+      <line x1="470.0" y1="24" x2="470.0" y2="214" class="grid"/><text x="470.0" y="230" class="mid" style="font-size:11px">3000</text>
+      <line x1="610.0" y1="24" x2="610.0" y2="214" class="grid"/><text x="610.0" y="230" class="mid" style="font-size:11px">4000</text>
+      <line x1="50" y1="214.0" x2="610" y2="214.0" class="grid"/><text x="44" y="218.0" style="text-anchor:end;font-size:11px">1</text>
+      <line x1="50" y1="158.1" x2="610" y2="158.1" class="grid"/><text x="44" y="162.1" style="text-anchor:end;font-size:11px">2</text>
+      <line x1="50" y1="102.2" x2="610" y2="102.2" class="grid"/><text x="44" y="106.2" style="text-anchor:end;font-size:11px">3</text>
+      <line x1="50" y1="46.4" x2="610" y2="46.4" class="grid"/><text x="44" y="50.4" style="text-anchor:end;font-size:11px">4</text>
+      <text x="610" y="246" style="text-anchor:end;font-size:11.5px">training step</text>
+      <text x="50" y="14" style="font-size:11.5px">loss (lower is better)</text>
+      <path d="M50.1 38.3 L64.0 111.9 L78.0 133.1 L92.0 145.7 L106.0 146.2 L120.0 160.4 L134.0 158.4 L148.0 166.2 L162.0 172.1 L176.0 178.4 L190.0 167.9 L204.0 183.5 L218.0 178.7 L232.0 180.3 L246.0 184.9 L260.0 184.1 L274.0 183.9 L288.0 186.9 L302.0 190.6 L316.0 194.3 L330.0 188.6 L344.0 189.1 L358.0 191.2 L372.0 193.8 L386.0 198.7 L400.0 190.3 L414.0 198.0 L428.0 195.2 L442.0 195.1 L456.0 200.4 L470.0 195.9 L484.0 197.5 L498.0 198.1 L512.0 196.6 L526.0 191.8 L540.0 196.7 L554.0 194.7 L568.0 204.2 L582.0 198.7 L596.0 201.6 L610.0 197.6" style="fill:none;stroke:var(--accent);stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round"/>
+      <path d="M50.1 38.2 L64.0 111.7 L78.0 137.0 L92.0 144.1 L106.0 148.2 L120.0 153.1 L134.0 157.2 L148.0 160.5 L162.0 163.5 L176.0 165.7 L190.0 167.6 L204.0 169.2 L218.0 171.0 L232.0 172.3 L246.0 173.1 L260.0 173.7 L274.0 174.7 L288.0 174.7 L302.0 175.9 L316.0 176.1 L330.0 176.5 L344.0 177.1 L358.0 177.0 L372.0 177.2 L386.0 177.6 L400.0 177.7 L414.0 177.8 L428.0 178.1 L442.0 178.2 L456.0 177.9 L470.0 178.4 L484.0 178.4 L498.0 178.6 L512.0 178.7 L526.0 178.6 L540.0 178.9 L554.0 178.9 L568.0 179.0 L582.0 178.9 L596.0 179.1 L610.0 179.1" style="fill:none;stroke:var(--orange);stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round"/>
+      <line x1="50" y1="38.4" x2="610" y2="38.4" class="grid" style="stroke:var(--red)"/><text x="606" y="32.4" style="text-anchor:end;font-size:11px">random guessing: ln(63) = 4.14</text>
+      <rect x="400" y="60" width="14" height="14" rx="3" style="fill:var(--accent)"/><text x="420" y="71">training loss (one batch)</text>
+      <rect x="400" y="80" width="14" height="14" rx="3" style="fill:var(--orange)"/><text x="420" y="91">validation loss (unseen text)</text>
+    </svg></div>
+    <figcaption>Loss every 100 steps from train_lm.py. Both fall fast at first. From about step 1,000 the curves separate: training loss keeps falling, validation loss flattens, because the model starts memorising the training text it has seen many times.</figcaption>
+  </figure>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 202" role="img" aria-label="Generated text before training, at step 500 and at step 4000">
+      <text x="0" y="18" class="h">before training</text>
+      <text x="0" y="36" class="tk" style="text-anchor:start;font-size:11.5px">the model ]z,z6=s&lt;a na7p6?+&lt;/3n4[|{la4-|])fpex!_?"gtd3s]]n,rip/q</text>
+      <text x="0" y="54" class="tk" style="text-anchor:start;font-size:11.5px">.'ttv@4↵gls40gr{,[w=d ixswh2o0s%s-:7j.;↵3=(f;lh&gt;ugr8a/}2</text>
+      <text x="0" y="84" class="h">at step 500</text>
+      <text x="0" y="102" class="tk" style="text-anchor:start;font-size:11.5px">the model it the model seage cometurinds, sont he sosen no the s</text>
+      <text x="0" y="120" class="tk" style="text-anchor:start;font-size:11.5px">actot a sowectay ore.↵stous ses seanl. " fexher. the cti</text>
+      <text x="0" y="150" class="h">at step 4000</text>
+      <text x="0" y="168" class="tk" style="text-anchor:start;font-size:11.5px">the model ks so the seluct and cours caun outpers oven problem, </text>
+      <text x="0" y="186" class="tk" style="text-anchor:start;font-size:11.5px">and the residuny one answer only added "dog" nothing ave</text>
+    </svg></div>
+    <figcaption>Text the model wrote from the prompt "the model " at three points of the same run (sampled at temperature 0.8). It learns characters, then common words and spacing, then fragments of real phrases from the course.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The first loss is exactly random guessing.</strong> 4.143 at step 1 against ln(63) = 4.14: with 63 possible characters and no knowledge, each gets probability 1/63. This check is worth doing on any training run; a very different first loss means a bug.</li>
+    <li><strong>The loss falls fast, then slowly.</strong> 4.14 → 2.29 by step 250 (the model learns which characters are common and that spaces separate words), 1.83 by step 1,000, then only 1.63 after 4,000. Loss curves of real LLMs have the same shape, over months.</li>
+    <li><strong>The samples show what each loss level means.</strong> Before training: random symbols. At step 500 (loss about 2.0): word-shaped strings, real short words like "the" and "it". At step 4,000 (loss about 1.6): real words and phrases from the course, "the model", "problem", "one answer only", "added \"dog\"", in places that do not make sense.</li>
+    <li><strong>Training and validation loss separate.</strong> At the end, 1.29 on training batches but 1.63 on the held-out 10%. The model has read its training text about 16 times and partly memorised it. The validation number is the honest one.</li>
+    <li><strong>Compute: 6.17 × 10¹¹ FLOPs</strong>, using the 6 × parameters × tokens rule from section 6. Keep this number for comparison.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Real LLMs rarely see their data twice</div>
+    <p>This run repeated its tiny text 16 times, so it overfitted. A real pretraining run has so much data that most of it is seen once, or a few times for the upsampled sources, so training and validation loss stay almost equal. The risk at that scale is not overfitting in general but memorising specific repeated passages, which is why deduplication comes first.</p></div></div>
+</section>
+
+<section class="sec" id="schedule">
+  <h2><span class="n">4</span>The learning-rate schedule</h2>
+  <p>The learning rate is not fixed during a run. Almost every LLM uses the same shape:</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 212" role="img" aria-label="Learning rate rises for 200 steps then decays along a cosine curve">
+      <line x1="60" y1="174" x2="600" y2="174" class="ax"/>
+      <line x1="60" y1="24" x2="60" y2="174" class="ax"/>
+      <line x1="60.0" y1="24" x2="60.0" y2="174" class="grid"/><text x="60.0" y="190" class="mid" style="font-size:11px">0</text>
+      <line x1="87.0" y1="24" x2="87.0" y2="174" class="grid"/><text x="87.0" y="190" class="mid" style="font-size:11px">200</text>
+      <line x1="195.0" y1="24" x2="195.0" y2="174" class="grid"/><text x="195.0" y="190" class="mid" style="font-size:11px">1000</text>
+      <line x1="330.0" y1="24" x2="330.0" y2="174" class="grid"/><text x="330.0" y="190" class="mid" style="font-size:11px">2000</text>
+      <line x1="465.0" y1="24" x2="465.0" y2="174" class="grid"/><text x="465.0" y="190" class="mid" style="font-size:11px">3000</text>
+      <line x1="600.0" y1="24" x2="600.0" y2="174" class="grid"/><text x="600.0" y="190" class="mid" style="font-size:11px">4000</text>
+      <line x1="60" y1="174.0" x2="600" y2="174.0" class="grid"/><text x="54" y="178.0" style="text-anchor:end;font-size:11px">0</text>
+      <line x1="60" y1="127.1" x2="600" y2="127.1" class="grid"/><text x="54" y="131.1" style="text-anchor:end;font-size:11px">1</text>
+      <line x1="60" y1="80.2" x2="600" y2="80.2" class="grid"/><text x="54" y="84.2" style="text-anchor:end;font-size:11px">2</text>
+      <line x1="60" y1="33.4" x2="600" y2="33.4" class="grid"/><text x="54" y="37.4" style="text-anchor:end;font-size:11px">3</text>
+      <text x="600" y="206" style="text-anchor:end;font-size:11.5px">training step</text>
+      <text x="60" y="14" style="font-size:11.5px">learning rate (× 0.001)</text>
+      <path d="M60.1 173.3 L73.5 103.7 L87.0 33.4 L100.5 33.6 L114.0 34.2 L127.5 35.3 L141.0 36.8 L154.5 38.7 L168.0 41.0 L181.5 43.7 L195.0 46.7 L208.5 50.1 L222.0 53.8 L235.5 57.8 L249.0 62.0 L262.5 66.5 L276.0 71.2 L289.5 76.1 L303.0 81.1 L316.5 86.2 L330.0 91.4 L343.5 96.7 L357.0 101.9 L370.5 107.1 L384.0 112.2 L397.5 117.2 L411.0 122.1 L424.5 126.8 L438.0 131.3 L451.5 135.5 L465.0 139.5 L478.5 143.2 L492.0 146.6 L505.5 149.6 L519.0 152.3 L532.5 154.6 L546.0 156.5 L559.5 158.0 L573.0 159.1 L586.5 159.7 L600.0 159.9" style="fill:none;stroke:var(--accent2);stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round"/>
+      <text x="80" y="52" class="v" style="font-size:11.5px">← warm-up: 200 steps</text>
+      <text x="320" y="100" class="v" style="font-size:11.5px">cosine decay to 10% of the peak</text>
+    </svg></div>
+    <figcaption>The learning-rate schedule used in train_lm.py, the same shape most LLM runs use: a short warm-up from zero, then a slow cosine decay.</figcaption>
+  </figure>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Warm-up</div>
+    <p>At the start the weights are random and the gradients large and unreliable, and Adam's running averages are still empty. Large steps now can push the model into a state it never recovers from (in large runs, a "loss spike"). So the rate rises from zero over the first steps (200 here; thousands in real runs).</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Decay</div>
+    <p>Late in training the model is close to a good solution, and big steps would keep jumping around it. Lowering the rate lets it settle. In the run above, validation loss improved from 1.672 to 1.625 over the last 2,000 steps, mostly because the rate was falling. Recent runs often use a constant rate with a short decay at the end instead, which makes it easier to continue training later.</p></div></div>
+</section>
+
+<section class="sec" id="compute">
+  <h2><span class="n">5</span>Compute: the 6ND rule</h2>
+  <p>Training compute is measured in FLOPs (floating-point operations: one multiplication or addition). For a transformer there is a reliable rule of thumb (Kaplan et al., 2020): training costs about <strong>6 FLOPs per parameter per training token</strong>. The forward pass is about 2 (one multiply and one add per weight, lesson 2.5), and the backward pass about twice the forward.</p>
+  <div class="math">training FLOPs ≈ 6 × <i>N</i> × <i>D</i><span class="cap"><i>N</i> = parameters · <i>D</i> = training tokens</span></div>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">compute.py</span><button class="copy">Copy</button></div>
+<pre><code>runs = [  <span class="tk-c"># (name, parameters, training tokens), published figures</span>
+    (<span class="tk-s">"our character model"</span>, <span class="tk-n">50_223</span>, <span class="tk-n">2_048_000</span>),
+    (<span class="tk-s">"Chinchilla 70B (2022)"</span>, <span class="tk-n">70e9</span>, <span class="tk-n">1.4e12</span>),
+    (<span class="tk-s">"Llama 3 8B (2024)"</span>, <span class="tk-n">8.03e9</span>, <span class="tk-n">15e12</span>),
+    (<span class="tk-s">"Llama 3 70B (2024)"</span>, <span class="tk-n">70.6e9</span>, <span class="tk-n">15e12</span>),
+    (<span class="tk-s">"Llama 3.1 405B (2024)"</span>, <span class="tk-n">405e9</span>, <span class="tk-n">15.6e12</span>),
+]
+h100 = <span class="tk-n">989e12</span>                                        <span class="tk-c"># peak 16-bit FLOP/s of one H100</span>
+utilisation = <span class="tk-n">0.40</span>                                   <span class="tk-c"># a good large run reaches about 40% of peak</span>
+
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-s">'run'</span>:<span class="tk-s">24s</span>}<span class="tk-s"> </span>{<span class="tk-s">'tokens/param'</span>:<span class="tk-s">&gt;12s</span>}<span class="tk-s"> </span>{<span class="tk-s">'FLOPs (6ND)'</span>:<span class="tk-s">&gt;12s</span>}<span class="tk-s"> </span>{<span class="tk-s">'H100 hours at 40%'</span>:<span class="tk-s">&gt;18s</span>}<span class="tk-s">"</span>)
+<span class="tk-k">for</span> name, n, d <span class="tk-k">in</span> runs:
+    flops = <span class="tk-n">6</span> * n * d                                <span class="tk-c"># forward + backward: ~6 FLOPs per parameter per token</span>
+    hours = flops / (h100 * utilisation) / <span class="tk-n">3600</span>
+    shown = <span class="tk-s">f"</span>{hours:<span class="tk-s">18,.0f</span>}<span class="tk-s">"</span> <span class="tk-k">if</span> hours &gt;= <span class="tk-n">1</span> <span class="tk-k">else</span> <span class="tk-s">f"</span>{<span class="tk-s">'under a second'</span>:<span class="tk-s">&gt;18s</span>}<span class="tk-s">"</span>
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name:<span class="tk-s">24s</span>}<span class="tk-s"> </span>{d / n:<span class="tk-s">12,.0f</span>}<span class="tk-s"> </span>{flops:<span class="tk-s">12.2e</span>}<span class="tk-s"> </span>{shown}<span class="tk-s">"</span>)
+
+<span class="tk-f">print</span>(<span class="tk-s">"Chinchilla-optimal tokens for 8B parameters (20 per parameter):"</span>, <span class="tk-s">f"</span>{<span class="tk-n">20</span> * <span class="tk-n">8.03e9</span>:<span class="tk-s">.2e</span>}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>run                      tokens/param  FLOPs (6ND)  H100 hours at 40%
+our character model                41     6.17e+11     under a second
+Chinchilla 70B (2022)              20     5.88e+23            412,875
+Llama 3 8B (2024)               1,868     7.23e+23            507,457
+Llama 3 70B (2024)                212     6.35e+24          4,461,577
+Llama 3.1 405B (2024)              39     3.79e+25         26,617,796
+Chinchilla-optimal tokens for 8B parameters (20 per parameter): 1.61e+11</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 226" role="img" aria-label="Log-scale bars of training compute from the toy model to Llama 3.1 405B">
+      <text x="0" y="14" class="h">Training compute, FLOPs (log scale: each step is 1,000 times more)</text>
+      <text x="0" y="49" class="v" style="font-size:11.5px">our character model</text>
+      <rect x="170" y="34" width="22.1" height="22" rx="5" class="box o"/><text x="198.1" y="49" style="font-size:11px">6.17e+11</text>
+      <text x="0" y="83" class="v" style="font-size:11.5px">Chinchilla 70B (2022)</text>
+      <rect x="170" y="68" width="357.5" height="22" rx="5" class="box a"/><text x="533.5" y="83" style="font-size:11px">5.88e+23</text>
+      <text x="0" y="117" class="v" style="font-size:11.5px">Llama 3 8B (2024)</text>
+      <rect x="170" y="102" width="360.1" height="22" rx="5" class="box a"/><text x="536.1" y="117" style="font-size:11px">7.23e+23</text>
+      <text x="0" y="151" class="v" style="font-size:11.5px">Llama 3 70B (2024)</text>
+      <rect x="170" y="136" width="386.5" height="22" rx="5" class="box a"/><text x="562.5" y="151" style="font-size:11px">6.35e+24</text>
+      <text x="0" y="185" class="v" style="font-size:11.5px">Llama 3.1 405B (2024)</text>
+      <rect x="170" y="170" width="408.2" height="22" rx="5" class="box a"/><text x="584.2" y="185" style="font-size:11px">3.79e+25</text>
+      <line x1="170.0" y1="30" x2="170.0" y2="200" class="grid"/><text x="170.0" y="216" style="text-anchor:middle;font-size:10.5px">1e11</text>
+      <line x1="254.0" y1="30" x2="254.0" y2="200" class="grid"/><text x="254.0" y="216" style="text-anchor:middle;font-size:10.5px">1e14</text>
+      <line x1="338.0" y1="30" x2="338.0" y2="200" class="grid"/><text x="338.0" y="216" style="text-anchor:middle;font-size:10.5px">1e17</text>
+      <line x1="422.0" y1="30" x2="422.0" y2="200" class="grid"/><text x="422.0" y="216" style="text-anchor:middle;font-size:10.5px">1e20</text>
+      <line x1="506.0" y1="30" x2="506.0" y2="200" class="grid"/><text x="506.0" y="216" style="text-anchor:middle;font-size:10.5px">1e23</text>
+      <line x1="590.0" y1="30" x2="590.0" y2="200" class="grid"/><text x="590.0" y="216" style="text-anchor:middle;font-size:10.5px">1e26</text>
+    </svg></div>
+    <figcaption>From compute.py. The run in this lesson and Llama 3.1 405B differ by a factor of about 60 trillion in compute, yet the loop is the same: predict the next token, measure the loss, nudge every weight.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Llama 3.1 405B: 3.79 × 10²⁵ FLOPs.</strong> Meta's paper reports 3.8 × 10²⁵, so the simple rule is accurate for real runs. Its model card reports 30.84 million H100 GPU hours, close to the 26.6 million estimated here at 40% utilisation; the extra covers what real runs lose to communication between thousands of GPUs and to failures and restarts.</li>
+    <li><strong>An 8B model is about half a million GPU hours.</strong> At an illustrative $2 per GPU hour, about $1 million in compute for the final run alone, before experiments, staff and data. Pretraining is not something most teams do; it is why you choose and adapt existing models (Stage 6).</li>
+    <li><strong>Our toy run is 6.17 × 10¹¹ FLOPs,</strong> under a second of one H100 at that utilisation. It took about a minute here because a laptop CPU running NumPy is thousands of times slower.</li>
+  </ul>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 194" role="img" aria-label="Bars of tokens per parameter: Chinchilla 20, Llama 3 8B 1,868, Llama 3 70B 212, Llama 3.1 405B 39">
+      <text x="0" y="14" class="h">Training tokens per parameter</text>
+      <text x="0" y="49" class="v" style="font-size:11.5px">Chinchilla 70B (2022)</text>
+      <rect x="170" y="34" width="165.5" height="22" rx="5" class="box b"/><text x="341.5" y="49" style="font-size:11px">20</text>
+      <text x="0" y="83" class="v" style="font-size:11.5px">Llama 3 8B (2024)</text>
+      <rect x="170" y="68" width="416.2" height="22" rx="5" class="box b"/><text x="592.2" y="83" style="font-size:11px">1,868</text>
+      <text x="0" y="117" class="v" style="font-size:11.5px">Llama 3 70B (2024)</text>
+      <rect x="170" y="102" width="296.0" height="22" rx="5" class="box b"/><text x="472.0" y="117" style="font-size:11px">212</text>
+      <text x="0" y="151" class="v" style="font-size:11.5px">Llama 3.1 405B (2024)</text>
+      <rect x="170" y="136" width="202.4" height="22" rx="5" class="box b"/><text x="378.4" y="151" style="font-size:11px">39</text>
+      <line x1="335.5" y1="28" x2="335.5" y2="170" style="stroke:var(--red);stroke-dasharray:4 3"/><text x="339.5" y="182" style="font-size:11px">Chinchilla-optimal: about 20</text>
+    </svg></div>
+    <figcaption>Log scale. Chinchilla showed that about 20 tokens per parameter gives the lowest loss for a fixed training budget. Llama 3 8B was trained far past that on purpose: a smaller model trained longer is cheaper to run for every user afterwards.</figcaption>
+  </figure>
+  <h3>How many tokens per parameter?</h3>
+  <p>The Chinchilla paper (Hoffmann et al., 2022, lesson 1.5) asked: with a fixed compute budget, what split between model size and data gives the lowest loss? Their answer was roughly <strong>20 tokens per parameter</strong>: their 70B model on 1.4 trillion tokens beat much larger models trained on less. The output line shows 20 × 8.03 billion = 1.61 × 10¹¹ tokens as the "optimal" amount for an 8B model.</p>
+  <p>Llama 3 8B was trained on almost 100 times that: 1,868 tokens per parameter. This is deliberate. Chinchilla optimises the cost of <em>training</em>. But a model that millions of people use costs far more to <em>run</em> over its lifetime, and inference cost depends on size (lesson 2.5: every token reads every weight). Training a small model far longer gives a better model at that size, which is cheaper forever after. Most current open models follow this "overtrain the small model" strategy.</p>
+</section>
+
+<section class="sec" id="result">
+  <h2><span class="n">6</span>What pretraining produces</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Broad knowledge, frozen at a date</div>
+    <p>Everything the model knows comes from its data, up to the date the data was collected: its <strong>knowledge cutoff</strong>. Events after it do not exist for the model unless you put them in the prompt (lesson 1.3) or retrieve them (Stage 4).</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Skills that nobody labelled</div>
+    <p>To predict the next token of code, maths solutions, translations or arguments, the model has to learn something about how they work. Grammar, facts, programming, translation and some reasoning all emerge from the one objective, which is why the loss is such a good overall measure (lesson 1.5).</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">The habits of the internet</div>
+    <p>The model reproduces whatever is common in its data: correct and incorrect claims, polite and toxic writing, popular opinions. It predicts what text <em>looks like</em>, not what is true. Post-training (lesson 2.7) shapes this into helpful, honest behaviour, but it works on top of what pretraining built.</p></div></div>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>For an application engineer, pretraining explains three everyday facts. The model does not know your company's documents (they were not in the data), so you retrieve them. It does not know last month's news (knowledge cutoff), so you supply it. And it is sometimes confidently wrong, because it learned to write plausible text, so you verify outputs (lesson 1.3).</p></div></div>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why is pretraining called self-supervised, and why does that matter for scale?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The labels come from the text itself: the target at each position is the next token. No human labelling is needed, so any amount of text can be used, which is what allows trillions of training tokens.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Your training run starts with a loss of 0.3 on a 50,000-token vocabulary. What do you suspect?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A bug. An untrained model should score about ln(50,000) ≈ 10.8. A loss of 0.3 at the start usually means the targets leak into the inputs, for example the labels are not shifted by one position or the causal mask is missing.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">In train_lm.py, training loss ended at 1.29 and validation loss at 1.63. What does the gap mean, and how would you shrink it?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The model has partly memorised its training text, which it saw about 16 times. More (different) data would shrink the gap most; a smaller model, fewer passes, or regularisation such as dropout would also help. Real LLM runs avoid it mainly with more data than they can repeat.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Why are near-duplicate pages removed, not only exact copies?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The web is full of copies with small changes (a different footer, date or ad), which hashing misses. They waste compute like exact copies and they increase memorisation of the repeated text. Shingles with MinHash find them at scale.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q5</span><span class="q">Estimate the training compute of a 13B model trained on 2 trillion tokens.</span><span class="chev"></span></summary>
+    <div class="ans"><p>6 × 13 × 10⁹ × 2 × 10¹² = 1.56 × 10²³ FLOPs. At 40% of an H100's 989 TFLOP/s that is about 110,000 GPU hours.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q6</span><span class="q">Interview question: "Chinchilla says 20 tokens per parameter. Why did Llama 3 8B use over 1,800?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Chinchilla minimises training compute for a target loss. A widely deployed model is mostly an inference cost, which grows with model size. Training a small model much longer reaches a better loss at that size, so every future request is cheaper. Extra training is paid once; a bigger model is paid for on every token.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Pretraining fits all parameters to one self-supervised task, next-token prediction, over a very large cleaned corpus. The loop is the same at every scale: batch, loss, gradient, update.</p>
+  <ul>
+    <li>Data pipelines throw most raw text away: extraction, language and quality filters, exact and near-duplicate removal, privacy and safety filters, then a chosen mixture.</li>
+    <li>The first loss should equal ln(vocabulary size); validation loss on unseen text is the honest measure.</li>
+    <li>Learning rates warm up, then decay.</li>
+    <li>Training compute ≈ 6 × parameters × tokens; real frontier runs are around 10²⁵ FLOPs and tens of millions of GPU hours.</li>
+    <li>Chinchilla-optimal is about 20 tokens per parameter, but deployed models are trained far longer to be cheaper to run.</li>
+    <li>The result is a base model: broad knowledge up to a cutoff, text completion rather than answering.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>post-training</strong>. How a base model becomes an assistant: instruction data, loss masking, preference learning and reinforcement learning, with the maths computed by hand.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

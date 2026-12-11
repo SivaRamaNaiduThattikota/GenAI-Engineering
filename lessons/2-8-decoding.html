@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>2.8 · Decoding</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l2-8" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 2 · How LLMs work</span></div>
+  <h1>2.8 Decoding</h1>
+  <p>The model's last step produces a probability for every token. Decoding is how one of them is chosen, and the choice changes the output as much as the model does. This lesson runs every common method on the real distributions of the small model from lesson 2.5: temperature, top-k, top-p and min-p, repetition penalties, beam search, constrained decoding and logprobs.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 2</span><span class="chip">6 real runs</span><span class="chip">Python + NumPy</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="where">
+  <h2><span class="n">1</span>Where decoding happens</h2>
+  <p>Decoding is not part of the model. The network stops at the <strong>logits</strong>, one raw score per vocabulary entry (lesson 2.4). Everything after that (scaling, cutting, penalising, choosing) runs in the generation loop of lesson 2.5, on the server, controlled by the parameters in your API request. That is why the same model can be steady for data extraction and inventive for brainstorming: only the decoding settings differ.</p>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> A <strong>decoding strategy</strong> is the rule that turns the model's next-token logits into one chosen token at each step. Deterministic strategies (greedy, beam search) always choose the same way; sampling strategies draw at random from a modified distribution.</p></div></div>
+  <p>All examples use the next-word model trained on 29 sentences in lesson 2.2 (<code>tiny_model.py</code> from lesson 2.5, in the same folder). Its distributions are real and small enough to print in full. The first script defines helpers the others import.</p>
+</section>
+
+<section class="sec" id="temperature">
+  <h2><span class="n">2</span>Temperature, precisely</h2>
+  <p>Lesson 1.2 introduced temperature as an extra. Here is what it does mathematically: divide every logit by <span class="im">T</span> before the softmax.</p>
+  <div class="math">p<sub><i>i</i></sub> = exp(<i>z<sub>i</sub></i> / <i>T</i>) / Σ<sub><i>j</i></sub> exp(<i>z<sub>j</sub></i> / <i>T</i>)<span class="cap">T &lt; 1 widens the gaps between logits (sharper); T &gt; 1 shrinks them (flatter); T → 0 is greedy</span></div>
+  <p>To measure how spread out a distribution is, use <strong>entropy</strong>: <span class="im">−Σ p log₂ p</span>, in bits. 0 bits means one certain choice; 1 bit is a fair coin; <span class="im">log₂ n</span> bits is a uniform choice among <span class="im">n</span> options. It is the same quantity as perplexity in lesson 1.5 (perplexity = 2<sup>entropy</sup>).</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">temperature.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">from</span> tiny_model <span class="tk-k">import</span> E, W, ix, vocab
+
+
+<span class="tk-k">def</span> <span class="tk-f">logits_after</span>(word):
+    <span class="tk-k">return</span> E[ix[word]] @ W                           <span class="tk-c"># the raw scores before softmax</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">softmax</span>(z, T=<span class="tk-n">1.0</span>):
+    z = z / T
+    e = np.exp(z - z.max())
+    <span class="tk-k">return</span> e / e.sum()
+
+
+<span class="tk-k">def</span> <span class="tk-f">entropy</span>(p):
+    p = p[p &gt; <span class="tk-n">0</span>]
+    <span class="tk-k">return</span> <span class="tk-f">float</span>(-(p * np.log2(p)).sum())            <span class="tk-c"># in bits: how uncertain the choice is</span>
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    z = logits_after(<span class="tk-s">"the"</span>)
+    <span class="tk-k">for</span> T <span class="tk-k">in</span> (<span class="tk-n">0.5</span>, <span class="tk-n">1.0</span>, <span class="tk-n">1.5</span>):
+        p = softmax(z, T)
+        top = np.argsort(-p)[:<span class="tk-n">5</span>]
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">T=</span>{T}<span class="tk-s">: </span><span class="tk-s">"</span> + <span class="tk-s">"  "</span>.join(<span class="tk-s">f"</span>{vocab[i]}<span class="tk-s"> </span>{p[i]:<span class="tk-s">.2f</span>}<span class="tk-s">"</span> <span class="tk-k">for</span> i <span class="tk-k">in</span> top)
+              + <span class="tk-s">f"</span><span class="tk-s">   rest </span>{<span class="tk-n">1</span> - p[top].sum():<span class="tk-s">.2f</span>}<span class="tk-s">   entropy </span>{entropy(p):<span class="tk-s">.2f</span>}<span class="tk-s"> bits</span><span class="tk-s">"</span>)
+    <span class="tk-f">print</span>(<span class="tk-s">"T -&gt; 0 is greedy:"</span>, vocab[<span class="tk-f">int</span>(np.argmax(z))], <span class="tk-s">f"</span><span class="tk-s">(softmax at T=0.01 gives it </span>{softmax(z, <span class="tk-n">0.01</span>).max():<span class="tk-s">.2f</span>}<span class="tk-s">)</span><span class="tk-s">"</span>)
+
+    <span class="tk-k">for</span> seed <span class="tk-k">in</span> (<span class="tk-n">7</span>, <span class="tk-n">7</span>, <span class="tk-n">8</span>):
+        r = np.random.default_rng(seed)
+        draws = [vocab[r.choice(<span class="tk-f">len</span>(z), p=softmax(z))] <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">6</span>)]
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">seed </span>{seed}<span class="tk-s">: </span>{draws}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>T=0.5: dog 0.32  cat 0.22  bus 0.22  car 0.14  ball 0.04   rest 0.07   entropy 2.53 bits
+T=1.0: dog 0.20  cat 0.17  bus 0.17  car 0.13  ball 0.07   rest 0.27   entropy 3.29 bits
+T=1.5: dog 0.15  cat 0.14  bus 0.14  car 0.12  ball 0.07   rest 0.38   entropy 3.59 bits
+T -&gt; 0 is greedy: dog (softmax at T=0.01 gives it 1.00)
+seed 7: ['dog', 'mouse', 'floor', 'bus', 'car', 'mouse']
+seed 7: ['dog', 'mouse', 'floor', 'bus', 'car', 'mouse']
+seed 8: ['car', 'station', 'car', 'floor', 'mouse', 'car']</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 218" role="img" aria-label="Three bar charts of next-word probabilities at temperatures 0.5, 1.0 and 1.5">
+      <text x="95" y="14" class="h" style="text-anchor:middle">T = 0.5</text>
+      <rect x="6" y="43.6" width="26" height="126.4" rx="4" class="box a"/>
+      <text x="19" y="37.6" style="text-anchor:middle;font-size:10px">0.32</text>
+      <text x="19" y="186" class="mid" style="font-size:10.5px" transform="rotate(0)">dog</text>
+      <rect x="38" y="82.2" width="26" height="87.8" rx="4" class="box b"/>
+      <text x="51" y="76.2" style="text-anchor:middle;font-size:10px">0.22</text>
+      <text x="51" y="186" class="mid" style="font-size:10.5px" transform="rotate(0)">cat</text>
+      <rect x="70" y="82.3" width="26" height="87.7" rx="4" class="box b"/>
+      <text x="83" y="76.3" style="text-anchor:middle;font-size:10px">0.22</text>
+      <text x="83" y="186" class="mid" style="font-size:10.5px" transform="rotate(0)">bus</text>
+      <rect x="102" y="113.9" width="26" height="56.1" rx="4" class="box b"/>
+      <text x="115" y="107.9" style="text-anchor:middle;font-size:10px">0.14</text>
+      <text x="115" y="186" class="mid" style="font-size:10.5px" transform="rotate(0)">car</text>
+      <rect x="134" y="156.0" width="26" height="14.0" rx="4" class="box b"/>
+      <text x="147" y="150.0" style="text-anchor:middle;font-size:10px">0.04</text>
+      <text x="147" y="186" class="mid" style="font-size:10.5px" transform="rotate(0)">ball</text>
+      <rect x="166" y="166.5" width="26" height="3.5" rx="4" class="box b"/>
+      <text x="179" y="160.5" style="text-anchor:middle;font-size:10px">0.01</text>
+      <text x="179" y="186" class="mid" style="font-size:10.5px" transform="rotate(0)">old</text>
+      <text x="95" y="208" style="text-anchor:middle;font-size:11.5px">entropy 2.53 bits</text>
+      <text x="311" y="14" class="h" style="text-anchor:middle">T = 1.0</text>
+      <rect x="222" y="90.0" width="26" height="80.0" rx="4" class="box a"/>
+      <text x="235" y="84.0" style="text-anchor:middle;font-size:10px">0.20</text>
+      <text x="235" y="186" class="mid" style="font-size:10.5px" transform="rotate(0)">dog</text>
+      <rect x="254" y="103.3" width="26" height="66.7" rx="4" class="box b"/>
+      <text x="267" y="97.3" style="text-anchor:middle;font-size:10px">0.17</text>
+      <text x="267" y="186" class="mid" style="font-size:10.5px" transform="rotate(0)">cat</text>
+      <rect x="286" y="103.4" width="26" height="66.6" rx="4" class="box b"/>
+      <text x="299" y="97.4" style="text-anchor:middle;font-size:10px">0.17</text>
+      <text x="299" y="186" class="mid" style="font-size:10.5px" transform="rotate(0)">bus</text>
+      <rect x="318" y="116.7" width="26" height="53.3" rx="4" class="box b"/>
+      <text x="331" y="110.7" style="text-anchor:middle;font-size:10px">0.13</text>
+      <text x="331" y="186" class="mid" style="font-size:10.5px" transform="rotate(0)">car</text>
+      <rect x="350" y="143.4" width="26" height="26.6" rx="4" class="box b"/>
+      <text x="363" y="137.4" style="text-anchor:middle;font-size:10px">0.07</text>
+      <text x="363" y="186" class="mid" style="font-size:10.5px" transform="rotate(0)">ball</text>
+      <rect x="382" y="156.7" width="26" height="13.3" rx="4" class="box b"/>
+      <text x="395" y="150.7" style="text-anchor:middle;font-size:10px">0.03</text>
+      <text x="395" y="186" class="mid" style="font-size:10.5px" transform="rotate(0)">old</text>
+      <text x="311" y="208" style="text-anchor:middle;font-size:11.5px">entropy 3.29 bits</text>
+      <text x="527" y="14" class="h" style="text-anchor:middle">T = 1.5</text>
+      <rect x="438" y="108.3" width="26" height="61.7" rx="4" class="box a"/>
+      <text x="451" y="102.3" style="text-anchor:middle;font-size:10px">0.15</text>
+      <text x="451" y="186" class="mid" style="font-size:10.5px" transform="rotate(0)">dog</text>
+      <rect x="470" y="115.4" width="26" height="54.6" rx="4" class="box b"/>
+      <text x="483" y="109.4" style="text-anchor:middle;font-size:10px">0.14</text>
+      <text x="483" y="186" class="mid" style="font-size:10.5px" transform="rotate(0)">cat</text>
+      <rect x="502" y="115.4" width="26" height="54.6" rx="4" class="box b"/>
+      <text x="515" y="109.4" style="text-anchor:middle;font-size:10px">0.14</text>
+      <text x="515" y="186" class="mid" style="font-size:10.5px" transform="rotate(0)">bus</text>
+      <rect x="534" y="123.0" width="26" height="47.0" rx="4" class="box b"/>
+      <text x="547" y="117.0" style="text-anchor:middle;font-size:10px">0.12</text>
+      <text x="547" y="186" class="mid" style="font-size:10.5px" transform="rotate(0)">car</text>
+      <rect x="566" y="140.4" width="26" height="29.6" rx="4" class="box b"/>
+      <text x="579" y="134.4" style="text-anchor:middle;font-size:10px">0.07</text>
+      <text x="579" y="186" class="mid" style="font-size:10.5px" transform="rotate(0)">ball</text>
+      <rect x="598" y="151.3" width="26" height="18.7" rx="4" class="box b"/>
+      <text x="611" y="145.3" style="text-anchor:middle;font-size:10px">0.05</text>
+      <text x="611" y="186" class="mid" style="font-size:10.5px" transform="rotate(0)">old</text>
+      <text x="527" y="208" style="text-anchor:middle;font-size:11.5px">entropy 3.59 bits</text>
+    </svg></div>
+    <figcaption>The next-word probabilities after "the" from temperature.py, at three temperatures. Low T sharpens the distribution towards "dog"; high T flattens it, giving rare words more chances (entropy rises from 2.53 to 3.59 bits).</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The ranking never changes, only the gaps.</strong> "dog" is first at every temperature. At T = 0.5 it gets 0.32, at 1.5 only 0.15.</li>
+    <li><strong>The tail is where temperature bites.</strong> Words outside the top 5 together get 0.07 at T = 0.5, 0.27 at T = 1.0 and 0.38 at T = 1.5. At high temperature more than a third of the draws come from unlikely words, which is where both creativity and nonsense come from.</li>
+    <li><strong>Entropy rises from 2.53 to 3.59 bits,</strong> like choosing uniformly among about 6 words versus about 12.</li>
+    <li><strong>T near 0 is greedy:</strong> at T = 0.01 "dog" gets probability 1.00. Many APIs treat <code>temperature=0</code> as greedy for this reason.</li>
+    <li><strong>A seed makes sampling repeatable.</strong> Seed 7 gives the same six draws twice; seed 8 gives others. Hosted APIs may offer a <code>seed</code> parameter, but lesson 1.3 explained why identical output is still not guaranteed on shared hardware.</li>
+  </ul>
+</section>
+
+<section class="sec" id="truncation">
+  <h2><span class="n">3</span>Cutting off the tail: top-k, top-p and min-p</h2>
+  <p>A real vocabulary has 100,000 or more entries. Even when each unlikely token has a tiny probability, together they add up, and one bad draw can derail a whole answer (lesson 1.2's tree). <strong>Truncation</strong> removes the tail before sampling and renormalises what is left. The three standard rules differ in how they decide where the tail starts:</p>
+  <div class="point"><div class="point-n">k</div><div>
+    <div class="point-t">Top-k: keep the k most likely tokens</div>
+    <p>Simple, but blind to the shape: it keeps k options whether the model is unsure (many good options) or certain (one good option).</p></div></div>
+  <div class="point"><div class="point-n">p</div><div>
+    <div class="point-t">Top-p (nucleus sampling): keep the smallest set whose probabilities add up to p</div>
+    <p>Introduced by Holtzman et al. (2020). The set grows when the model is unsure and shrinks when it is confident.</p></div></div>
+  <div class="point"><div class="point-n">m</div><div>
+    <div class="point-t">Min-p: keep tokens at least a fraction of the top token's probability</div>
+    <p>Popular in open-model tools. With min-p 0.1 and a top token at 0.67, anything below 0.067 goes. It adapts like top-p and is simple to reason about at high temperatures.</p></div></div>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">truncation.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">from</span> temperature <span class="tk-k">import</span> logits_after, softmax
+<span class="tk-k">from</span> tiny_model <span class="tk-k">import</span> vocab
+
+
+<span class="tk-k">def</span> <span class="tk-f">top_k</span>(p, k):
+    keep = np.argsort(-p)[:k]                        <span class="tk-c"># the k most likely tokens</span>
+    <span class="tk-k">return</span> keep
+
+
+<span class="tk-k">def</span> <span class="tk-f">top_p</span>(p, threshold):
+    order = np.argsort(-p)
+    cum = np.cumsum(p[order])
+    <span class="tk-k">return</span> order[:np.searchsorted(cum, threshold) + <span class="tk-n">1</span>]   <span class="tk-c"># smallest set whose total reaches the threshold</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">min_p</span>(p, ratio):
+    <span class="tk-k">return</span> np.where(p &gt;= ratio * p.max())[<span class="tk-n">0</span>]         <span class="tk-c"># anything at least ratio x the top token</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">show</span>(name, p, keep):
+    q = np.zeros_like(p)
+    q[keep] = p[keep]
+    q /= q.sum()                                     <span class="tk-c"># renormalise the survivors</span>
+    kept = <span class="tk-f">sorted</span>(keep, key=<span class="tk-k">lambda</span> i: -q[i])
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{name:<span class="tk-s">12s</span>}<span class="tk-s"> keeps </span>{<span class="tk-f">len</span>(keep):<span class="tk-s">2d</span>}<span class="tk-s">: </span><span class="tk-s">"</span> + <span class="tk-s">", "</span>.join(<span class="tk-s">f"</span>{vocab[i]}<span class="tk-s"> </span>{q[i]:<span class="tk-s">.2f</span>}<span class="tk-s">"</span> <span class="tk-k">for</span> i <span class="tk-k">in</span> kept[:<span class="tk-n">6</span>]) + (<span class="tk-s">" ..."</span> <span class="tk-k">if</span> <span class="tk-f">len</span>(kept) &gt; <span class="tk-n">6</span> <span class="tk-k">else</span> <span class="tk-s">""</span>))
+
+
+<span class="tk-k">for</span> word <span class="tk-k">in</span> (<span class="tk-s">"the"</span>, <span class="tk-s">"i"</span>):
+    p = softmax(logits_after(word))
+    <span class="tk-f">print</span>(<span class="tk-s">f'</span><span class="tk-s">after "</span>{word}<span class="tk-s">":  top token </span>{vocab[<span class="tk-f">int</span>(p.argmax())]}<span class="tk-s"> </span>{p.max():<span class="tk-s">.2f</span>}<span class="tk-s">'</span>)
+    show(<span class="tk-s">"top-k 5"</span>, p, top_k(p, <span class="tk-n">5</span>))
+    show(<span class="tk-s">"top-p 0.9"</span>, p, top_p(p, <span class="tk-n">0.9</span>))
+    show(<span class="tk-s">"min-p 0.1"</span>, p, min_p(p, <span class="tk-n">0.1</span>))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>after "the":  top token dog 0.20
+  top-k 5      keeps  5: dog 0.27, cat 0.23, bus 0.23, car 0.18, ball 0.09
+  top-p 0.9    keeps 11: dog 0.21, cat 0.18, bus 0.18, car 0.14, ball 0.07, old 0.04 ...
+  min-p 0.1    keeps 13: dog 0.20, cat 0.17, bus 0.17, car 0.13, ball 0.07, old 0.03 ...
+after "i":  top token drink 0.67
+  top-k 5      keeps  5: drink 0.67, parked 0.33, coffee 0.00, keeps 0.00, dog 0.00
+  top-p 0.9    keeps  2: drink 0.67, parked 0.33
+  min-p 0.1    keeps  2: drink 0.67, parked 0.33</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 306" role="img" aria-label="Probability bars after the and after i, with cut lines for top-k, top-p and min-p">
+      <text x="0" y="22" class="h">after "the"</text>
+      <rect x="80" y="32.0" width="28" height="92.0" rx="4" class="box a"/>
+      <text x="94" y="138" class="mid" style="font-size:9.5px">dog</text>
+      <rect x="114" y="47.3" width="28" height="76.7" rx="4" class="box a"/>
+      <text x="128" y="138" class="mid" style="font-size:9.5px">cat</text>
+      <rect x="148" y="47.4" width="28" height="76.6" rx="4" class="box a"/>
+      <text x="162" y="138" class="mid" style="font-size:9.5px">bus</text>
+      <rect x="182" y="62.7" width="28" height="61.3" rx="4" class="box a"/>
+      <text x="196" y="138" class="mid" style="font-size:9.5px">car</text>
+      <rect x="216" y="93.4" width="28" height="30.6" rx="4" class="box a"/>
+      <text x="230" y="138" class="mid" style="font-size:9.5px">ball</text>
+      <rect x="250" y="108.7" width="28" height="15.3" rx="4" class="box a"/>
+      <text x="264" y="138" class="mid" style="font-size:9.5px">old</text>
+      <rect x="284" y="108.7" width="28" height="15.3" rx="4" class="box a"/>
+      <text x="298" y="138" class="mid" style="font-size:9.5px">station</text>
+      <rect x="318" y="108.7" width="28" height="15.3" rx="4" class="box a"/>
+      <text x="332" y="138" class="mid" style="font-size:9.5px">birds</text>
+      <rect x="352" y="108.7" width="28" height="15.3" rx="4" class="box a"/>
+      <text x="366" y="138" class="mid" style="font-size:9.5px">floor</text>
+      <rect x="386" y="108.7" width="28" height="15.3" rx="4" class="box a"/>
+      <text x="400" y="138" class="mid" style="font-size:9.5px">mouse</text>
+      <rect x="420" y="108.7" width="28" height="15.3" rx="4" class="box a"/>
+      <text x="434" y="138" class="mid" style="font-size:9.5px">light</text>
+      <rect x="454" y="108.7" width="28" height="15.3" rx="4" class="box a"/>
+      <text x="468" y="138" class="mid" style="font-size:9.5px">sofa</text>
+      <rect x="488" y="108.7" width="28" height="15.3" rx="4" class="box a"/>
+      <text x="502" y="138" class="mid" style="font-size:9.5px">house</text>
+      <rect x="522" y="124.0" width="28" height="1.0" rx="4" class="box a"/>
+      <text x="536" y="138" class="mid" style="font-size:9.5px">on</text>
+      <rect x="556" y="124.0" width="28" height="1.0" rx="4" class="box a"/>
+      <text x="570" y="138" class="mid" style="font-size:9.5px">drink</text>
+      <rect x="590" y="124.0" width="28" height="1.0" rx="4" class="box a"/>
+      <text x="604" y="138" class="mid" style="font-size:9.5px">hot</text>
+      <line x1="247" y1="28" x2="247" y2="126" style="stroke:var(--orange);stroke-width:2;stroke-dasharray:4 3"/>
+      <text x="250" y="34" style="font-size:10.5px;fill:var(--orange);font-weight:650">top-k 5</text>
+      <line x1="451" y1="28" x2="451" y2="126" style="stroke:var(--green);stroke-width:2;stroke-dasharray:4 3"/>
+      <text x="454" y="46" style="font-size:10.5px;fill:var(--green);font-weight:650">top-p 0.9</text>
+      <line x1="519" y1="28" x2="519" y2="126" style="stroke:var(--purple);stroke-width:2;stroke-dasharray:4 3"/>
+      <text x="522" y="58" style="font-size:10.5px;fill:var(--purple);font-weight:650">min-p 0.1</text>
+      <text x="0" y="162" class="h">after "i"</text>
+      <rect x="80" y="172.0" width="28" height="92.0" rx="4" class="box a"/>
+      <text x="94" y="278" class="mid" style="font-size:9.5px">drink</text>
+      <rect x="114" y="218.1" width="28" height="45.9" rx="4" class="box a"/>
+      <text x="128" y="278" class="mid" style="font-size:9.5px">parked</text>
+      <rect x="148" y="263.9" width="28" height="1.0" rx="4" class="box a"/>
+      <text x="162" y="278" class="mid" style="font-size:9.5px">coffee</text>
+      <rect x="182" y="264.0" width="28" height="1.0" rx="4" class="box a"/>
+      <text x="196" y="278" class="mid" style="font-size:9.5px">keeps</text>
+      <rect x="216" y="264.0" width="28" height="1.0" rx="4" class="box a"/>
+      <text x="230" y="278" class="mid" style="font-size:9.5px">dog</text>
+      <rect x="250" y="264.0" width="28" height="1.0" rx="4" class="box a"/>
+      <text x="264" y="278" class="mid" style="font-size:9.5px">cat</text>
+      <rect x="284" y="264.0" width="28" height="1.0" rx="4" class="box a"/>
+      <text x="298" y="278" class="mid" style="font-size:9.5px">please</text>
+      <rect x="318" y="264.0" width="28" height="1.0" rx="4" class="box a"/>
+      <text x="332" y="278" class="mid" style="font-size:9.5px">every</text>
+      <rect x="352" y="264.0" width="28" height="1.0" rx="4" class="box a"/>
+      <text x="366" y="278" class="mid" style="font-size:9.5px">with</text>
+      <rect x="386" y="264.0" width="28" height="1.0" rx="4" class="box a"/>
+      <text x="400" y="278" class="mid" style="font-size:9.5px">some</text>
+      <rect x="420" y="264.0" width="28" height="1.0" rx="4" class="box a"/>
+      <text x="434" y="278" class="mid" style="font-size:9.5px">fuel</text>
+      <rect x="454" y="264.0" width="28" height="1.0" rx="4" class="box a"/>
+      <text x="468" y="278" class="mid" style="font-size:9.5px">late</text>
+      <rect x="488" y="264.0" width="28" height="1.0" rx="4" class="box a"/>
+      <text x="502" y="278" class="mid" style="font-size:9.5px">at</text>
+      <rect x="522" y="264.0" width="28" height="1.0" rx="4" class="box a"/>
+      <text x="536" y="278" class="mid" style="font-size:9.5px">drinks</text>
+      <rect x="556" y="264.0" width="28" height="1.0" rx="4" class="box a"/>
+      <text x="570" y="278" class="mid" style="font-size:9.5px">on</text>
+      <rect x="590" y="264.0" width="28" height="1.0" rx="4" class="box a"/>
+      <text x="604" y="278" class="mid" style="font-size:9.5px">tea</text>
+      <line x1="247" y1="168" x2="247" y2="266" style="stroke:var(--orange);stroke-width:2;stroke-dasharray:4 3"/>
+      <text x="250" y="174" style="font-size:10.5px;fill:var(--orange);font-weight:650">top-k 5</text>
+      <line x1="145" y1="168" x2="145" y2="266" style="stroke:var(--green);stroke-width:2;stroke-dasharray:4 3"/>
+      <text x="148" y="186" style="font-size:10.5px;fill:var(--green);font-weight:650">top-p 0.9</text>
+      <line x1="145" y1="168" x2="145" y2="266" style="stroke:var(--purple);stroke-width:2;stroke-dasharray:4 3"/>
+      <text x="148" y="198" style="font-size:10.5px;fill:var(--purple);font-weight:650">min-p 0.1</text>
+      <text x="0" y="296">Each dashed line marks where a method cuts: everything to its right is removed.</text>
+    </svg></div>
+    <figcaption>From truncation.py. After "the" the distribution is flat, and top-p and min-p keep 11 and 13 words while top-k keeps 5. After "i" it is peaked, and top-p and min-p keep only the 2 plausible words while top-k still keeps 5, including near-zero ones.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Flat distribution ("the"):</strong> top-k 5 keeps only 5 of the many reasonable nouns; top-p 0.9 keeps 11 and min-p 0.1 keeps 13. The adaptive methods preserve real variety.</li>
+    <li><strong>Peaked distribution ("i"):</strong> only "drink" (0.67) and "parked" (0.33) are real options. Top-p and min-p keep exactly those 2; top-k 5 also keeps "coffee", "keeps" and "dog", which the model gives almost no chance. With a large vocabulary and higher temperature, those are the draws that produce nonsense.</li>
+    <li><strong>Renormalising changes the numbers:</strong> after top-k 5 on "the", "dog" goes from 0.20 to 0.27, because the removed probability is shared among the survivors.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Change one knob at a time</div>
+    <p>Temperature and top-p interact: both control how far into the tail the sampler reaches. Provider documentation usually recommends adjusting one of them, not both. A common default is temperature around 0.7 to 1.0 with top-p around 0.9 to 1.0.</p></div></div>
+</section>
+
+<section class="sec" id="penalties">
+  <h2><span class="n">4</span>Repetition penalties</h2>
+  <p>Lesson 2.5 showed greedy decoding falling into a loop ("the dog chased the dog chased …"). Penalties fight this by lowering the logits of tokens that have already been generated. OpenAI's API defines two, each between −2 and 2:</p>
+  <ul>
+    <li><strong>Presence penalty</strong>: subtract a fixed amount from every token that has appeared at least once. Encourages new topics.</li>
+    <li><strong>Frequency penalty</strong>: subtract an amount times the number of times it has appeared. Discourages repeating the same word over and over.</li>
+  </ul>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">penalties.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">from</span> collections <span class="tk-k">import</span> Counter
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">from</span> temperature <span class="tk-k">import</span> logits_after
+<span class="tk-k">from</span> tiny_model <span class="tk-k">import</span> END, vocab
+
+
+<span class="tk-k">def</span> <span class="tk-f">generate</span>(prompt, n=<span class="tk-n">12</span>, frequency=<span class="tk-n">0.0</span>, presence=<span class="tk-n">0.0</span>):
+    words = prompt.split()
+    counts = Counter()
+    <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(n):
+        z = logits_after(words[-<span class="tk-n">1</span>]).copy()
+        <span class="tk-k">for</span> i, c <span class="tk-k">in</span> counts.items():
+            z[i] -= frequency * c + presence             <span class="tk-c"># the OpenAI-style penalties, applied to the logits</span>
+        t = <span class="tk-f">int</span>(np.argmax(z))
+        <span class="tk-k">if</span> t == END:
+            <span class="tk-k">break</span>
+        counts[t] += <span class="tk-n">1</span>
+        words.append(vocab[t])
+    <span class="tk-k">return</span> <span class="tk-s">" "</span>.join(words)
+
+
+<span class="tk-k">for</span> prompt <span class="tk-k">in</span> (<span class="tk-s">"i drink"</span>, <span class="tk-s">"the dog"</span>):
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{prompt!r:<span class="tk-s">10s</span>}<span class="tk-s"> no penalty:    </span><span class="tk-s">"</span>, generate(prompt))
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{prompt!r:<span class="tk-s">10s</span>}<span class="tk-s"> presence 2.0:  </span><span class="tk-s">"</span>, generate(prompt, presence=<span class="tk-n">2.0</span>))
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{prompt!r:<span class="tk-s">10s</span>}<span class="tk-s"> frequency 1.0: </span><span class="tk-s">"</span>, generate(prompt, frequency=<span class="tk-n">1.0</span>))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>'i drink'  no penalty:     i drink tea at the dog chased the dog chased the dog chased the
+'i drink'  presence 2.0:   i drink tea at the dog chased the cat is very lazy
+'i drink'  frequency 1.0:  i drink tea at the dog chased the cat is very lazy
+'the dog'  no penalty:     the dog chased the dog chased the dog chased the dog chased the dog
+'the dog'  presence 2.0:   the dog chased the dog slept on the cat is very lazy
+'the dog'  frequency 1.0:  the dog chased the dog slept on the cat is very lazy</pre></div></div>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Without a penalty both prompts loop</strong> until the 12-token limit.</li>
+    <li><strong>A modest penalty breaks the loop.</strong> After "the dog chased the", "dog" has already appeared, its logit is lowered, and "cat" wins instead. The sentence then reaches a natural end, "the cat is very lazy".</li>
+    <li><strong>But the penalty is blind.</strong> It also counts "the", which any normal sentence needs many times. Strong penalties make real text worse: odd synonyms, avoided function words, and in code or data (where repetition is correct) broken output. Use them sparingly, and not for structured output.</li>
+  </ul>
+</section>
+
+<section class="sec" id="beam">
+  <h2><span class="n">5</span>Beam search: the most likely whole sequence</h2>
+  <p>Greedy picks the best <em>next</em> token, which is not the same as the best <em>sequence</em>. <strong>Beam search</strong> keeps the <span class="im">w</span> best partial sequences (the "beam") at every step, expands each by its best next tokens, and keeps the <span class="im">w</span> best by total log-probability. Because multiplying many probabilities favours short sequences, a <strong>length normalisation</strong> divides the score by the length.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">beam.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">from</span> temperature <span class="tk-k">import</span> logits_after, softmax
+<span class="tk-k">from</span> tiny_model <span class="tk-k">import</span> END, ix, vocab
+
+
+<span class="tk-k">def</span> <span class="tk-f">logp_next</span>(word):
+    <span class="tk-k">return</span> np.log(softmax(logits_after(word)) + <span class="tk-n">1e-12</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">greedy</span>(prompt, n=<span class="tk-n">8</span>):
+    words, total = prompt.split(), <span class="tk-n">0.0</span>
+    <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(n):
+        lp = logp_next(words[-<span class="tk-n">1</span>])
+        t = <span class="tk-f">int</span>(lp.argmax())
+        total += lp[t]
+        <span class="tk-k">if</span> t == END:
+            <span class="tk-k">return</span> words, total, <span class="tk-k">True</span>
+        words.append(vocab[t])
+    <span class="tk-k">return</span> words, total, <span class="tk-k">False</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">beam_search</span>(prompt, width=<span class="tk-n">3</span>, n=<span class="tk-n">8</span>, alpha=<span class="tk-n">0.0</span>):
+    beams = [(prompt.split(), <span class="tk-n">0.0</span>, <span class="tk-k">False</span>)]           <span class="tk-c"># (words, total log-probability, finished?)</span>
+    <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(n):
+        cands = []
+        <span class="tk-k">for</span> words, total, done <span class="tk-k">in</span> beams:
+            <span class="tk-k">if</span> done:
+                cands.append((words, total, <span class="tk-k">True</span>))
+                <span class="tk-k">continue</span>
+            lp = logp_next(words[-<span class="tk-n">1</span>])
+            <span class="tk-k">for</span> t <span class="tk-k">in</span> np.argsort(-lp)[:width]:        <span class="tk-c"># expand every beam by its best next tokens</span>
+                cands.append((words <span class="tk-k">if</span> t == END <span class="tk-k">else</span> words + [vocab[t]], total + lp[t], t == END))
+        <span class="tk-c"># keep the best few; alpha &gt; 0 divides by length so long answers are not punished</span>
+        score = <span class="tk-k">lambda</span> c: c[<span class="tk-n">1</span>] / (<span class="tk-f">len</span>(c[<span class="tk-n">0</span>]) ** alpha)
+        beams = <span class="tk-f">sorted</span>(cands, key=score, reverse=<span class="tk-k">True</span>)[:width]
+    <span class="tk-k">return</span> beams[<span class="tk-n">0</span>]
+
+
+<span class="tk-k">for</span> prompt <span class="tk-k">in</span> (<span class="tk-s">"i drink"</span>, <span class="tk-s">"she"</span>, <span class="tk-s">"on"</span>):
+    <span class="tk-k">for</span> label, (w, lp, done) <span class="tk-k">in</span> [(<span class="tk-s">"greedy"</span>, greedy(prompt)), (<span class="tk-s">"beam 3"</span>, beam_search(prompt)),
+                                 (<span class="tk-s">"beam 3, length-normalised"</span>, beam_search(prompt, alpha=<span class="tk-n">1.0</span>))]:
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span>{label:<span class="tk-s">26s</span>}<span class="tk-s"> </span>{<span class="tk-s">' '</span>.join(w)!r:<span class="tk-s">38s</span>}<span class="tk-s"> log-prob </span>{lp:<span class="tk-s">6.2f</span>}<span class="tk-s">  </span>{<span class="tk-s">'finished'</span> <span class="tk-k">if</span> done <span class="tk-k">else</span> <span class="tk-s">'cut at 8 tokens'</span>}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>greedy                     'i drink tea at the dog chased the dog chased' log-prob  -9.48  cut at 8 tokens
+beam 3                     'i drink coffee every morning'         log-prob  -2.08  finished
+beam 3, length-normalised  'i drink coffee every morning'         log-prob  -2.08  finished
+greedy                     'she likes hot coffee every morning'   log-prob  -2.78  finished
+beam 3                     'she drinks green tea please'          log-prob  -2.10  finished
+beam 3, length-normalised  'she drinks green tea with milk'       log-prob  -2.10  finished
+greedy                     'on the dog chased the dog chased the dog' log-prob  -8.72  cut at 8 tokens
+beam 3                     'on the bus'                           log-prob  -3.40  finished
+beam 3, length-normalised  'on the bus needs more fuel'           log-prob  -3.41  finished</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 228" role="img" aria-label="Greedy path on the dog chased the dog versus beam path on the bus end, with probabilities">
+      <defs><marker id="a28c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <text x="0" y="14" class="h">greedy: always the best next word</text>
+      <rect x="0" y="26" width="84" height="32" rx="9" class="box "/><text x="42.0" y="46.0" class="mid v">on</text>
+      <rect x="104" y="26" width="84" height="32" rx="9" class="box o"/><text x="146.0" y="46.0" class="mid w">the</text>
+      <path d="M86 42 L 102 42" class="arr " marker-end="url(#a28c)"/><text x="94" y="70" style="text-anchor:middle;font-size:11px">1.00</text>
+      <rect x="208" y="26" width="84" height="32" rx="9" class="box o"/><text x="250.0" y="46.0" class="mid w">dog</text>
+      <path d="M190 42 L 206 42" class="arr " marker-end="url(#a28c)"/><text x="198" y="70" style="text-anchor:middle;font-size:11px">0.20</text>
+      <rect x="312" y="26" width="84" height="32" rx="9" class="box o"/><text x="354.0" y="46.0" class="mid w">chased</text>
+      <path d="M294 42 L 310 42" class="arr " marker-end="url(#a28c)"/><text x="302" y="70" style="text-anchor:middle;font-size:11px">0.14</text>
+      <rect x="416" y="26" width="84" height="32" rx="9" class="box o"/><text x="458.0" y="46.0" class="mid w">the</text>
+      <path d="M398 42 L 414 42" class="arr " marker-end="url(#a28c)"/><text x="406" y="70" style="text-anchor:middle;font-size:11px">1.00</text>
+      <rect x="520" y="26" width="84" height="32" rx="9" class="box o"/><text x="562.0" y="46.0" class="mid w">dog</text>
+      <path d="M502 42 L 518 42" class="arr " marker-end="url(#a28c)"/><text x="510" y="70" style="text-anchor:middle;font-size:11px">0.20</text>
+      <text x="0" y="98" style="font-size:11.5px">… loops: total probability e^−8.72 = 0.0002 after 8 words</text>
+      <text x="0" y="132" class="h">beam search (width 3): best whole sequence</text>
+      <rect x="0" y="144" width="84" height="32" rx="9" class="box "/><text x="42.0" y="164.0" class="mid v">on</text>
+      <rect x="104" y="144" width="84" height="32" rx="9" class="box a"/><text x="146.0" y="164.0" class="mid w">the</text>
+      <path d="M86 160 L 102 160" class="arr " marker-end="url(#a28c)"/><text x="94" y="188" style="text-anchor:middle;font-size:11px">1.00</text>
+      <rect x="208" y="144" width="84" height="32" rx="9" class="box a"/><text x="250.0" y="164.0" class="mid w">bus</text>
+      <path d="M190 160 L 206 160" class="arr " marker-end="url(#a28c)"/><text x="198" y="188" style="text-anchor:middle;font-size:11px">0.17</text>
+      <rect x="312" y="144" width="84" height="32" rx="9" class="box a"/><text x="354.0" y="164.0" class="mid w">&lt;end&gt;</text>
+      <path d="M294 160 L 310 160" class="arr " marker-end="url(#a28c)"/><text x="302" y="188" style="text-anchor:middle;font-size:11px">0.20</text>
+      <text x="0" y="216" style="font-size:11.5px">finishes: total probability e^−3.40 = 0.033, over 100 times more likely</text>
+    </svg></div>
+    <figcaption>Greedy picks "dog" after "the" (the single best word, 0.20) and gets stuck. Beam search keeps 3 partial answers alive at each step and finds that "bus", a slightly less likely word, leads to a short complete sentence.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Greedy gets stuck where beam search does not.</strong> From "i drink" greedy loops (log-probability −9.48, cut at 8 tokens), while beam search finds "i drink coffee every morning" at −2.08, about 1,600 times more likely as a whole.</li>
+    <li><strong>Greedy can also finish, just worse.</strong> From "she" greedy writes "she likes hot coffee every morning" (−2.78); beam search finds the more likely "she drinks green tea please" (−2.10).</li>
+    <li><strong>Without normalisation, short wins.</strong> From "on", plain beam search returns "on the bus" (−3.40): short sequences multiply fewer probabilities. Length normalisation picks "on the bus needs more fuel" at almost the same total (−3.41) but with far more content.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Why chat models do not use beam search</div>
+    <p>Holtzman et al. (2020) showed that the most likely text is not the most human-like: maximising probability in open-ended writing produces bland, generic and repetitive text, because people do not always choose the most predictable next word. Beam search is also several times more expensive. It remains standard where there is one right output, such as translation and speech recognition, and sampling with truncation is standard for chat.</p></div></div>
+</section>
+
+<section class="sec" id="constrained">
+  <h2><span class="n">6</span>Constrained decoding: guaranteeing a format</h2>
+  <p>Applications often need output in an exact format: JSON with certain fields, one label out of five, a valid date. Asking nicely in the prompt usually works and sometimes does not. <strong>Constrained decoding</strong> makes it certain: at each step, a grammar (or JSON schema) lists which tokens may come next, and every other token's logit is set to −∞ before sampling. Where the format allows only one token (a brace, a field name), nothing is sampled at all.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">constrained.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> json
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">from</span> temperature <span class="tk-k">import</span> logits_after, softmax
+<span class="tk-k">from</span> tiny_model <span class="tk-k">import</span> ix, vocab
+
+rng = np.random.default_rng(<span class="tk-n">0</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">pick</span>(context, allowed=<span class="tk-k">None</span>):
+    z = logits_after(context).copy()
+    <span class="tk-k">if</span> allowed <span class="tk-k">is</span> <span class="tk-k">not</span> <span class="tk-k">None</span>:
+        mask = np.full_like(z, -np.inf)
+        mask[[ix[w] <span class="tk-k">for</span> w <span class="tk-k">in</span> allowed]] = <span class="tk-n">0</span>
+        z = z + mask                                 <span class="tk-c"># every token outside the grammar gets probability 0</span>
+    <span class="tk-k">return</span> vocab[rng.choice(<span class="tk-f">len</span>(z), p=softmax(z))]
+
+
+<span class="tk-c"># the format we need: {"pet": cat or dog, "drink": tea, coffee, milk or water}</span>
+<span class="tk-c"># the fixed parts of the format are forced; only the two values are chosen by the model</span>
+SCHEMA = {<span class="tk-s">"pet"</span>: [<span class="tk-s">"cat"</span>, <span class="tk-s">"dog"</span>], <span class="tk-s">"drink"</span>: [<span class="tk-s">"tea"</span>, <span class="tk-s">"coffee"</span>, <span class="tk-s">"milk"</span>, <span class="tk-s">"water"</span>]}
+CONTEXT = {<span class="tk-s">"pet"</span>: <span class="tk-s">"the"</span>, <span class="tk-s">"drink"</span>: <span class="tk-s">"drink"</span>}
+
+
+<span class="tk-k">def</span> <span class="tk-f">fill</span>(constrained):
+    text = <span class="tk-s">"{"</span>
+    <span class="tk-k">for</span> k, (field, options) <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(SCHEMA.items()):
+        value = pick(CONTEXT[field], options <span class="tk-k">if</span> constrained <span class="tk-k">else</span> <span class="tk-k">None</span>)
+        text += (<span class="tk-s">""</span> <span class="tk-k">if</span> k == <span class="tk-n">0</span> <span class="tk-k">else</span> <span class="tk-s">", "</span>) + <span class="tk-s">f'</span><span class="tk-s">"</span>{field}<span class="tk-s">": "</span>{value}<span class="tk-s">"</span><span class="tk-s">'</span>
+    <span class="tk-k">return</span> text + <span class="tk-s">"}"</span>
+
+
+<span class="tk-k">for</span> constrained <span class="tk-k">in</span> (<span class="tk-k">False</span>, <span class="tk-k">True</span>):
+    outs = [fill(constrained) <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">200</span>)]
+    ok = <span class="tk-f">sum</span>(<span class="tk-f">all</span>(json.loads(o)[f] <span class="tk-k">in</span> opts <span class="tk-k">for</span> f, opts <span class="tk-k">in</span> SCHEMA.items()) <span class="tk-k">for</span> o <span class="tk-k">in</span> outs)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-s">'constrained  '</span> <span class="tk-k">if</span> constrained <span class="tk-k">else</span> <span class="tk-s">'unconstrained'</span>}<span class="tk-s">: </span>{outs[<span class="tk-n">0</span>]}<span class="tk-s">  </span>{outs[<span class="tk-n">1</span>]}<span class="tk-s">   match the schema: </span>{ok}<span class="tk-s"> of 200</span><span class="tk-s">"</span>)
+
+p = softmax(logits_after(<span class="tk-s">"drink"</span>))
+allowed = SCHEMA[<span class="tk-s">"drink"</span>]
+<span class="tk-f">print</span>(<span class="tk-s">"P(next) after 'drink':"</span>, {w: <span class="tk-f">round</span>(<span class="tk-f">float</span>(p[ix[w]]), <span class="tk-n">3</span>) <span class="tk-k">for</span> w <span class="tk-k">in</span> allowed})
+q = p[[ix[w] <span class="tk-k">for</span> w <span class="tk-k">in</span> allowed]] / p[[ix[w] <span class="tk-k">for</span> w <span class="tk-k">in</span> allowed]].sum()
+<span class="tk-f">print</span>(<span class="tk-s">"after the mask:      "</span>, {w: <span class="tk-f">round</span>(<span class="tk-f">float</span>(v), <span class="tk-n">3</span>) <span class="tk-k">for</span> w, v <span class="tk-k">in</span> <span class="tk-f">zip</span>(allowed, q)})</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>unconstrained: {"pet": "dog", "drink": "coffee"}  {"pet": "ball", "drink": "coffee"}   match the schema: 75 of 200
+constrained  : {"pet": "cat", "drink": "tea"}  {"pet": "cat", "drink": "coffee"}   match the schema: 200 of 200
+P(next) after 'drink': {'tea': 0.499, 'coffee': 0.499, 'milk': 0.0, 'water': 0.0}
+after the mask:       {'tea': 0.5, 'coffee': 0.5, 'milk': 0.0, 'water': 0.0}</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 206" role="img" aria-label="Bar chart of next-word probabilities with only cat and dog allowed by the grammar">
+      <text x="0" y="14" class="h">After "the": the model's probabilities, and what the grammar allows</text>
+      <rect x="0" y="50.0" width="38" height="80.0" rx="4" class="box a"/>
+      <text x="19" y="146" class="v" style="text-anchor:middle;font-size:10px">dog</text>
+      <rect x="45" y="63.3" width="38" height="66.7" rx="4" class="box a"/>
+      <text x="64" y="146" class="v" style="text-anchor:middle;font-size:10px">cat</text>
+      <rect x="90" y="63.4" width="38" height="66.6" rx="4" class="box "/>
+      <text x="109" y="146" style="text-anchor:middle;font-size:10px">bus</text>
+      <rect x="135" y="76.7" width="38" height="53.3" rx="4" class="box "/>
+      <text x="154" y="146" style="text-anchor:middle;font-size:10px">car</text>
+      <rect x="180" y="103.4" width="38" height="26.6" rx="4" class="box "/>
+      <text x="199" y="146" style="text-anchor:middle;font-size:10px">ball</text>
+      <rect x="225" y="116.7" width="38" height="13.3" rx="4" class="box "/>
+      <text x="244" y="146" style="text-anchor:middle;font-size:10px">old</text>
+      <rect x="270" y="116.7" width="38" height="13.3" rx="4" class="box "/>
+      <text x="289" y="146" style="text-anchor:middle;font-size:10px">station</text>
+      <rect x="315" y="116.7" width="38" height="13.3" rx="4" class="box "/>
+      <text x="334" y="146" style="text-anchor:middle;font-size:10px">birds</text>
+      <rect x="360" y="116.7" width="38" height="13.3" rx="4" class="box "/>
+      <text x="379" y="146" style="text-anchor:middle;font-size:10px">floor</text>
+      <rect x="405" y="116.7" width="38" height="13.3" rx="4" class="box "/>
+      <text x="424" y="146" style="text-anchor:middle;font-size:10px">mouse</text>
+      <rect x="450" y="116.7" width="38" height="13.3" rx="4" class="box "/>
+      <text x="469" y="146" style="text-anchor:middle;font-size:10px">light</text>
+      <rect x="495" y="116.7" width="38" height="13.3" rx="4" class="box "/>
+      <text x="514" y="146" style="text-anchor:middle;font-size:10px">sofa</text>
+      <rect x="540" y="116.7" width="38" height="13.3" rx="4" class="box "/>
+      <text x="559" y="146" style="text-anchor:middle;font-size:10px">house</text>
+      <rect x="585" y="130.0" width="38" height="0.0" rx="4" class="box "/>
+      <text x="604" y="146" style="text-anchor:middle;font-size:10px">on</text>
+      <text x="470" y="40" class="v" style="font-size:11px">blue: allowed by the grammar</text>
+      <text x="470" y="56" style="font-size:11px">grey: blocked (set to −∞)</text>
+      <text x="0" y="176">Masked and renormalised: cat 0.45, dog 0.55. Every other word is set to −∞ before softmax.</text>
+      <text x="0" y="194">The format is guaranteed; the choice between the allowed words is still the model's.</text>
+    </svg></div>
+    <figcaption>Constrained decoding for the "pet" field in constrained.py. Without the mask, 125 of 200 outputs broke the schema ("ball", "station"); with it, 200 of 200 matched.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Unconstrained, 75 of 200 outputs match the schema.</strong> The JSON is well formed (the code writes the braces), but the model happily fills "pet" with "ball", "car" or "station", because those are likely after "the".</li>
+    <li><strong>Constrained, 200 of 200 match.</strong> Only "cat" and "dog" can be produced for "pet".</li>
+    <li><strong>The mask does not make the model smarter.</strong> After "drink" the model gives "milk" and "water" essentially 0 (its training sentences only "drink" tea or coffee), so even when allowed they are never chosen. Constraints guarantee the <em>form</em> of an answer; whether the content is right is still up to the model.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>This is what "structured outputs" or "JSON mode with a schema" does in hosted APIs, and what libraries such as Outlines, llguidance and XGrammar do for open models. It is the most reliable way to get parseable output, and Stage 3 builds on it. One caution: forcing a format the model finds unnatural can lower answer quality, so keep schemas simple and include a field where the model may say it does not know.</p></div></div>
+</section>
+
+<section class="sec" id="logprobs">
+  <h2><span class="n">7</span>Logprobs: reading the model's confidence</h2>
+  <p>The log-probabilities behind each chosen token are useful in their own right, and many APIs return them on request (for example <code>logprobs=True</code> with <code>top_logprobs</code> in OpenAI's API). The log-probability of a whole text is the sum of its tokens' log-probabilities.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">logprobs.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">from</span> temperature <span class="tk-k">import</span> logits_after, softmax
+<span class="tk-k">from</span> tiny_model <span class="tk-k">import</span> ix
+
+
+<span class="tk-k">def</span> <span class="tk-f">sentence_logprob</span>(text):
+    words = text.split()
+    total, per = <span class="tk-n">0.0</span>, []
+    <span class="tk-k">for</span> prev, nxt <span class="tk-k">in</span> <span class="tk-f">zip</span>(words, words[<span class="tk-n">1</span>:]):
+        lp = <span class="tk-f">float</span>(np.log(softmax(logits_after(prev))[ix[nxt]] + <span class="tk-n">1e-12</span>))
+        per.append((nxt, <span class="tk-f">round</span>(lp, <span class="tk-n">2</span>)))
+        total += lp
+    <span class="tk-k">return</span> total, per
+
+
+<span class="tk-k">for</span> text <span class="tk-k">in</span> [<span class="tk-s">"the cat drank some milk"</span>, <span class="tk-s">"the cat drank some water"</span>, <span class="tk-s">"the cat drank some fuel"</span>]:
+    total, per = sentence_logprob(text)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{text!r:<span class="tk-s">28s</span>}<span class="tk-s"> total </span>{total:<span class="tk-s">7.2f</span>}<span class="tk-s">   per token </span>{per}<span class="tk-s">"</span>)
+
+<span class="tk-c"># a classifier from logprobs: which label does the model find more likely after the prompt?</span>
+p = softmax(logits_after(<span class="tk-s">"my"</span>))
+<span class="tk-f">print</span>(<span class="tk-s">"after 'my':"</span>, {w: <span class="tk-f">round</span>(<span class="tk-f">float</span>(p[ix[w]]), <span class="tk-n">3</span>) <span class="tk-k">for</span> w <span class="tk-k">in</span> (<span class="tk-s">"cat"</span>, <span class="tk-s">"dog"</span>, <span class="tk-s">"car"</span>)})</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>'the cat drank some milk'    total   -4.28   per token [('cat', -1.79), ('drank', -1.79), ('some', -0.0), ('milk', -0.69)]
+'the cat drank some water'   total   -4.29   per token [('cat', -1.79), ('drank', -1.79), ('some', -0.0), ('water', -0.7)]
+'the cat drank some fuel'    total  -22.82   per token [('cat', -1.79), ('drank', -1.79), ('some', -0.0), ('fuel', -19.23)]
+after 'my': {'cat': 0.498, 'dog': 0.498, 'car': 0.0}</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 178" role="img" aria-label="Stacked bars of per-word log-probabilities for three sentences; fuel is far more surprising">
+      <text x="0" y="14" class="h">Log-probability of each word (0 = certain; more negative = more surprising)</text>
+      <text x="0" y="49" class="v" style="font-size:11.5px">the cat drank some milk</text>
+      <rect x="170.0" y="34" width="60.9" height="22" rx="4" class="box a"/>
+      <text x="200.4" y="49" class="w" style="text-anchor:middle;font-size:10px">cat -1.79</text>
+      <rect x="233.9" y="34" width="60.9" height="22" rx="4" class="box a"/>
+      <text x="264.3" y="49" class="w" style="text-anchor:middle;font-size:10px">drank -1.79</text>
+      <rect x="297.7" y="34" width="2.0" height="22" rx="4" class="box a"/>
+      <rect x="302.7" y="34" width="23.5" height="22" rx="4" class="box a"/>
+      <text x="640" y="49" class="v" style="text-anchor:end;font-size:11.5px">-4.28</text>
+      <text x="0" y="95" class="v" style="font-size:11.5px">the cat drank some water</text>
+      <rect x="170.0" y="80" width="60.9" height="22" rx="4" class="box a"/>
+      <text x="200.4" y="95" class="w" style="text-anchor:middle;font-size:10px">cat -1.79</text>
+      <rect x="233.9" y="80" width="60.9" height="22" rx="4" class="box a"/>
+      <text x="264.3" y="95" class="w" style="text-anchor:middle;font-size:10px">drank -1.79</text>
+      <rect x="297.7" y="80" width="2.0" height="22" rx="4" class="box a"/>
+      <rect x="302.7" y="80" width="23.8" height="22" rx="4" class="box a"/>
+      <text x="640" y="95" class="v" style="text-anchor:end;font-size:11.5px">-4.29</text>
+      <text x="0" y="141" class="v" style="font-size:11.5px">the cat drank some fuel</text>
+      <rect x="170.0" y="126" width="60.9" height="22" rx="4" class="box a"/>
+      <text x="200.4" y="141" class="w" style="text-anchor:middle;font-size:10px">cat -1.79</text>
+      <rect x="233.9" y="126" width="60.9" height="22" rx="4" class="box a"/>
+      <text x="264.3" y="141" class="w" style="text-anchor:middle;font-size:10px">drank -1.79</text>
+      <rect x="297.7" y="126" width="2.0" height="22" rx="4" class="box a"/>
+      <rect x="302.7" y="126" width="260.0" height="22" rx="4" class="box r"/>
+      <text x="432.7" y="141" class="w" style="text-anchor:middle;font-size:10px">fuel -19.23</text>
+      <text x="640" y="141" class="v" style="text-anchor:end;font-size:11.5px">-22.82</text>
+    </svg></div>
+    <figcaption>From logprobs.py. Each bar's length is how surprising the word was. "milk" and "water" cost about 0.7 each; "fuel" costs 19.23 and makes that sentence about 10⁸ times less likely.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>A single surprising token dominates.</strong> The three sentences share their first four words; "fuel" alone costs −19.23 and makes the total −22.82 against −4.28.</li>
+    <li><strong>"milk" and "water" score the same</strong> (−0.69 and −0.70), because this model sees only the previous word, "some". Logprobs measure what the <em>model</em> expects, not what is true.</li>
+    <li><strong>A label's probability is a classifier score.</strong> After "my", "cat" and "dog" each get 0.498 and "car" 0.000: reading these numbers instead of the generated text gives a confidence for each label.</li>
+  </ul>
+  <p>Practical uses: flag answers where the chosen tokens had low probability for human review, rank candidate answers, build a classifier from one call, or detect when a model is guessing. Keep in mind that post-trained models are often overconfident, so treat logprobs as a relative signal, and calibrate them on your own labelled examples before using them as probabilities.</p>
+</section>
+
+<section class="sec" id="defaults">
+  <h2><span class="n">8</span>Choosing settings</h2>
+  <div class="tbl"><table>
+    <thead><tr><th>Task</th><th>Typical settings</th><th>Why</th></tr></thead>
+    <tbody>
+    <tr><td>Extraction, classification, SQL, code fixes</td><td>temperature 0 (or low), structured output</td><td>One right answer; variety only adds errors</td></tr>
+    <tr><td>Chat, summaries, explanations</td><td>temperature 0.5 to 1, top-p 0.9 to 1</td><td>Natural wording without derailing</td></tr>
+    <tr><td>Brainstorming, creative writing</td><td>temperature 1 or a bit above, top-p or min-p</td><td>Variety is the goal; truncation keeps it sane</td></tr>
+    <tr><td>Several candidates to choose from</td><td>sampling with n &gt; 1, then rank or vote</td><td>Diversity lets a checker or majority vote find the best</td></tr>
+    <tr><td>Translation, speech recognition</td><td>beam search</td><td>One best sequence</td></tr>
+    </tbody></table></div>
+  <p>Two caveats. Defaults differ between providers and models, so check the documentation. And some reasoning models accept no temperature at all or fix it, because their training assumed a particular setting; follow the model card.</p>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Temperature 0.5 versus 1.5 on the same logits: which token is most likely in each case?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The same one. Dividing all logits by a positive number keeps their order, so the ranking never changes; only how much probability the top tokens take (temperature.py: "dog" at 0.32 versus 0.15).</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why is top-p usually preferred to top-k?</span><span class="chev"></span></summary>
+    <div class="ans"><p>It adapts to the model's certainty. When many tokens are plausible it keeps many; when one or two are, it keeps one or two. Top-k keeps the same number in both cases, cutting real options in one and admitting near-zero tokens in the other (truncation.py: 11 vs 5 after "the", 2 vs 5 after "i").</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Your code-generation feature uses a frequency penalty of 1.5 and produces broken code. Why might that be?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Code legitimately repeats tokens: variable names, brackets, keywords. The penalty pushes the model away from tokens it has used, so it renames variables or drops needed syntax. Use no penalty for code and structured output.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Beam search finds more likely sequences than sampling. Why don't chatbots use it?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The most likely text is bland and repetitive in open-ended writing, it favours short outputs without careful length normalisation, and it costs several times more compute. Sampling with truncation gives more natural, varied text.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q5</span><span class="q">With a JSON schema enforced by constrained decoding, can the output still be wrong?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Yes. The format is guaranteed, but the values are still the model's choices among allowed tokens. A field can be valid and false, and forcing an awkward format can even lower quality. Validate content separately (constrained.py: "milk" was allowed but never chosen, because the model did not consider it).</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q6</span><span class="q">Interview question: "How would you detect answers the model is unsure about?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Request logprobs and look at the probabilities of the key tokens (the label, the number, the entity), or sample several answers and measure how often they agree. Low probability or low agreement means low confidence. Calibrate thresholds on labelled examples, because post-trained models tend to be overconfident.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Decoding turns logits into tokens, outside the model, and is controlled by your request parameters.</p>
+  <ul>
+    <li>Temperature divides logits by T: it keeps the ranking and changes how much probability reaches the tail.</li>
+    <li>Top-k, top-p and min-p cut the tail before sampling; top-p and min-p adapt to the model's certainty.</li>
+    <li>Presence and frequency penalties break loops but also penalise words that should repeat.</li>
+    <li>Beam search finds likely whole sequences (with length normalisation) and suits tasks with one right output.</li>
+    <li>Constrained decoding guarantees format by masking disallowed tokens; it does not guarantee correct content.</li>
+    <li>Logprobs give per-token confidence, useful for review, ranking and classification once calibrated.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>context limits</strong>. What the context window really constrains, how to budget tokens in code, and what happens to attention as inputs get long.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

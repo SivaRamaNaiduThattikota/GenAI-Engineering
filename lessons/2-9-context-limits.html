@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>2.9 · Context limits</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l2-9" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 2 · How LLMs work</span></div>
+  <h1>2.9 Context limits</h1>
+  <p>Every model has a maximum number of tokens it can handle in one request, and long before that maximum, quality, speed and cost all change. This lesson pulls together what the earlier lessons showed about why, budgets a real request in code with a real tokenizer, measures how attention thins out over long inputs, and compares the strategies for text that does not fit.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 2</span><span class="chip">3 real runs</span><span class="chip">Python + tiktoken</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="window">
+  <h2><span class="n">1</span>What the context window is</h2>
+  <p>The <strong>context window</strong> (or context length) is the maximum number of tokens one request can contain, counting <em>both</em> what you send and what the model writes back. Lesson 1.3 introduced it as a ceiling; the earlier lessons of this stage explain where it comes from:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Positions the model was trained on (lesson 2.4)</div>
+    <p>A learned position table simply ends (GPT-2: 1,024). RoPE has no hard end, but the model only learned to use the distances it saw in training, plus whatever a context-extension run added.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Attention cost (lesson 2.3)</div>
+    <p>Scores grow with <span class="im">n²</span>. Long-context serving depends on FlashAttention-style kernels and still gets slower per token as the input grows.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">KV cache memory (lesson 2.5)</div>
+    <p>131,072 bytes per token for an 8B model, so 16.8 GB at 128,000 tokens. Providers cap the window partly to keep enough users on each GPU.</p></div></div>
+  <h3>What counts against the window</h3>
+  <ul>
+    <li><strong>Everything you send:</strong> system prompt, tool definitions (often thousands of tokens), conversation history, retrieved documents, the user's message, and images or files, which are converted to tokens too.</li>
+    <li><strong>Everything the model writes:</strong> the answer, and for reasoning models the hidden reasoning tokens, which can be many thousands and are billed as output.</li>
+    <li><strong>The chat template:</strong> a few tokens per message for the role markers (lesson 2.1).</li>
+  </ul>
+  <p>Many APIs also have a separate, smaller <strong>maximum output</strong> (for example 8,000 or 32,000 tokens) and reject requests whose input plus <code>max_tokens</code> exceeds the window. Both numbers are on the model card.</p>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> The <strong>context window</strong> is the largest number of tokens (input plus output) a model accepts in one request. The <strong>effective context</strong> is the length up to which the model actually uses the information well, which is often much shorter.</p></div></div>
+</section>
+
+<section class="sec" id="budget">
+  <h2><span class="n">2</span>Budgeting tokens in code</h2>
+  <p>Applications that grow their prompts (chat history, retrieved documents) need to count tokens before sending, not after an error. The script uses tiktoken (lesson 2.1) to measure a support assistant's request and trims the oldest conversation turns until it fits with room left for the answer.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">budget.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> tiktoken
+
+enc = tiktoken.get_encoding(<span class="tk-s">"o200k_base"</span>)           <span class="tk-c"># the tokenizer from lesson 2.1</span>
+WINDOW = <span class="tk-n">128_000</span>                                     <span class="tk-c"># the model's context window, input and output together</span>
+MAX_OUTPUT = <span class="tk-n">4_000</span>                                   <span class="tk-c"># room we keep for the answer</span>
+PER_MESSAGE = <span class="tk-n">4</span>                                      <span class="tk-c"># rough cost of the chat template's role markers per message</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">n_tokens</span>(text):
+    <span class="tk-k">return</span> <span class="tk-f">len</span>(enc.encode(text)) + PER_MESSAGE
+
+
+system = <span class="tk-s">"You are a support assistant for Acme Cloud. Answer only from the documents provided. "</span> * <span class="tk-n">4</span>
+docs = [<span class="tk-s">f"</span><span class="tk-s">Document </span>{i}<span class="tk-s">. </span><span class="tk-s">"</span> + <span class="tk-s">"Acme Cloud keeps daily backups for 30 days in the region you choose. "</span> * <span class="tk-n">110</span> <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">8</span>)]
+history = [(<span class="tk-s">"How do storage limits work on the team plan when we add more users? "</span> * <span class="tk-n">6</span>,
+            <span class="tk-s">"Storage is pooled across the team, and each added seat brings extra capacity to the pool. "</span> * <span class="tk-n">9</span>)
+           <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">500</span>)]
+question = <span class="tk-s">"How long are backups kept, and can I move them to another region?"</span>
+
+parts = {<span class="tk-s">"system"</span>: n_tokens(system), <span class="tk-s">"documents"</span>: <span class="tk-f">sum</span>(<span class="tk-f">map</span>(n_tokens, docs)),
+         <span class="tk-s">"history"</span>: <span class="tk-f">sum</span>(n_tokens(u) + n_tokens(a) <span class="tk-k">for</span> u, a <span class="tk-k">in</span> history), <span class="tk-s">"question"</span>: n_tokens(question)}
+total = <span class="tk-f">sum</span>(parts.values())
+<span class="tk-f">print</span>(<span class="tk-s">"  "</span>.join(<span class="tk-s">f"</span>{k}<span class="tk-s"> </span>{v:<span class="tk-s">,</span>}<span class="tk-s">"</span> <span class="tk-k">for</span> k, v <span class="tk-k">in</span> parts.items()), <span class="tk-s">f"</span><span class="tk-s">  total </span>{total:<span class="tk-s">,</span>}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">fits with room for a </span>{MAX_OUTPUT:<span class="tk-s">,</span>}<span class="tk-s">-token answer? </span>{total + MAX_OUTPUT &lt;= WINDOW}<span class="tk-s">  (over by </span>{total + MAX_OUTPUT - WINDOW:<span class="tk-s">,</span>}<span class="tk-s">)</span><span class="tk-s">"</span>)
+
+<span class="tk-c"># keep the system prompt, documents and question; drop the oldest turns until the request fits</span>
+budget = WINDOW - MAX_OUTPUT - parts[<span class="tk-s">"system"</span>] - parts[<span class="tk-s">"documents"</span>] - parts[<span class="tk-s">"question"</span>]
+kept, used = [], <span class="tk-n">0</span>
+<span class="tk-k">for</span> u, a <span class="tk-k">in</span> <span class="tk-f">reversed</span>(history):                       <span class="tk-c"># newest first</span>
+    cost = n_tokens(u) + n_tokens(a)
+    <span class="tk-k">if</span> used + cost &gt; budget:
+        <span class="tk-k">break</span>
+    kept.insert(<span class="tk-n">0</span>, (u, a))
+    used += cost
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">history kept: </span>{<span class="tk-f">len</span>(kept)}<span class="tk-s"> of </span>{<span class="tk-f">len</span>(history)}<span class="tk-s"> turns, </span>{used:<span class="tk-s">,</span>}<span class="tk-s"> tokens; request is now </span>{total - parts[<span class="tk-s">'history'</span>] + used:<span class="tk-s">,</span>}<span class="tk-s"> tokens</span><span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>system 73  documents 14,152  history 131,000  question 19   total 145,244
+fits with room for a 4,000-token answer? False  (over by 21,244)
+history kept: 418 of 500 turns, 109,516 tokens; request is now 123,760 tokens</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 222" role="img" aria-label="Stacked bars of tokens per part of a request, before and after trimming history, against a 128,000-token window">
+      <text x="0" y="14" class="h">Tokens in one request (from budget.py)</text>
+      <text x="0" y="58" class="v">before</text>
+      <rect x="110.0" y="40" width="1.5" height="28" rx="3" class="box t"/>
+      <rect x="111.5" y="40" width="49.1" height="28" rx="3" class="box a"/>
+      <rect x="160.6" y="40" width="454.1" height="28" rx="3" class="box b"/>
+      <text x="387.6" y="58" class="w" style="text-anchor:middle;font-size:10.5px">history 131,000</text>
+      <rect x="614.7" y="40" width="1.5" height="28" rx="3" class="box g"/>
+      <rect x="616.2" y="40" width="13.9" height="28" rx="3" class="box o"/>
+      <text x="0" y="122" class="v">after trimming</text>
+      <rect x="110.0" y="104" width="1.5" height="28" rx="3" class="box t"/>
+      <rect x="111.5" y="104" width="49.1" height="28" rx="3" class="box a"/>
+      <rect x="160.6" y="104" width="379.7" height="28" rx="3" class="box b"/>
+      <text x="350.4" y="122" class="w" style="text-anchor:middle;font-size:10.5px">history 109,516</text>
+      <rect x="540.2" y="104" width="1.5" height="28" rx="3" class="box g"/>
+      <rect x="541.7" y="104" width="13.9" height="28" rx="3" class="box o"/>
+      <line x1="553.7" y1="28" x2="553.7" y2="146" style="stroke:var(--red);stroke-width:2;stroke-dasharray:5 3"/>
+      <text x="549.7" y="160" style="text-anchor:end;font-size:11px">context window: 128,000</text>
+      <rect x="0" y="176" width="14" height="14" rx="3" style="fill:var(--teal)"/><text x="20" y="187">system prompt (73)</text>
+      <rect x="0" y="196" width="14" height="14" rx="3" style="fill:var(--accent)"/><text x="20" y="207">documents (14,152)</text>
+      <rect x="220" y="176" width="14" height="14" rx="3" style="fill:var(--accent2)"/><text x="240" y="187">history</text>
+      <rect x="220" y="196" width="14" height="14" rx="3" style="fill:var(--green)"/><text x="240" y="207">question (19)</text>
+      <rect x="400" y="176" width="14" height="14" rx="3" style="fill:var(--orange)"/><text x="420" y="187">room kept for the answer</text>
+    </svg></div>
+    <figcaption>Everything in the request shares one window, including the space the answer will need. The first version is 21,244 tokens over; dropping the 82 oldest turns brings it to 123,760 plus 4,000 for the answer.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>History is the part that grows.</strong> The system prompt is 73 tokens and the eight documents 14,152, but 500 turns of history are 131,000: more than the whole window by themselves.</li>
+    <li><strong>"Fits" must include the answer.</strong> The request is 145,244 tokens; with 4,000 kept for the answer it is 21,244 over. Checking only the input would pass requests that then fail or get truncated answers.</li>
+    <li><strong>Trimming keeps the newest turns.</strong> 418 of 500 turns survive and the request becomes 123,760 tokens. The model loses the start of the conversation, which is exactly what lesson 1.3's memory strategies (summarising old turns, keeping structured state, retrieving from long-term memory) are designed to soften.</li>
+    <li><strong>Counts are per tokenizer.</strong> The same text gives a different count on another model's tokenizer (lesson 2.1). Use the tokenizer of the model you call, or the provider's token-counting endpoint, and leave a safety margin for template overhead.</li>
+  </ul>
+</section>
+
+<section class="sec" id="dilution">
+  <h2><span class="n">3</span>Why long inputs get harder to use</h2>
+  <p>A model that accepts 128,000 tokens does not use all of them equally well. One cause is built into attention itself. Softmax weights always add up to 1 (lesson 2.3), so every token in the context takes some share of attention, and a relevant token has to compete with all the others.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">dilution.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+rng = np.random.default_rng(<span class="tk-n">0</span>)
+margin = <span class="tk-n">4.0</span>                                         <span class="tk-c"># the one relevant key scores 4 above a typical other key</span>
+
+<span class="tk-f">print</span>(<span class="tk-s">"keys in context   weight on the relevant key   margin needed for 0.5"</span>)
+<span class="tk-k">for</span> n <span class="tk-k">in</span> (<span class="tk-n">10</span>, <span class="tk-n">100</span>, <span class="tk-n">1_000</span>, <span class="tk-n">10_000</span>, <span class="tk-n">100_000</span>, <span class="tk-n">1_000_000</span>):
+    others = rng.normal(<span class="tk-n">0.0</span>, <span class="tk-n">1.0</span>, size=n)            <span class="tk-c"># scores of the n other keys (lesson 2.3: q . k / sqrt(d_k))</span>
+    rest = np.exp(others).sum()
+    weight = np.exp(margin) / (np.exp(margin) + rest)
+    needed = np.log(rest)                            <span class="tk-c"># margin at which the relevant key gets half the weight</span>
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{n:<span class="tk-s">15,</span>}<span class="tk-s">   </span>{weight:<span class="tk-s">26.4f</span>}<span class="tk-s">   </span>{needed:<span class="tk-s">21.1f</span>}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>keys in context   weight on the relevant key   margin needed for 0.5
+             10                       0.7950                     2.6
+            100                       0.2464                     5.1
+          1,000                       0.0340                     7.3
+         10,000                       0.0033                     9.7
+        100,000                       0.0003                    12.0
+      1,000,000                       0.0000                    14.3</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 240" role="img" aria-label="Line chart: attention weight on one relevant key falls as the number of other keys grows">
+      <line x1="60" y1="196" x2="440" y2="196" class="ax"/>
+      <line x1="60" y1="26" x2="60" y2="196" class="ax"/>
+      <line x1="60.0" y1="26" x2="60.0" y2="196" class="grid"/><text x="60.0" y="212" class="mid" style="font-size:11px">1</text>
+      <line x1="136.0" y1="26" x2="136.0" y2="196" class="grid"/><text x="136.0" y="212" class="mid" style="font-size:11px">2</text>
+      <line x1="212.0" y1="26" x2="212.0" y2="196" class="grid"/><text x="212.0" y="212" class="mid" style="font-size:11px">3</text>
+      <line x1="288.0" y1="26" x2="288.0" y2="196" class="grid"/><text x="288.0" y="212" class="mid" style="font-size:11px">4</text>
+      <line x1="364.0" y1="26" x2="364.0" y2="196" class="grid"/><text x="364.0" y="212" class="mid" style="font-size:11px">5</text>
+      <line x1="440.0" y1="26" x2="440.0" y2="196" class="grid"/><text x="440.0" y="212" class="mid" style="font-size:11px">6</text>
+      <line x1="60" y1="196.0" x2="440" y2="196.0" class="grid"/><text x="54" y="200.0" style="text-anchor:end;font-size:11px">0</text>
+      <line x1="60" y1="153.5" x2="440" y2="153.5" class="grid"/><text x="54" y="157.5" style="text-anchor:end;font-size:11px">0.2</text>
+      <line x1="60" y1="111.0" x2="440" y2="111.0" class="grid"/><text x="54" y="115.0" style="text-anchor:end;font-size:11px">0.4</text>
+      <line x1="60" y1="68.5" x2="440" y2="68.5" class="grid"/><text x="54" y="72.5" style="text-anchor:end;font-size:11px">0.6</text>
+      <line x1="60" y1="26.0" x2="440" y2="26.0" class="grid"/><text x="54" y="30.0" style="text-anchor:end;font-size:11px">0.8</text>
+      <text x="440" y="228" style="text-anchor:end;font-size:11.5px">other keys in context (10^x)</text>
+      <text x="60" y="16" style="font-size:11.5px">weight on the relevant key</text>
+      <path d="M60.0 27.1 L136.0 143.6 L212.0 188.8 L288.0 195.3 L364.0 195.9 L440.0 196.0" style="fill:none;stroke:var(--accent);stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round"/>
+      <circle cx="60.0" cy="27.1" r="4" class="box a"/>
+      <circle cx="136.0" cy="143.6" r="4" class="box a"/>
+      <circle cx="212.0" cy="188.8" r="4" class="box a"/>
+      <circle cx="288.0" cy="195.3" r="4" class="box a"/>
+      <circle cx="364.0" cy="195.9" r="4" class="box a"/>
+      <circle cx="440.0" cy="196.0" r="4" class="box a"/>
+      <text x="470" y="50" class="v" style="font-size:11.5px">Same query, same</text>
+      <text x="470" y="66" class="v" style="font-size:11.5px">relevant key, same</text>
+      <text x="470" y="82" class="v" style="font-size:11.5px">margin (4.0).</text>
+      <text x="470" y="108" style="font-size:11.5px">Only the number of</text>
+      <text x="470" y="124" style="font-size:11.5px">other keys changes;</text>
+      <text x="470" y="140" style="font-size:11.5px">the relevant share</text>
+      <text x="470" y="156" style="font-size:11.5px">falls from 0.80 to</text>
+      <text x="470" y="172" style="font-size:11.5px">almost 0.</text>
+    </svg></div>
+    <figcaption>From dilution.py. Softmax weights always sum to 1, so every extra token takes a little attention. To keep half the weight on the relevant key, its margin must grow with the log of the context length: 2.6 at 10 keys, 14.3 at a million.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>With 10 other keys the relevant one gets 0.80 of the weight.</strong> With 1,000 it gets 0.034; with 100,000, 0.0003. Nothing about the relevant token changed, only how much else is in the context.</li>
+    <li><strong>The needed margin grows with the logarithm of the length:</strong> 2.6 at 10 keys, 7.3 at 1,000, 14.3 at a million, roughly ln(n) plus a constant. A trained model can learn sharper queries and keys for some of this, and many heads and layers help, but each tenfold increase in context asks for a clearer signal.</li>
+    <li><strong>This is a simplification.</strong> Real distractor scores are not random: similar but irrelevant text (an outdated policy next to the current one) scores close to the relevant text and is far more confusing than random filler.</li>
+  </ul>
+  <h3>Lost in the middle</h3>
+  <p>Liu et al. (2023) placed the one document containing an answer at different positions among 20 retrieved documents and measured accuracy. Models did best when it was first or last, and worst in the middle.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 240" role="img" aria-label="Illustrative U-shaped curve of accuracy against the position of the relevant document">
+      <line x1="60" y1="186" x2="480" y2="186" class="ax"/>
+      <line x1="60" y1="26" x2="60" y2="186" class="ax"/>
+      <line x1="60.0" y1="26" x2="60.0" y2="186" class="grid"/><text x="60.0" y="202" class="mid" style="font-size:11px">0</text>
+      <line x1="170.5" y1="26" x2="170.5" y2="186" class="grid"/><text x="170.5" y="202" class="mid" style="font-size:11px">5</text>
+      <line x1="281.1" y1="26" x2="281.1" y2="186" class="grid"/><text x="281.1" y="202" class="mid" style="font-size:11px">10</text>
+      <line x1="391.6" y1="26" x2="391.6" y2="186" class="grid"/><text x="391.6" y="202" class="mid" style="font-size:11px">15</text>
+      <line x1="480.0" y1="26" x2="480.0" y2="186" class="grid"/><text x="480.0" y="202" class="mid" style="font-size:11px">19</text>
+      <text x="480" y="218" style="text-anchor:end;font-size:11.5px">position of the document with the answer (1st to 20th)</text>
+      <text x="60" y="16" style="font-size:11.5px">answer accuracy (illustrative shape, no real numbers)</text>
+      <path d="M60.0 61.6 L82.1 80.0 L104.2 93.4 L126.3 104.7 L148.4 114.5 L170.5 122.7 L192.6 129.4 L214.7 134.5 L236.8 137.9 L258.9 139.6 L281.1 139.6 L303.2 137.9 L325.3 134.5 L347.4 129.4 L369.5 122.7 L391.6 114.5 L413.7 104.7 L435.8 93.4 L457.9 80.0 L480.0 61.6" style="fill:none;stroke:var(--orange);stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round"/>
+      <text x="500" y="50" class="v" style="font-size:11.5px">Best at the start</text>
+      <text x="500" y="66" class="v" style="font-size:11.5px">and the end,</text>
+      <text x="500" y="82" class="v" style="font-size:11.5px">worst in the middle.</text>
+      <text x="500" y="112" style="font-size:11.5px">Shape reported by</text>
+      <text x="500" y="128" style="font-size:11.5px">Liu et al. (2023) for</text>
+      <text x="500" y="144" style="font-size:11.5px">question answering over</text>
+      <text x="500" y="160" style="font-size:11.5px">20 retrieved documents.</text>
+    </svg></div>
+    <figcaption>"Lost in the middle": models use information at the beginning and end of a long input more reliably than in the middle. The curve shows the shape of the effect only; its size differs by model and has shrunk in newer models, but it has not disappeared.</figcaption>
+  </figure>
+  <h3>Advertised versus effective context</h3>
+  <p>Simple "needle in a haystack" tests (hide one fact in a long text and ask for it) are passed by most current models at their full length. Harder tests that require combining several facts, following chains or counting, such as RULER (Hsieh et al., 2024), found that many models' effective context was much shorter than their advertised window. Treat the window as a limit, not as a promise of quality, and test with your own documents at the lengths you actually use.</p>
+</section>
+
+<section class="sec" id="cost">
+  <h2><span class="n">4</span>The price of long context</h2>
+  <p>Three numbers from earlier lessons, now side by side for a request that grows from 8,000 to 128,000 tokens (16 times longer):</p>
+  <div class="tbl"><table>
+    <thead><tr><th>What</th><th>Grows with</th><th>8,000 → 128,000 tokens</th><th>Lesson</th></tr></thead>
+    <tbody>
+    <tr><td>Input price</td><td>n</td><td>16×</td><td>1.3</td></tr>
+    <tr><td>KV cache memory (8B model)</td><td>n</td><td>1.0 GB → 16.8 GB</td><td>2.3, 2.5</td></tr>
+    <tr><td>Attention scores per head and layer</td><td>n²</td><td>256× (0.128 GB → 32.8 GB if stored)</td><td>2.3</td></tr>
+    <tr><td>Time to first token</td><td>between n and n²</td><td>much longer prefill</td><td>1.2, 2.5</td></tr>
+    </tbody></table></div>
+  <p>Prompt caching (lesson 1.3) lowers the price of a long stable prefix but not the attention work for new tokens or the KV memory. Long context is a capability to use deliberately, not a default.</p>
+</section>
+
+<section class="sec" id="strategies">
+  <h2><span class="n">5</span>When the text does not fit</h2>
+  <p>Four standard answers, from crude to precise:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Truncate</div>
+    <p>Cut the oldest messages or the end of a document. Simple and predictable, and it silently loses whatever was cut.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Summarise</div>
+    <p>Replace old turns or long sections with a model-written summary. Keeps the gist and loses details, sometimes the one detail that mattered.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Map-reduce</div>
+    <p>Split the text into chunks, run the task on each chunk (map), then combine the partial results in a final call (reduce). Works for any length; costs many calls and can miss connections between chunks.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Retrieve (RAG)</div>
+    <p>Split the text into chunks once, embed them (lesson 2.2, text embeddings), and for each question send only the few most relevant chunks. Stage 4 builds this properly.</p></div></div>
+  <p>For one question over 400,000 tokens of documents, with illustrative prices:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">strategies.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> math
+
+doc = <span class="tk-n">400_000</span>                                        <span class="tk-c"># tokens in the documents (say, a set of contracts)</span>
+price_in, price_out = <span class="tk-n">2.50</span> / <span class="tk-n">1e6</span>, <span class="tk-n">10.00</span> / <span class="tk-n">1e6</span>       <span class="tk-c"># illustrative prices per token</span>
+instructions, answer = <span class="tk-n">300</span>, <span class="tk-n">500</span>
+
+options = {}
+<span class="tk-c"># 1. everything in one request (needs a window of over 400,000 tokens)</span>
+options[<span class="tk-s">"whole text, one call"</span>] = (<span class="tk-n">1</span>, doc + instructions, answer)
+
+<span class="tk-c"># 2. map-reduce: summarise 8,000-token chunks (500 overlap), then answer from the summaries</span>
+size, overlap = <span class="tk-n">8_000</span>, <span class="tk-n">500</span>
+chunks = math.ceil((doc - overlap) / (size - overlap))
+map_in, map_out = chunks * (size + instructions), chunks * answer
+options[<span class="tk-s">"map-reduce summaries"</span>] = (chunks + <span class="tk-n">1</span>, map_in + map_out + instructions, map_out + answer)
+
+<span class="tk-c"># 3. retrieval: search a prepared index, send the 5 best 800-token chunks</span>
+options[<span class="tk-s">"retrieve 5 chunks (RAG)"</span>] = (<span class="tk-n">1</span>, <span class="tk-n">5</span> * <span class="tk-n">800</span> + instructions, answer)
+
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{chunks}<span class="tk-s"> chunks for map-reduce</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-s">'strategy'</span>:<span class="tk-s">26s</span>}<span class="tk-s"> </span>{<span class="tk-s">'calls'</span>:<span class="tk-s">&gt;5s</span>}<span class="tk-s"> </span>{<span class="tk-s">'input tokens'</span>:<span class="tk-s">&gt;13s</span>}<span class="tk-s"> </span>{<span class="tk-s">'output'</span>:<span class="tk-s">&gt;7s</span>}<span class="tk-s"> </span>{<span class="tk-s">'cost per question'</span>:<span class="tk-s">&gt;18s</span>}<span class="tk-s">"</span>)
+<span class="tk-k">for</span> name, (calls, tin, tout) <span class="tk-k">in</span> options.items():
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name:<span class="tk-s">26s</span>}<span class="tk-s"> </span>{calls:<span class="tk-s">5d</span>}<span class="tk-s"> </span>{tin:<span class="tk-s">13,</span>}<span class="tk-s"> </span>{tout:<span class="tk-s">7,</span>}<span class="tk-s"> </span>{<span class="tk-s">'$'</span> + format(tin * price_in + tout * price_out, <span class="tk-s">'.4f'</span>):<span class="tk-s">&gt;18s</span>}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>54 chunks for map-reduce
+strategy                   calls  input tokens  output  cost per question
+whole text, one call           1       400,300     500            $1.0057
+map-reduce summaries          55       475,500  27,500            $1.4638
+retrieve 5 chunks (RAG)        1         4,300     500            $0.0158</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 196" role="img" aria-label="Bars of cost per question for one long call, map-reduce and retrieval">
+      <text x="0" y="14" class="h">Cost per question (illustrative prices), log scale</text>
+      <text x="0" y="47" class="v" style="font-size:11.5px">whole text, one call</text>
+      <text x="0" y="63" style="font-size:10.5px">1 call, 400,300 tokens in</text>
+      <rect x="180" y="34" width="304.4" height="24" rx="5" class="box o"/><text x="490.4" y="50" class="v" style="font-size:11px">$1.0057</text>
+      <text x="0" y="99" class="v" style="font-size:11.5px">map-reduce summaries</text>
+      <text x="0" y="115" style="font-size:10.5px">55 calls, 475,500 tokens in</text>
+      <rect x="180" y="86" width="329.2" height="24" rx="5" class="box o"/><text x="515.2" y="102" class="v" style="font-size:11px">$1.4638</text>
+      <text x="0" y="151" class="v" style="font-size:11.5px">retrieve 5 chunks (RAG)</text>
+      <text x="0" y="167" style="font-size:10.5px">1 call, 4,300 tokens in</text>
+      <rect x="180" y="138" width="30.2" height="24" rx="5" class="box g"/><text x="216.2" y="154" class="v" style="font-size:11px">$0.0158</text>
+    </svg></div>
+    <figcaption>From strategies.py, for 400,000 tokens of documents. Retrieval sends about 1% of the text per question and costs about 1/60 as much as one giant request; map-reduce costs the most but works with any window size.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>One giant call costs $1.01 per question</strong> and needs a model whose window exceeds 400,000 tokens, with all of section 3's quality risks.</li>
+    <li><strong>Map-reduce costs $1.46 in 55 calls.</strong> The most expensive, because every chunk is read and each partial summary is also written and read again. It fits tasks that must cover everything, such as "summarise all the contracts".</li>
+    <li><strong>Retrieval costs $0.016,</strong> about 60 times less, because it sends 4,300 tokens instead of 400,300. Preparing the index costs extra once, and the answer is only as good as the search. It fits questions whose answer sits in a few places.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Most production systems combine these: retrieve the relevant chunks, keep a short summary of the conversation, truncate anything left over, and reserve long-context calls for tasks that truly need the whole text. Place the most important material where models use it best: instructions at the start, and for long documents the question after the documents, at the end. Keep stable parts first so prompt caching can reuse them.</p></div></div>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">A model has a 128,000-token window. Your input is 126,000 tokens and max_tokens is 4,000. What happens?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Input plus requested output (130,000) exceeds the window. Depending on the API the request is rejected or the answer is cut at about 2,000 tokens with finish reason "length". Count tokens first and reduce the input or the output limit.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why do tool definitions matter for the context budget?</span><span class="chev"></span></summary>
+    <div class="ans"><p>They are sent with every request as tokens: names, descriptions and parameter schemas. An agent with dozens of tools can spend thousands of tokens on them before the conversation starts, every turn.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Using dilution.py's reasoning, why can adding more "helpful context" make answers worse?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Every extra token takes a share of attention, so the relevant tokens get less (0.80 with 10 keys, 0.034 with 1,000 at the same margin). Similar-looking but irrelevant text competes hardest. Send what is needed, not everything available.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Where should the question go when you send a long document, and why?</span><span class="chev"></span></summary>
+    <div class="ans"><p>After the document, at the end, with key instructions also at the start. Models use the beginning and the end of long inputs most reliably (lost in the middle), and the question at the end is closest to where the answer is generated. It also keeps the document in a stable prefix for caching.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q5</span><span class="q">A user asks "What does clause 14.2 of contract 37 say?" across 400 contracts. Map-reduce or retrieval?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Retrieval: the answer is in one place, so finding and sending that chunk is cheap and precise (strategies.py: $0.016 against $1.46). Map-reduce suits questions that need every document, such as "list all termination clauses".</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q6</span><span class="q">Interview question: "A model supports 1 million tokens. Why would you still build RAG?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Cost and latency grow with every token sent on every question; attention dilution and lost-in-the-middle reduce quality on long inputs; effective context is often shorter than the advertised window; most knowledge bases are larger than any window; and retrieval gives citations and access control per chunk. Long context is better used for tasks that need a whole document at once.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>The context window is a hard limit on input plus output, set by positions, attention cost and KV memory. Quality usually degrades well before it.</p>
+  <ul>
+    <li>Everything counts: system prompt, tools, history, documents, images, reasoning and the answer.</li>
+    <li>Count tokens with the model's own tokenizer before sending, and reserve room for the output.</li>
+    <li>Attention is shared: each extra token dilutes the relevant ones, and the middle of long inputs is used least reliably.</li>
+    <li>Effective context is shorter than advertised; test at your real lengths.</li>
+    <li>When text does not fit: truncate, summarise, map-reduce or retrieve, and combine them.</li>
+  </ul>
+  <p style="margin-bottom:0"><strong>Stage 2 complete.</strong> You can now trace a request from text to tokens, embeddings, attention, blocks, generation and decoding, and explain where its cost and limits come from. Next, Stage 3: <strong>working with models</strong>, starting with your first API call.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>2.5 · Autoregressive generation</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l2-5" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 2 · How LLMs work</span></div>
+  <h1>2.5 Autoregressive generation</h1>
+  <p>The model from lesson 2.4 predicts one next token. An answer needs hundreds. This lesson writes the loop that turns one into the other, with every way it can stop, builds a KV cache and measures what it saves, and works out from hardware numbers why generation speed is limited by memory, not maths.</p>
+  <div class="chips"><span class="chip">~50 min</span><span class="chip">Stage 2</span><span class="chip">5 real runs</span><span class="chip">Python + NumPy</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="loop">
+  <h2><span class="n">1</span>The loop, precisely</h2>
+  <p>Lesson 1.2 described generation as repeated prediction. Here it is as code. <strong>Autoregressive</strong> means each output is fed back in as input for the next step: the model's own previous token becomes part of what it reads.</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Run the model on the tokens so far</div>
+    <p>The last position's output is a probability for every vocabulary entry (lesson 2.4, section 6).</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Pick one token</div>
+    <p>Greedy takes the most likely; sampling draws one in proportion to the probabilities. Lesson 2.8 covers the choices in depth.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Check whether to stop, otherwise append and repeat</div>
+    <p>The loop itself is plain Python. The model has no idea it is in a loop; it is called fresh each time with a sequence one token longer.</p></div></div>
+  <p>The model below is the real next-word model trained in lesson 2.2 on 29 sentences. It sees only the previous word, which makes its behaviour easy to follow. Save it as <code>tiny_model.py</code>; it trains in about a second when imported.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">tiny_model.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-c"># the 29-sentence corpus and next-word model from lesson 2.2, trained again here</span>
+corpus = <span class="tk-s">"""
+the cat chased the mouse
+the dog chased the ball
+the cat drank some milk
+the dog drank some water
+the cat slept on the sofa
+the dog slept on the floor
+my cat is very lazy
+my dog is very loyal
+i drink tea every morning
+i drink coffee every morning
+she likes hot tea with milk
+he likes hot coffee with milk
+a cup of tea please
+a cup of coffee please
+we drove the car to work
+we took the bus to work
+the car stopped at the light
+the bus stopped at the station
+the car needs more fuel
+the bus needs more fuel
+the dog barked at the bus
+the cat climbed the old tree
+the dog fetched the ball again
+she drinks green tea at night
+strong coffee keeps me awake
+the bus was late again
+i parked the car outside
+the cat watched the birds
+the dog guarded the house
+"""</span>.split(<span class="tk-s">"\n"</span>)
+sentences = [s.split() <span class="tk-k">for</span> s <span class="tk-k">in</span> corpus <span class="tk-k">if</span> s.strip()]
+vocab = <span class="tk-f">sorted</span>({w <span class="tk-k">for</span> s <span class="tk-k">in</span> sentences <span class="tk-k">for</span> w <span class="tk-k">in</span> s} | {<span class="tk-s">"&lt;end&gt;"</span>})
+ix = {w: i <span class="tk-k">for</span> i, w <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(vocab)}
+END = ix[<span class="tk-s">"&lt;end&gt;"</span>]
+
+
+<span class="tk-k">def</span> <span class="tk-f">train</span>(steps=<span class="tk-n">3000</span>, d=<span class="tk-n">12</span>, lr=<span class="tk-n">1.0</span>, seed=<span class="tk-n">42</span>):
+    pairs = [(ix[s[i]], ix[(s + [<span class="tk-s">"&lt;end&gt;"</span>])[i + <span class="tk-n">1</span>]]) <span class="tk-k">for</span> s <span class="tk-k">in</span> sentences <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-f">len</span>(s))]
+    x, y = np.array([p[<span class="tk-n">0</span>] <span class="tk-k">for</span> p <span class="tk-k">in</span> pairs]), np.array([p[<span class="tk-n">1</span>] <span class="tk-k">for</span> p <span class="tk-k">in</span> pairs])
+    rng = np.random.default_rng(seed)
+    E, W = rng.normal(scale=<span class="tk-n">0.1</span>, size=(<span class="tk-f">len</span>(vocab), d)), rng.normal(scale=<span class="tk-n">0.1</span>, size=(d, <span class="tk-f">len</span>(vocab)))
+    <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(steps):
+        h = E[x]
+        logits = h @ W
+        p = np.exp(logits - logits.max(axis=<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>))
+        p /= p.sum(axis=<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>)
+        p[np.arange(<span class="tk-f">len</span>(y)), y] -= <span class="tk-n">1</span>
+        p /= <span class="tk-f">len</span>(y)
+        gh = p @ W.T
+        W -= lr * h.T @ p
+        np.add.at(E, x, -lr * gh)
+    <span class="tk-k">return</span> E, W
+
+
+E, W = train()
+
+
+<span class="tk-k">def</span> <span class="tk-f">next_token_probs</span>(token_id):
+    logits = E[token_id] @ W
+    p = np.exp(logits - logits.max())
+    <span class="tk-k">return</span> p / p.sum()</code></pre></div>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">generate.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">from</span> tiny_model <span class="tk-k">import</span> END, ix, next_token_probs, vocab
+
+
+<span class="tk-k">def</span> <span class="tk-f">generate</span>(prompt, max_tokens, stop=<span class="tk-k">None</span>, temperature=<span class="tk-n">0.0</span>, seed=<span class="tk-n">0</span>):
+    rng = np.random.default_rng(seed)
+    tokens = [ix[w] <span class="tk-k">for</span> w <span class="tk-k">in</span> prompt.split()]
+    new = []
+    <span class="tk-k">while</span> <span class="tk-k">True</span>:
+        <span class="tk-k">if</span> <span class="tk-f">len</span>(new) == max_tokens:
+            <span class="tk-k">return</span> new, <span class="tk-s">"length"</span>                     <span class="tk-c"># ran out of budget mid-answer</span>
+        p = next_token_probs(tokens[-<span class="tk-n">1</span>])             <span class="tk-c"># 1. run the model on what we have</span>
+        <span class="tk-k">if</span> temperature == <span class="tk-n">0</span>:
+            t = <span class="tk-f">int</span>(p.argmax())                      <span class="tk-c"># 2. pick: greedy</span>
+        <span class="tk-k">else</span>:
+            q = p ** (<span class="tk-n">1</span> / temperature)
+            t = <span class="tk-f">int</span>(rng.choice(<span class="tk-f">len</span>(p), p=q / q.sum()))   <span class="tk-c"># 2. pick: sample</span>
+        <span class="tk-k">if</span> t == END:
+            <span class="tk-k">return</span> new, <span class="tk-s">"stop"</span>                       <span class="tk-c"># the model chose to end</span>
+        tokens.append(t)                             <span class="tk-c"># 3. append and go round again</span>
+        new.append(vocab[t])
+        <span class="tk-k">if</span> stop <span class="tk-k">and</span> stop <span class="tk-k">in</span> new:
+            <span class="tk-k">return</span> new[:new.index(stop)], <span class="tk-s">"stop_sequence"</span>
+
+
+<span class="tk-k">for</span> args <span class="tk-k">in</span> [(<span class="tk-s">"the cat"</span>, <span class="tk-n">10</span>), (<span class="tk-s">"the cat"</span>, <span class="tk-n">2</span>), (<span class="tk-s">"i drink"</span>, <span class="tk-n">10</span>), (<span class="tk-s">"i drink"</span>, <span class="tk-n">10</span>, <span class="tk-s">"dog"</span>)]:
+    out, reason = generate(*args)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{args!s:<span class="tk-s">28s</span>}<span class="tk-s"> -&gt; </span>{<span class="tk-s">' '</span>.join(out)!r:<span class="tk-s">28s</span>}<span class="tk-s"> finish_reason=</span>{reason}<span class="tk-s">"</span>)
+
+<span class="tk-k">for</span> seed <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">3</span>):
+    out, reason = generate(<span class="tk-s">"the dog"</span>, <span class="tk-n">12</span>, temperature=<span class="tk-n">1.0</span>, seed=seed)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">sampled, seed </span>{seed}<span class="tk-s">: </span>{<span class="tk-s">' '</span>.join(out)!r}<span class="tk-s">  (</span>{reason}<span class="tk-s">)</span><span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>('the cat', 10)              -&gt; 'is very lazy'               finish_reason=stop
+('the cat', 2)               -&gt; 'is very'                    finish_reason=length
+('i drink', 10)              -&gt; 'tea at the dog chased the dog chased the dog' finish_reason=length
+('i drink', 10, 'dog')       -&gt; 'tea at the'                 finish_reason=stop_sequence
+sampled, seed 0: 'guarded the ball'  (stop)
+sampled, seed 1: 'fetched the bus was late again'  (stop)
+sampled, seed 2: 'chased the house'  (stop)</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 256" role="img" aria-label="Loop diagram: tokens so far, model, probabilities, pick, stop check, back to tokens">
+      <defs><marker id="a25a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="70" width="130" height="50" rx="9" class="box o"/><text x="65.0" y="91.5" class="mid w">tokens so far</text><text x="65.0" y="106.5" class="mid w">"the cat"</text>
+      <path d="M132 95 L 172 95" class="arr " marker-end="url(#a25a)"/>
+      <rect x="174" y="70" width="116" height="50" rx="9" class="box a"/><text x="232.0" y="91.5" class="mid w">model</text><text x="232.0" y="106.5" class="mid w">(all blocks)</text>
+      <path d="M292 95 L 332 95" class="arr " marker-end="url(#a25a)"/>
+      <rect x="334" y="70" width="130" height="50" rx="9" class="box b"/><text x="399.0" y="91.5" class="mid w">probabilities</text><text x="399.0" y="106.5" class="mid w">over the vocabulary</text>
+      <path d="M466 95 L 506 95" class="arr " marker-end="url(#a25a)"/>
+      <rect x="508" y="70" width="132" height="50" rx="9" class="box a"/><text x="574.0" y="91.5" class="mid w">pick one</text><text x="574.0" y="106.5" class="mid w">greedy or sample</text>
+      <path d="M574 122 C 574 190, 470 198, 414 198" class="arr " marker-end="url(#a25a)"/>
+      <rect x="220" y="176" width="190" height="46" rx="9" class="box "/><text x="315.0" y="195.5" class="mid v">stop?</text><text x="315.0" y="210.5" class="mid v">end token, limit or stop text</text>
+      <path d="M218 198 C 80 198, 64 160, 64 124" class="arr " marker-end="url(#a25a)"/>
+      <text x="0" y="244" class="v">no → append the token and go round again</text>
+      <text x="640" y="244" class="v" style="text-anchor:end">yes → return the text and a finish reason</text>
+    </svg></div>
+    <figcaption>The generation loop from generate.py. Every new token is one full trip through the model; the loop is ordinary Python around it.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>"the cat" → "is very lazy", finish_reason=stop.</strong> After "lazy" the most likely next entry was <code>&lt;end&gt;</code>, the end-of-sequence token, so the model itself ended the answer.</li>
+    <li><strong>The same prompt with max_tokens=2 stops at "is very", finish_reason=length.</strong> The text is cut mid-sentence. Nothing in the output itself warns you; only the finish reason does.</li>
+    <li><strong>"i drink" falls into a loop:</strong> "the dog chased the dog chased the dog". Greedy decoding with a model that sees only one word can cycle forever, because "the" → "dog" → "chased" → "the" is the most likely path from each word. Real LLMs see far more context and loop much less, but greedy repetition is a real failure mode and one reason sampling is the default.</li>
+    <li><strong>A stop sequence cut the answer at "dog"</strong>: the text before it is returned, the stop text itself is not.</li>
+    <li><strong>Sampling gives three different answers</strong> from the same prompt, and all three end on their own. Every token is a fresh random draw, so one different early pick ("guarded" vs "fetched") sends the rest elsewhere, as lesson 1.2's tree showed.</li>
+  </ul>
+</section>
+
+<section class="sec" id="stopping">
+  <h2><span class="n">2</span>How generation stops</h2>
+  <p>Every API response tells you why the loop ended. The names differ by provider (OpenAI uses <code>finish_reason</code> with values like <code>stop</code> and <code>length</code>; others use names like <code>max_tokens</code> and <code>stop_sequence</code>), but there are always the same three causes, plus tool calls and safety filters, which come in Stage 3:</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 216" role="img" aria-label="Three rows of tokens ending with an end token, a length limit, and a stop sequence">
+      <text x="0" y="36" class="h">stop</text>
+      <rect x="130" y="14" width="64" height="34" rx="9" class="box a"/><text x="162.0" y="35.0" class="mid w">is</text>
+      <rect x="200" y="14" width="64" height="34" rx="9" class="box a"/><text x="232.0" y="35.0" class="mid w">very</text>
+      <rect x="270" y="14" width="64" height="34" rx="9" class="box a"/><text x="302.0" y="35.0" class="mid w">lazy</text>
+      <rect x="340" y="14" width="104" height="34" rx="9" class="box g"/><text x="392.0" y="35.0" class="mid w">&lt;end&gt;</text>
+      <text x="0" y="92" class="h">length</text>
+      <rect x="130" y="70" width="64" height="34" rx="9" class="box a"/><text x="162.0" y="91.0" class="mid w">is</text>
+      <rect x="200" y="70" width="64" height="34" rx="9" class="box a"/><text x="232.0" y="91.0" class="mid w">very</text>
+      <rect x="270" y="70" width="104" height="34" rx="9" class="box r"/><text x="322.0" y="91.0" class="mid w">limit: 2</text>
+      <text x="0" y="148" class="h">stop_sequence</text>
+      <rect x="130" y="126" width="64" height="34" rx="9" class="box a"/><text x="162.0" y="147.0" class="mid w">tea</text>
+      <rect x="200" y="126" width="64" height="34" rx="9" class="box a"/><text x="232.0" y="147.0" class="mid w">at</text>
+      <rect x="270" y="126" width="64" height="34" rx="9" class="box a"/><text x="302.0" y="147.0" class="mid w">the</text>
+      <rect x="340" y="126" width="104" height="34" rx="9" class="box "/><text x="392.0" y="147.0" class="mid v">"dog" (cut)</text>
+      <text x="0" y="188">stop: the model chose to end. length: the budget ran out mid-answer, so the text is unfinished.</text>
+      <text x="0" y="206">stop_sequence: your own marker appeared; it and everything after it are dropped.</text>
+    </svg></div>
+    <figcaption>The three ways the loop ended in generate.py, with the real outputs. Always check which one you got before using the text.</figcaption>
+  </figure>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">End-of-sequence token: the model decided</div>
+    <p>During training, every document and every assistant turn ends with a special token (lesson 2.1, special tokens). The model learned to predict it when a text is complete. Producing it is a normal prediction like any other.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Token limit: you decided, in advance</div>
+    <p><code>max_tokens</code> caps the output. It protects cost and latency, but a response that hits it is unfinished: half a sentence, or half a JSON object that will not parse. Code that uses model output should check for this case first.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Stop sequence: you decided, by content</div>
+    <p>A string such as <code>"\n\n"</code> or <code>"END"</code> that ends generation when it appears. Useful for ending a list item, or for formats where the model would otherwise continue with a new section.</p></div></div>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>A classic production bug: a summariser works in testing, then on long documents the summaries suddenly end mid-word, or the JSON parser starts throwing errors. The cause is almost always <code>finish_reason == "length"</code>, never checked. Log the finish reason of every call, and treat "length" as a failure or a reason to retry with a higher limit.</p></div></div>
+</section>
+
+<section class="sec" id="kv">
+  <h2><span class="n">3</span>The KV cache in code</h2>
+  <p>The loop above calls the model on the whole sequence every step. For a transformer that is wasteful: lesson 2.3 showed that, because of the causal mask, the keys and values of earlier tokens never change. A <strong>KV cache</strong> stores them per layer, so each new step processes only the one new token. The script below builds a 4-block, 4-head transformer (random weights, like lesson 2.4) and generates with both methods.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">kv_cache.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> time
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+rng = np.random.default_rng(<span class="tk-n">0</span>)
+V, d, L, H, MAXLEN = <span class="tk-n">100</span>, <span class="tk-n">64</span>, <span class="tk-n">4</span>, <span class="tk-n">4</span>, <span class="tk-n">512</span>             <span class="tk-c"># vocabulary, width, blocks, heads, longest sequence</span>
+dk = d // H
+E = rng.normal(scale=<span class="tk-n">0.5</span>, size=(V, d))
+P = rng.normal(scale=<span class="tk-n">0.1</span>, size=(MAXLEN, d))         <span class="tk-c"># learned-style position table</span>
+blocks = [{k: rng.normal(scale=<span class="tk-n">0.1</span>, size=s) <span class="tk-k">for</span> k, s <span class="tk-k">in</span>
+           [(<span class="tk-s">"Wq"</span>, (d, d)), (<span class="tk-s">"Wk"</span>, (d, d)), (<span class="tk-s">"Wv"</span>, (d, d)), (<span class="tk-s">"Wo"</span>, (d, d)), (<span class="tk-s">"W1"</span>, (d, <span class="tk-n">4</span> * d)), (<span class="tk-s">"W2"</span>, (<span class="tk-n">4</span> * d, d))]}
+          <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(L)]
+W_out = rng.normal(scale=<span class="tk-n">0.5</span>, size=(d, V))
+
+
+<span class="tk-k">def</span> <span class="tk-f">norm</span>(x):
+    <span class="tk-k">return</span> x / np.sqrt((x ** <span class="tk-n">2</span>).mean(axis=-<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>) + <span class="tk-n">1e-5</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">softmax</span>(z):
+    e = np.exp(z - z.max(axis=-<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>))
+    <span class="tk-k">return</span> e / e.sum(axis=-<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">heads</span>(M):                                        <span class="tk-c"># (n, d) -&gt; (H, n, dk)</span>
+    <span class="tk-k">return</span> M.reshape(<span class="tk-f">len</span>(M), H, dk).transpose(<span class="tk-n">1</span>, <span class="tk-n">0</span>, <span class="tk-n">2</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">forward_full</span>(ids):
+    <span class="tk-s">"""No cache: run every position through every block, return the last position's logits."""</span>
+    n = <span class="tk-f">len</span>(ids)
+    x = E[ids] + P[:n]
+    <span class="tk-k">for</span> b <span class="tk-k">in</span> blocks:
+        h = norm(x)
+        Q, K, Vv = heads(h @ b[<span class="tk-s">"Wq"</span>]), heads(h @ b[<span class="tk-s">"Wk"</span>]), heads(h @ b[<span class="tk-s">"Wv"</span>])
+        s = Q @ K.transpose(<span class="tk-n">0</span>, <span class="tk-n">2</span>, <span class="tk-n">1</span>) / np.sqrt(dk)
+        s[:, np.triu(np.ones((n, n), dtype=bool), k=<span class="tk-n">1</span>)] = -np.inf
+        x = x + (softmax(s) @ Vv).transpose(<span class="tk-n">1</span>, <span class="tk-n">0</span>, <span class="tk-n">2</span>).reshape(n, d) @ b[<span class="tk-s">"Wo"</span>]
+        x = x + np.maximum(norm(x) @ b[<span class="tk-s">"W1"</span>], <span class="tk-n">0</span>) @ b[<span class="tk-s">"W2"</span>]
+    <span class="tk-k">return</span> norm(x[-<span class="tk-n">1</span>]) @ W_out
+
+
+<span class="tk-k">def</span> <span class="tk-f">forward_step</span>(token, pos, cache):
+    <span class="tk-s">"""With cache: run only the new token; reuse stored keys and values of earlier ones."""</span>
+    x = E[[token]] + P[pos]
+    <span class="tk-k">for</span> i, b <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(blocks):
+        h = norm(x)
+        q, k, v = heads(h @ b[<span class="tk-s">"Wq"</span>]), heads(h @ b[<span class="tk-s">"Wk"</span>]), heads(h @ b[<span class="tk-s">"Wv"</span>])
+        cache[i][<span class="tk-s">"K"</span>] = k <span class="tk-k">if</span> pos == <span class="tk-n">0</span> <span class="tk-k">else</span> np.concatenate([cache[i][<span class="tk-s">"K"</span>], k], axis=<span class="tk-n">1</span>)
+        cache[i][<span class="tk-s">"V"</span>] = v <span class="tk-k">if</span> pos == <span class="tk-n">0</span> <span class="tk-k">else</span> np.concatenate([cache[i][<span class="tk-s">"V"</span>], v], axis=<span class="tk-n">1</span>)
+        s = q @ cache[i][<span class="tk-s">"K"</span>].transpose(<span class="tk-n">0</span>, <span class="tk-n">2</span>, <span class="tk-n">1</span>) / np.sqrt(dk)   <span class="tk-c"># one query against all keys: no mask needed</span>
+        x = x + (softmax(s) @ cache[i][<span class="tk-s">"V"</span>]).transpose(<span class="tk-n">1</span>, <span class="tk-n">0</span>, <span class="tk-n">2</span>).reshape(<span class="tk-n">1</span>, d) @ b[<span class="tk-s">"Wo"</span>]
+        x = x + np.maximum(norm(x) @ b[<span class="tk-s">"W1"</span>], <span class="tk-n">0</span>) @ b[<span class="tk-s">"W2"</span>]
+    <span class="tk-k">return</span> norm(x[-<span class="tk-n">1</span>]) @ W_out
+
+
+<span class="tk-k">def</span> <span class="tk-f">generate</span>(prompt, n_new, use_cache):
+    ids = <span class="tk-f">list</span>(prompt)
+    cache = [{} <span class="tk-k">for</span> _ <span class="tk-k">in</span> blocks]
+    <span class="tk-k">if</span> use_cache:
+        <span class="tk-k">for</span> pos, t <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(ids):                <span class="tk-c"># prefill: put the prompt into the cache</span>
+            logits = forward_step(t, pos, cache)
+    <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(n_new):
+        <span class="tk-k">if</span> <span class="tk-k">not</span> use_cache:
+            logits = forward_full(np.array(ids))     <span class="tk-c"># recompute every position, every step</span>
+        nxt = <span class="tk-f">int</span>(logits.argmax())
+        ids.append(nxt)
+        <span class="tk-k">if</span> use_cache:
+            logits = forward_step(nxt, <span class="tk-f">len</span>(ids) - <span class="tk-n">1</span>, cache)   <span class="tk-c"># only the new token</span>
+    <span class="tk-k">return</span> ids
+
+
+prompt = [<span class="tk-n">5</span>, <span class="tk-n">17</span>, <span class="tk-n">42</span>, <span class="tk-n">8</span>]
+a = generate(prompt, <span class="tk-n">40</span>, use_cache=<span class="tk-k">False</span>)
+b = generate(prompt, <span class="tk-n">40</span>, use_cache=<span class="tk-k">True</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"same 40 tokens with and without the cache:"</span>, a == b)
+
+<span class="tk-k">for</span> n_new <span class="tk-k">in</span> (<span class="tk-n">100</span>, <span class="tk-n">200</span>, <span class="tk-n">400</span>):
+    t0 = time.perf_counter(); generate(prompt, n_new, use_cache=<span class="tk-k">False</span>); slow = time.perf_counter() - t0
+    t0 = time.perf_counter(); generate(prompt, n_new, use_cache=<span class="tk-k">True</span>); fast = time.perf_counter() - t0
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{n_new}<span class="tk-s"> new tokens:  no cache </span>{slow:<span class="tk-s">6.2f</span>}<span class="tk-s"> s   cache </span>{fast:<span class="tk-s">5.2f</span>}<span class="tk-s"> s   </span>{slow / fast:<span class="tk-s">4.1f</span>}<span class="tk-s">x faster</span><span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>same 40 tokens with and without the cache: True
+100 new tokens:  no cache   0.69 s   cache  0.03 s   26.1x faster
+200 new tokens:  no cache   2.32 s   cache  0.06 s   39.8x faster
+400 new tokens:  no cache  12.41 s   cache  0.13 s   94.4x faster</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 216" role="img" aria-label="Bar chart: generation time without a cache grows much faster than with a KV cache">
+      <text x="0" y="14" class="h">Seconds to generate, this run</text>
+      <rect x="400" y="4" width="14" height="14" rx="3" style="fill:var(--orange)"/><text x="420" y="15">no cache: recompute all</text>
+      <rect x="400" y="24" width="14" height="14" rx="3" style="fill:var(--accent)"/><text x="420" y="35">KV cache: new token only</text>
+      <text x="0" y="76" class="v">100 tokens</text>
+      <rect x="90" y="56" width="26.1" height="18" rx="4" class="box o"/>
+      <text x="122.1" y="70">0.69 s</text>
+      <rect x="90" y="78" width="2.0" height="18" rx="4" class="box a"/>
+      <text x="98" y="92">0.03 s</text>
+      <text x="0" y="128" class="v">200 tokens</text>
+      <rect x="90" y="108" width="87.9" height="18" rx="4" class="box o"/>
+      <text x="183.9" y="122">2.32 s</text>
+      <rect x="90" y="130" width="2.3" height="18" rx="4" class="box a"/>
+      <text x="98.3" y="144">0.06 s</text>
+      <text x="0" y="180" class="v">400 tokens</text>
+      <rect x="90" y="160" width="470.0" height="18" rx="4" class="box o"/>
+      <text x="566.0" y="174">12.41 s</text>
+      <rect x="90" y="182" width="4.9" height="18" rx="4" class="box a"/>
+      <text x="100.9" y="196">0.13 s</text>
+    </svg></div>
+    <figcaption>Timings from kv_cache.py on this machine (they vary from run to run). Without the cache, step t reprocesses all t positions, so total work grows with the square of the length; with it, every step does one position's work.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The tokens are identical.</strong> The cache is not an approximation: <code>True</code> means all 40 greedy tokens match exactly. It removes repeated work and nothing else.</li>
+    <li><strong>The speed-up grows with length.</strong> Without the cache, step <span class="im">t</span> runs all <span class="im">t</span> positions through every block, so generating <span class="im">n</span> tokens costs about <span class="im">n²/2</span> position-passes. With it, each step is one position-pass plus a read of the cache. Doubling the length roughly quadruples the uncached time but only doubles the cached time, and the timings above show the gap widening at every length.</li>
+    <li><strong>Prefill is visible in the code.</strong> <code>generate</code> first runs every prompt token through <code>forward_step</code> to fill the cache, then decodes. Real servers do the prefill in one parallel pass (like <code>forward_full</code>), which is why the first token takes longer than the rest (lesson 1.2).</li>
+    <li><strong>No mask is needed in <code>forward_step</code>.</strong> The cache only contains earlier tokens, so the one query cannot see the future anyway.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">The cost moves from compute to memory</div>
+    <p>The cache trades work for storage: 131,072 bytes per token for Llama 3 8B (lesson 2.3), so 16.8 GB for one 128,000-token conversation. On a server, the cache, not the model weights, is what usually limits how many conversations fit on a GPU at once. Grouped-query attention, quantised caches and paged memory management all exist to shrink or pack it.</p></div></div>
+</section>
+
+<section class="sec" id="speed">
+  <h2><span class="n">4</span>Why decoding is limited by memory</h2>
+  <p>Each decode step multiplies one new vector by every weight matrix in the model. That is very little arithmetic per weight: one multiply and one add. But the GPU must still <em>read</em> every weight from its memory for every step. Which takes longer? Work it out from the published specs of an NVIDIA H100:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">serving.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-c"># one decode step of an 8B model on one H100 GPU (published spec: 3.35 TB/s memory, 989 TFLOP/s in 16-bit)</span>
+params = <span class="tk-n">8.03e9</span>
+weight_bytes = params * <span class="tk-n">2</span>                            <span class="tk-c"># 16-bit weights</span>
+flops_per_token = <span class="tk-n">2</span> * params                         <span class="tk-c"># one multiply and one add per parameter</span>
+bandwidth, compute = <span class="tk-n">3.35e12</span>, <span class="tk-n">989e12</span>
+kv_bytes_per_token = <span class="tk-n">131_072</span>                         <span class="tk-c"># lesson 2.3: Llama 3 8B, 16-bit</span>
+
+read_time = weight_bytes / bandwidth
+math_time = flops_per_token / compute
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">read all weights once: </span>{read_time * <span class="tk-n">1000</span>:<span class="tk-s">.2f</span>}<span class="tk-s"> ms    do the maths for one token: </span>{math_time * <span class="tk-n">1000</span>:<span class="tk-s">.3f</span>}<span class="tk-s"> ms</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">memory is the limit by a factor of </span>{read_time / math_time:<span class="tk-s">.0f</span>}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">best case for one user: </span>{<span class="tk-n">1</span> / read_time:<span class="tk-s">.0f</span>}<span class="tk-s"> tokens per second</span><span class="tk-s">"</span>)
+
+<span class="tk-f">print</span>(<span class="tk-s">"users  context  memory GB  step ms  tokens/s per user  tokens/s total"</span>)
+<span class="tk-k">for</span> users, ctx <span class="tk-k">in</span> [(<span class="tk-n">1</span>, <span class="tk-n">2000</span>), (<span class="tk-n">8</span>, <span class="tk-n">2000</span>), (<span class="tk-n">32</span>, <span class="tk-n">2000</span>), (<span class="tk-n">64</span>, <span class="tk-n">2000</span>), (<span class="tk-n">8</span>, <span class="tk-n">32000</span>)]:
+    bytes_read = weight_bytes + users * ctx * kv_bytes_per_token   <span class="tk-c"># weights once, plus every user's cache</span>
+    step = <span class="tk-f">max</span>(bytes_read / bandwidth, users * math_time)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{users:<span class="tk-s">5d</span>}<span class="tk-s">  </span>{ctx:<span class="tk-s">7,</span>}<span class="tk-s">  </span>{bytes_read / <span class="tk-n">1e9</span>:<span class="tk-s">9.1f</span>}<span class="tk-s">  </span>{step * <span class="tk-n">1000</span>:<span class="tk-s">7.2f</span>}<span class="tk-s">  </span>{<span class="tk-n">1</span> / step:<span class="tk-s">17.0f</span>}<span class="tk-s">  </span>{users / step:<span class="tk-s">14,.0f</span>}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>read all weights once: 4.79 ms    do the maths for one token: 0.016 ms
+memory is the limit by a factor of 295
+best case for one user: 209 tokens per second
+users  context  memory GB  step ms  tokens/s per user  tokens/s total
+    1    2,000       16.3     4.87                205             205
+    8    2,000       18.2     5.42                185           1,476
+   32    2,000       24.4     7.30                137           4,385
+   64    2,000       32.8     9.80                102           6,529
+    8   32,000       49.6    14.81                 68             540</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 134" role="img" aria-label="Horizontal bars: reading the weights takes 4.79 milliseconds, the arithmetic 0.016">
+      <text x="0" y="14" class="h">One decode step, 8B model, one H100 (from serving.py)</text>
+      <text x="102" y="51.0" style="text-anchor:end">read weights</text>
+      <rect x="110" y="34" width="479.0" height="26" rx="5" class="box o"/>
+      <text x="595.0" y="51.0" class="v">4.79 ms</text>
+      <text x="102" y="85.0" style="text-anchor:end">do the maths</text>
+      <rect x="110" y="68" width="1.6" height="26" rx="5" class="box a"/>
+      <text x="117.6" y="85.0" class="v">0.016 ms</text>
+      <text x="0" y="122">The arithmetic for one token is about 295 times faster than reading the weights it needs.</text>
+    </svg></div>
+    <figcaption>Every generated token needs every weight once. At 2 bytes each, reading 16 GB takes 4.79 ms at 3.35 TB/s; the maths takes 0.016 ms. Decoding one user at a time leaves the GPU mostly waiting.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Reading 16 GB of weights takes 4.79 ms; the maths takes 0.016 ms.</strong> The GPU spends about 99.7% of each step waiting for memory. Decoding is <strong>memory-bandwidth bound</strong>.</li>
+    <li><strong>That sets a speed limit for one user:</strong> about 209 tokens per second for an 8B model on this GPU, however fast its arithmetic is. A 70B model reads about 9 times as much and is about 9 times slower per user.</li>
+    <li><strong>Batching is almost free.</strong> If 64 users each need one token, the weights are read once and used 64 times. The step grows from 4.87 ms to 9.80 ms (because each user's cache must be read too), but total output rises from 205 to 6,529 tokens per second.</li>
+    <li><strong>Long contexts eat the gain.</strong> 8 users with 32,000-token contexts read 49.6 GB per step: their caches outweigh the model, and total throughput falls to 540 tokens per second.</li>
+    <li><strong>Prefill is the opposite.</strong> It processes thousands of prompt tokens per read of the weights, so it is limited by arithmetic and runs far faster per token. This is the hardware reason why providers price input tokens lower than output tokens.</li>
+  </ul>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 270" role="img" aria-label="Bar chart of per-user and total tokens per second for different batch sizes and context lengths">
+      <text x="0" y="14" class="h">Tokens per second (from serving.py)</text>
+      <rect x="380" y="4" width="14" height="14" rx="3" style="fill:var(--accent)"/><text x="400" y="15">per user</text>
+      <rect x="380" y="24" width="14" height="14" rx="3" style="fill:var(--accent2)"/><text x="400" y="35">whole GPU, all users</text>
+      <text x="0" y="60" class="v" style="font-size:11.5px">1 user, 2,000 tokens each</text>
+      <rect x="190" y="44" width="11.9" height="16" rx="4" class="box a"/><text x="207.9" y="57" style="font-size:11px">205</text>
+      <rect x="190" y="63" width="11.9" height="16" rx="4" class="box b"/><text x="207.9" y="76" style="font-size:11px">205</text>
+      <text x="0" y="104" class="v" style="font-size:11.5px">8 users, 2,000 tokens each</text>
+      <rect x="190" y="88" width="10.8" height="16" rx="4" class="box a"/><text x="206.8" y="101" style="font-size:11px">185</text>
+      <rect x="190" y="107" width="85.9" height="16" rx="4" class="box b"/><text x="281.9" y="120" style="font-size:11px">1,476</text>
+      <text x="0" y="148" class="v" style="font-size:11.5px">32 users, 2,000 tokens each</text>
+      <rect x="190" y="132" width="8.0" height="16" rx="4" class="box a"/><text x="204.0" y="145" style="font-size:11px">137</text>
+      <rect x="190" y="151" width="255.2" height="16" rx="4" class="box b"/><text x="451.2" y="164" style="font-size:11px">4,385</text>
+      <text x="0" y="192" class="v" style="font-size:11.5px">64 users, 2,000 tokens each</text>
+      <rect x="190" y="176" width="5.9" height="16" rx="4" class="box a"/><text x="201.9" y="189" style="font-size:11px">102</text>
+      <rect x="190" y="195" width="380.0" height="16" rx="4" class="box b"/><text x="576.0" y="208" style="font-size:11px">6,529</text>
+      <text x="0" y="236" class="v" style="font-size:11.5px">8 users, 32,000 tokens each</text>
+      <rect x="190" y="220" width="4.0" height="16" rx="4" class="box a"/><text x="200.0" y="233" style="font-size:11px">68</text>
+      <rect x="190" y="239" width="31.4" height="16" rx="4" class="box b"/><text x="227.4" y="252" style="font-size:11px">540</text>
+    </svg></div>
+    <figcaption>Batching shares one read of the weights between many users. Total throughput rises 32 times from 1 to 64 users while each user slows only by half. Long contexts undo it: each user's KV cache must be read every step too.</figcaption>
+  </figure>
+  <h3>The three numbers that describe speed</h3>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Time to first token (TTFT)</div>
+    <p>Queueing plus prefill. Grows with prompt length. It is what a user feels as "is it thinking?".</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Time per output token (TPOT), or its inverse, tokens per second</div>
+    <p>One decode step. Grows with model size, batch load and context length.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Throughput</div>
+    <p>Total tokens per second across all users. What a provider optimises, sometimes at the expense of your TPOT.</p></div></div>
+  <div class="math">total time ≈ TTFT + output tokens × TPOT<span class="cap">for example 0.4 s + 300 tokens × 0.02 s = 6.4 s: the output length dominates</span></div>
+  <div class="callout c-extra"><div class="ci">+</div><div><div class="ct">Extra · continuous batching and paged KV memory</div>
+    <p>Simple batching waits for a whole batch to finish, so short answers sit idle while long ones complete. <strong>Continuous batching</strong> (Yu et al., 2022, "Orca") adds and removes requests at every step instead. <strong>PagedAttention</strong> (Kwon et al., 2023, the vLLM server) stores each request's KV cache in small fixed-size blocks, like an operating system's memory pages, so caches of different lengths pack tightly without wasted reserved space. Together they multiply the throughput of open-model servers, and they are why tools like vLLM are the default way to serve open-weight models.</p></div></div>
+</section>
+
+<section class="sec" id="streaming">
+  <h2><span class="n">5</span>Streaming</h2>
+  <p>Since tokens are produced one at a time, an API can send each one as soon as it exists instead of waiting for the full answer. This is <strong>streaming</strong>: the response arrives as a series of small chunks over one open connection (usually as "server-sent events", covered in Stage 3). It does not make generation faster; it makes the wait visible, so a 6-second answer starts appearing after half a second.</p>
+  <p>Streaming moves some of the loop's work into your code. Lesson 2.1 warned that one character can be split across tokens. Stop sequences have the same problem: they can be split across chunks.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">streaming.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">def</span> <span class="tk-f">stream_with_stop</span>(pieces, stop):
+    <span class="tk-s">"""Yield text as it arrives, but never show anything that might turn out to be the stop sequence."""</span>
+    text, shown = <span class="tk-s">""</span>, <span class="tk-n">0</span>
+    <span class="tk-k">for</span> piece <span class="tk-k">in</span> pieces:
+        text += piece
+        hit = text.find(stop)
+        <span class="tk-k">if</span> hit != -<span class="tk-n">1</span>:
+            <span class="tk-k">if</span> hit &gt; shown:
+                <span class="tk-k">yield</span> text[shown:hit]                <span class="tk-c"># flush up to the stop sequence, then end</span>
+            <span class="tk-k">return</span>
+        <span class="tk-c"># hold back the longest tail that could still be the start of the stop sequence</span>
+        keep = <span class="tk-f">max</span>((k <span class="tk-k">for</span> k <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">1</span>, <span class="tk-f">len</span>(stop)) <span class="tk-k">if</span> text.endswith(stop[:k])), default=<span class="tk-n">0</span>)
+        safe = <span class="tk-f">len</span>(text) - keep
+        <span class="tk-k">if</span> safe &gt; shown:
+            <span class="tk-k">yield</span> text[shown:safe]
+            shown = safe
+    <span class="tk-k">if</span> <span class="tk-f">len</span>(text) &gt; shown:
+        <span class="tk-k">yield</span> text[shown:]
+
+
+<span class="tk-c"># the model's output arrives in token-sized pieces; the stop sequence "END" is split over two of them</span>
+pieces = [<span class="tk-s">"Total"</span>, <span class="tk-s">": 42"</span>, <span class="tk-s">" units"</span>, <span class="tk-s">". E"</span>, <span class="tk-s">"ND"</span>, <span class="tk-s">" ignored text"</span>]
+<span class="tk-f">print</span>(<span class="tk-s">"pieces from the model:"</span>, pieces)
+<span class="tk-f">print</span>(<span class="tk-s">"naive check per piece finds 'END'?"</span>, <span class="tk-f">any</span>(<span class="tk-s">"END"</span> <span class="tk-k">in</span> p <span class="tk-k">for</span> p <span class="tk-k">in</span> pieces))
+<span class="tk-f">print</span>(<span class="tk-s">"shown to the user, chunk by chunk:"</span>, <span class="tk-f">list</span>(stream_with_stop(pieces, <span class="tk-s">"END"</span>)))
+<span class="tk-f">print</span>(<span class="tk-s">"final text:"</span>, repr(<span class="tk-s">""</span>.join(stream_with_stop(pieces, <span class="tk-s">"END"</span>))))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>pieces from the model: ['Total', ': 42', ' units', '. E', 'ND', ' ignored text']
+naive check per piece finds 'END'? False
+shown to the user, chunk by chunk: ['Total', ': 42', ' units', '. ']
+final text: 'Total: 42 units. '</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 160" role="img" aria-label="Streamed pieces: shown, held back, stop sequence and dropped text">
+      <text x="0" y="14" class="h">Pieces as they arrive from the model</text>
+      <rect x="0" y="26" width="60" height="32" rx="9" class="box a"/><text x="30.0" y="46.0" class="tk w">Total</text>
+      <rect x="68" y="26" width="52" height="32" rx="9" class="box a"/><text x="94.0" y="46.0" class="tk w">:·42</text>
+      <rect x="128" y="26" width="68" height="32" rx="9" class="box a"/><text x="162.0" y="46.0" class="tk w">·units</text>
+      <rect x="204" y="26" width="44" height="32" rx="9" class="box o"/><text x="226.0" y="46.0" class="tk w">.·E</text>
+      <rect x="256" y="26" width="36" height="32" rx="9" class="box r"/><text x="274.0" y="46.0" class="tk w">ND</text>
+      <rect x="300" y="26" width="124" height="32" rx="9" class="box "/><text x="362.0" y="46.0" class="tk v">·ignored·text</text>
+      <text x="0" y="86">Blue: shown at once. Orange: ". " is shown but "E" is held back, as it could start "END".</text>
+      <text x="0" y="104">Red: "ND" completes "END", so the held "E" is dropped and the stream ends.</text>
+      <text x="0" y="122">Grey: arrives after the stop and is never shown.</text>
+      <text x="0" y="148" class="v">User sees: "Total: 42 units. "</text>
+    </svg></div>
+    <figcaption>Why stop sequences need care when streaming: the stop text can be split across pieces, so a per-piece check misses it (streaming.py prints False). Hold back any tail that could still become the stop text.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>A per-chunk check misses the stop text</strong> (<code>False</code>), because "END" arrives as ". E" and "ND".</li>
+    <li><strong>The fix is to hold back a little.</strong> After ". E" the function shows ". " but keeps "E", since it could be the start of "END". When "ND" arrives the match is complete, the held text is dropped and the stream ends.</li>
+    <li><strong>The user sees "Total: 42 units. "</strong>: everything before the stop sequence, never the stop sequence itself, and nothing after it.</li>
+  </ul>
+  <p>Provider-side stop sequences handle this for you. The pattern matters when you implement your own checks on a stream: hiding a secret or a marker, cutting at a delimiter, or checking for unsafe content before showing it.</p>
+</section>
+
+<section class="sec" id="speculative">
+  <h2><span class="n">6</span>Speculative decoding: guessing ahead</h2>
+  <p>Section 4 showed that a big model reads all its weights for every step, and that checking many tokens costs almost the same as checking one (like prefill). <strong>Speculative decoding</strong> (Leviathan et al., 2023, and Chen et al., 2023) exploits this. A small, fast draft model writes <span class="im">k</span> tokens ahead. The big model then scores all <span class="im">k</span> in a single pass, keeps the guesses it agrees with up to the first disagreement, and adds one token of its own.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 190" role="img" aria-label="Speculative decoding: draft tokens accepted, rejected and discarded, plus one token from the big model">
+      <defs><marker id="a25g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <text x="0" y="14" class="h">One round of speculative decoding (k = 4)</text>
+      <text x="0" y="50" class="v">draft model</text>
+      <text x="0" y="104" class="v">big model</text>
+      <rect x="110" y="30" width="70" height="32" rx="9" class="box a"/><text x="145.0" y="50.0" class="mid w">the</text>
+      <rect x="110" y="84" width="70" height="32" rx="9" class="box g"/><text x="145.0" y="104.0" class="mid w">accepted</text>
+      <rect x="190" y="30" width="70" height="32" rx="9" class="box a"/><text x="225.0" y="50.0" class="mid w">bus</text>
+      <rect x="190" y="84" width="70" height="32" rx="9" class="box g"/><text x="225.0" y="104.0" class="mid w">accepted</text>
+      <rect x="270" y="30" width="70" height="32" rx="9" class="box a"/><text x="305.0" y="50.0" class="mid w">was</text>
+      <rect x="270" y="84" width="70" height="32" rx="9" class="box r"/><text x="305.0" y="104.0" class="mid w">rejected</text>
+      <rect x="350" y="30" width="70" height="32" rx="9" class="box a"/><text x="385.0" y="50.0" class="mid w">late</text>
+      <rect x="350" y="84" width="70" height="32" rx="9" class="box "/><text x="385.0" y="104.0" class="mid v">discarded</text>
+      <rect x="450" y="84" width="90" height="32" rx="9" class="box b"/><text x="495.0" y="104.0" class="mid w">"stopped"</text>
+      <text x="495" y="132" style="text-anchor:middle;font-size:11px">its own token</text>
+      <path d="M420 46 L 444 46" class="arr " marker-end="url(#a25g)"/>
+      <text x="560" y="50" style="text-anchor:middle;font-size:11px">proposed fast,</text>
+      <text x="560" y="64" style="text-anchor:middle;font-size:11px">one at a time</text>
+      <text x="0" y="162">One big-model pass gives "the bus stopped": 3 tokens instead of 1, and exactly the text</text>
+      <text x="0" y="178">the big model would have written alone. At 70% acceptance and k = 4: 2.77 tokens per pass.</text>
+    </svg></div>
+    <figcaption>A small draft model guesses ahead; the big model scores all guesses in one parallel pass (like prefill), keeps the agreeing prefix and adds one token of its own.</figcaption>
+  </figure>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">speculative.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-c"># speculative decoding: a small draft model guesses k tokens, the big model checks them all in one pass.</span>
+<span class="tk-c"># if each guess is accepted with probability a, the expected tokens per big-model pass is</span>
+<span class="tk-c">#   (1 - a ** (k + 1)) / (1 - a)            (Leviathan et al., 2023)</span>
+<span class="tk-k">for</span> a <span class="tk-k">in</span> (<span class="tk-n">0.5</span>, <span class="tk-n">0.7</span>, <span class="tk-n">0.9</span>):
+    row = <span class="tk-s">"  "</span>.join(<span class="tk-s">f"</span><span class="tk-s">k=</span>{k}<span class="tk-s">: </span>{(<span class="tk-n">1</span> - a ** (k + <span class="tk-n">1</span>)) / (<span class="tk-n">1</span> - a):<span class="tk-s">.2f</span>}<span class="tk-s">"</span> <span class="tk-k">for</span> k <span class="tk-k">in</span> (<span class="tk-n">2</span>, <span class="tk-n">4</span>, <span class="tk-n">8</span>))
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">acceptance </span>{a:<span class="tk-s">.1f</span>}<span class="tk-s">   tokens per big pass   </span>{row}<span class="tk-s">"</span>)
+
+<span class="tk-c"># check the formula by simulation</span>
+rng = np.random.default_rng(<span class="tk-n">0</span>)
+a, k, passes = <span class="tk-n">0.7</span>, <span class="tk-n">4</span>, <span class="tk-n">100_000</span>
+accepted = rng.random((passes, k)) &lt; a
+first_reject = np.where(accepted.all(axis=<span class="tk-n">1</span>), k, accepted.argmin(axis=<span class="tk-n">1</span>))
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">simulated, a=0.7 k=4: </span>{(first_reject + <span class="tk-n">1</span>).mean():<span class="tk-s">.2f</span>}<span class="tk-s"> tokens per pass</span><span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>acceptance 0.5   tokens per big pass   k=2: 1.75  k=4: 1.94  k=8: 2.00
+acceptance 0.7   tokens per big pass   k=2: 2.19  k=4: 2.77  k=8: 3.20
+acceptance 0.9   tokens per big pass   k=2: 2.71  k=4: 4.10  k=8: 6.13
+simulated, a=0.7 k=4: 2.77 tokens per pass</pre></div></div>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>More tokens per big-model pass when guesses are good.</strong> With 70% of guesses accepted and k = 4, each pass yields 2.77 tokens on average, and the simulation agrees with the formula (2.77).</li>
+    <li><strong>Diminishing returns from a longer draft.</strong> At 50% acceptance, k = 8 gives 2.00 against 1.94 for k = 4: later guesses are rarely reached, because one rejection discards the rest.</li>
+    <li><strong>The output is unchanged.</strong> With the acceptance rule from the papers, the text has exactly the distribution the big model alone would produce. It is a pure speed technique, used by most large providers and servers.</li>
+  </ul>
+</section>
+
+<section class="sec" id="apps">
+  <h2><span class="n">7</span>What this means for applications</h2>
+  <ul>
+    <li><strong>Output length is your main latency lever.</strong> Total time is roughly TTFT plus output tokens times TPOT. Asking for a 50-word answer instead of a 500-word one cuts the wait almost tenfold; trimming the prompt only reduces TTFT.</li>
+    <li><strong>Set <code>max_tokens</code> deliberately and check the finish reason.</strong> Treat "length" as incomplete output.</li>
+    <li><strong>Stream anything a person reads.</strong> It changes how long the same answer feels, not how long it takes.</li>
+    <li><strong>Long contexts cost more than their token price suggests.</strong> They fill the KV cache, lower the server's batch size and slow every token of the answer.</li>
+    <li><strong>Self-hosting is a throughput problem.</strong> One user at a time wastes almost all of a GPU; a server with continuous batching (vLLM and similar) is what makes open models economical.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">What does "autoregressive" mean, in one sentence?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Each generated token is appended to the input and the model is run again, so every output depends on the model's own earlier outputs.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">An extraction job returns JSON that sometimes fails to parse, only for long documents. What do you check first?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The finish reason. Long inputs often produce longer outputs, and if the response hit max_tokens the JSON is simply cut off. Raise the limit, ask for a more compact format, or retry on "length".</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Why does the KV cache give exactly the same tokens as recomputing everything?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Because of the causal mask, an earlier token's keys and values depend only on tokens up to that position, so they are the same no matter how many tokens follow. Storing them and reusing them computes the identical result (kv_cache.py printed True).</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">A 70B model in 16-bit runs on hardware with 3.35 TB/s of memory bandwidth. Roughly what is the best possible speed for one user?</span><span class="chev"></span></summary>
+    <div class="ans"><p>70 billion × 2 bytes = 140 GB per step; 140 GB / 3.35 TB/s ≈ 42 ms, so at most about 24 tokens per second. (In reality a 70B model is split across several GPUs, whose bandwidths add up, so served speeds are higher.)</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q5</span><span class="q">Why can a provider serve 64 users on one GPU almost as fast as one user?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Decoding is limited by reading the weights, not by the maths. In a batch the weights are read once per step and used for every user, so the extra cost is mostly each user's KV cache (serving.py: 4.87 ms for 1 user, 9.80 ms for 64).</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q6</span><span class="q">Interview question: "How would you reduce the latency of an LLM feature that takes 8 seconds?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Measure TTFT and output length first. If output dominates (it usually does): ask for shorter answers, use structured output, or a smaller or faster model; stream so the user sees progress. If TTFT dominates: trim the prompt and use prompt caching for the stable prefix. On self-hosted models, add batching and speculative decoding.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Generation is a plain loop around the model: predict, pick, check whether to stop, append. Its cost and behaviour follow from running the whole model once per output token.</p>
+  <ul>
+    <li>The loop stops on the end token, the token limit or a stop sequence; always check which.</li>
+    <li>The KV cache gives identical output while removing repeated work, and moves the cost into memory.</li>
+    <li>Decoding is memory-bound: every token reads every weight, which sets a per-user speed limit and makes batching nearly free.</li>
+    <li>Total time ≈ TTFT + output tokens × TPOT, so output length is the main latency lever.</li>
+    <li>Streaming shows tokens as they come; stop checks on a stream must handle text split across chunks.</li>
+    <li>Speculative decoding lets a draft model guess ahead without changing the output.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>pretraining</strong>. Where the model's weights come from: the data, the training run in NumPy at small scale, and the compute behind the real ones.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

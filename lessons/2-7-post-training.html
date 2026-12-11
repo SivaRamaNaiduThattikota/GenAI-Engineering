@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>2.7 · Post-training</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l2-7" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 2 · How LLMs work</span></div>
+  <h1>2.7 Post-training</h1>
+  <p>A base model completes text; an assistant answers, follows instructions and declines some requests. The difference is post-training: a few further training stages on much smaller, carefully made datasets. This lesson works through each stage with real code: loss masking, fine-tuning and forgetting, a reward model and how it gets gamed, DPO computed by hand, and reinforcement learning on answers a program can check.</p>
+  <div class="chips"><span class="chip">~50 min</span><span class="chip">Stage 2</span><span class="chip">5 real runs</span><span class="chip">Python + NumPy</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="why">
+  <h2><span class="n">1</span>From text completer to assistant</h2>
+  <p>Lesson 1.4 listed the stages; this lesson opens them up. The key idea: post-training changes <strong>behaviour</strong> far more than <strong>knowledge</strong>. It uses a tiny fraction of pretraining's compute (thousands to millions of examples instead of trillions of tokens) and mostly teaches the model which of the many continuations it already knows to produce.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 232" role="img" aria-label="One prompt answered by a base model, after SFT, after preference tuning and after RL">
+      <defs><marker id="a27a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <text x="0" y="14" class="h">Prompt: "What is the capital of France?"</text>
+      <rect x="0" y="30" width="170" height="40" rx="9" class="box "/><text x="85.0" y="46.5" class="mid v">base model</text><text x="85.0" y="61.5" class="mid v">pretraining</text>
+      <rect x="184" y="30" width="456" height="40" rx="9" class="box"/><text x="196" y="55" class="v" style="font-size:12px">What is the capital of Germany? What is the capital of Italy? …</text>
+      <rect x="0" y="80" width="170" height="40" rx="9" class="box a"/><text x="85.0" y="96.5" class="mid w">after SFT</text><text x="85.0" y="111.5" class="mid w">example answers</text>
+      <rect x="184" y="80" width="456" height="40" rx="9" class="box"/><text x="196" y="105" class="v" style="font-size:12px">The capital of France is Paris. Paris is also the largest city …</text>
+      <path d="M85 70 L 85 78" class="arr " marker-end="url(#a27a)"/>
+      <rect x="0" y="130" width="170" height="40" rx="9" class="box b"/><text x="85.0" y="146.5" class="mid w">after preference tuning</text><text x="85.0" y="161.5" class="mid w">which answer is better</text>
+      <rect x="184" y="130" width="456" height="40" rx="9" class="box"/><text x="196" y="155" class="v" style="font-size:12px">Paris.</text>
+      <path d="M85 120 L 85 128" class="arr " marker-end="url(#a27a)"/>
+      <rect x="0" y="180" width="170" height="40" rx="9" class="box p"/><text x="85.0" y="196.5" class="mid w">after RL on checkable tasks</text><text x="85.0" y="211.5" class="mid w">right or wrong, by code</text>
+      <rect x="184" y="180" width="456" height="40" rx="9" class="box"/><text x="196" y="205" class="v" style="font-size:12px">(for maths and code: works step by step, then answers)</text>
+      <path d="M85 170 L 85 178" class="arr " marker-end="url(#a27a)"/>
+    </svg></div>
+    <figcaption>What each post-training stage changes, shown on one prompt. The outputs are illustrative. The base model continues the text like a quiz page; SFT teaches it to answer; preference tuning shapes how; RL improves tasks that can be checked.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Post-training</strong> is all training after pretraining that turns a base model into a usable model: <strong>supervised fine-tuning</strong> (SFT) on example conversations, <strong>preference tuning</strong> on comparisons of answers (RLHF or DPO), and increasingly <strong>reinforcement learning with verifiable rewards</strong> on tasks whose answers can be checked automatically.</p></div></div>
+</section>
+
+<section class="sec" id="sft">
+  <h2><span class="n">2</span>Supervised fine-tuning: learning to answer</h2>
+  <p>SFT is pretraining's loop on different data: tens of thousands to a few million example conversations, each a prompt and a good response, written or checked by people (and, more and more, generated by stronger models and filtered). Each example is rendered with the model's <strong>chat template</strong> (lesson 2.1): special tokens that mark who is speaking.</p>
+  <p>One detail matters: the model should learn to write the <em>replies</em>, not the questions. So the loss is computed only on the assistant's tokens. This is <strong>loss masking</strong>. In PyTorch it is done by setting the label of every other position to −100, which the cross-entropy function skips.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">sft_mask.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-c"># one SFT example, already rendered with a chat template and split into tokens (whitespace split for clarity)</span>
+example = (<span class="tk-s">"&lt;|system|&gt; You are a concise assistant. &lt;|end|&gt; "</span>
+           <span class="tk-s">"&lt;|user|&gt; What is the capital of France? &lt;|end|&gt; "</span>
+           <span class="tk-s">"&lt;|assistant|&gt; Paris. &lt;|end|&gt;"</span>).split()
+
+IGNORE = -<span class="tk-n">100</span>                                        <span class="tk-c"># the label value PyTorch's cross-entropy skips</span>
+
+inputs = example[:-<span class="tk-n">1</span>]                                <span class="tk-c"># the model reads every token but the last</span>
+targets = example[<span class="tk-n">1</span>:]                                <span class="tk-c"># and predicts the one after each</span>
+in_reply, labels = <span class="tk-k">False</span>, []
+<span class="tk-k">for</span> x, t <span class="tk-k">in</span> <span class="tk-f">zip</span>(inputs, targets):
+    <span class="tk-k">if</span> x == <span class="tk-s">"&lt;|assistant|&gt;"</span>:
+        in_reply = <span class="tk-k">True</span>                              <span class="tk-c"># from here on, the targets are the assistant's words</span>
+    labels.append(t <span class="tk-k">if</span> in_reply <span class="tk-k">else</span> IGNORE)         <span class="tk-c"># everything before it is context only</span>
+<span class="tk-k">for</span> i, (x, t, l) <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(<span class="tk-f">zip</span>(inputs, targets, labels)):
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{i:<span class="tk-s">2d</span>}<span class="tk-s">  reads </span>{x:<span class="tk-s">16s</span>}<span class="tk-s"> predicts </span>{t:<span class="tk-s">10s</span>}<span class="tk-s"> </span>{<span class="tk-s">'TRAINED'</span> <span class="tk-k">if</span> l != IGNORE <span class="tk-k">else</span> <span class="tk-s">'ignored'</span>}<span class="tk-s">"</span>)
+counted = <span class="tk-f">sum</span>(l != IGNORE <span class="tk-k">for</span> l <span class="tk-k">in</span> labels)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{counted}<span class="tk-s"> of </span>{<span class="tk-f">len</span>(labels)}<span class="tk-s"> positions count towards the loss</span><span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre> 0  reads &lt;|system|&gt;       predicts You        ignored
+ 1  reads You              predicts are        ignored
+ 2  reads are              predicts a          ignored
+ 3  reads a                predicts concise    ignored
+ 4  reads concise          predicts assistant. ignored
+ 5  reads assistant.       predicts &lt;|end|&gt;    ignored
+ 6  reads &lt;|end|&gt;          predicts &lt;|user|&gt;   ignored
+ 7  reads &lt;|user|&gt;         predicts What       ignored
+ 8  reads What             predicts is         ignored
+ 9  reads is               predicts the        ignored
+10  reads the              predicts capital    ignored
+11  reads capital          predicts of         ignored
+12  reads of               predicts France?    ignored
+13  reads France?          predicts &lt;|end|&gt;    ignored
+14  reads &lt;|end|&gt;          predicts &lt;|assistant|&gt; ignored
+15  reads &lt;|assistant|&gt;    predicts Paris.     TRAINED
+16  reads Paris.           predicts &lt;|end|&gt;    TRAINED
+2 of 17 positions count towards the loss</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 158" role="img" aria-label="Chat-template tokens of one example: system and user tokens grey, assistant reply blue">
+      <text x="0" y="14" class="h">Which next-token predictions are trained (sft_mask.py)</text>
+      <rect x="0" y="30" width="86.0" height="30" rx="9" class="box "/><text x="43.0" y="34.0" class="tk v">&lt;</text><text x="43.0" y="49.0" class="tk v">system</text><text x="43.0" y="64.0" class="tk v">&gt;</text>
+      <rect x="92.0" y="30" width="35.6" height="30" rx="9" class="box "/><text x="109.8" y="49.0" class="tk v">You</text>
+      <rect x="133.6" y="30" width="35.6" height="30" rx="9" class="box "/><text x="151.4" y="49.0" class="tk v">are</text>
+      <rect x="175.2" y="30" width="21.2" height="30" rx="9" class="box "/><text x="185.79999999999998" y="49.0" class="tk v">a</text>
+      <rect x="202.4" y="30" width="64.4" height="30" rx="9" class="box "/><text x="234.60000000000002" y="49.0" class="tk v">concise</text>
+      <rect x="272.8" y="30" width="86.0" height="30" rx="9" class="box "/><text x="315.8" y="49.0" class="tk v">assistant.</text>
+      <rect x="364.8" y="30" width="64.4" height="30" rx="9" class="box "/><text x="397.0" y="34.0" class="tk v">&lt;</text><text x="397.0" y="49.0" class="tk v">end</text><text x="397.0" y="64.0" class="tk v">&gt;</text>
+      <rect x="435.2" y="30" width="71.6" height="30" rx="9" class="box "/><text x="471.0" y="34.0" class="tk v">&lt;</text><text x="471.0" y="49.0" class="tk v">user</text><text x="471.0" y="64.0" class="tk v">&gt;</text>
+      <rect x="512.8" y="30" width="42.8" height="30" rx="9" class="box "/><text x="534.1999999999999" y="49.0" class="tk v">What</text>
+      <rect x="561.6" y="30" width="28.4" height="30" rx="9" class="box "/><text x="575.8000000000001" y="49.0" class="tk v">is</text>
+      <rect x="596.0" y="30" width="35.6" height="30" rx="9" class="box "/><text x="613.8" y="49.0" class="tk v">the</text>
+      <rect x="0" y="70" width="64.4" height="30" rx="9" class="box "/><text x="32.2" y="89.0" class="tk v">capital</text>
+      <rect x="70.4" y="70" width="28.4" height="30" rx="9" class="box "/><text x="84.60000000000001" y="89.0" class="tk v">of</text>
+      <rect x="104.8" y="70" width="64.4" height="30" rx="9" class="box "/><text x="137.0" y="89.0" class="tk v">France?</text>
+      <rect x="175.2" y="70" width="64.4" height="30" rx="9" class="box "/><text x="207.39999999999998" y="74.0" class="tk v">&lt;</text><text x="207.39999999999998" y="89.0" class="tk v">end</text><text x="207.39999999999998" y="104.0" class="tk v">&gt;</text>
+      <rect x="245.6" y="70" width="107.6" height="30" rx="9" class="box "/><text x="299.4" y="74.0" class="tk v">&lt;</text><text x="299.4" y="89.0" class="tk v">assistant</text><text x="299.4" y="104.0" class="tk v">&gt;</text>
+      <rect x="359.2" y="70" width="57.2" height="30" rx="9" class="box a"/><text x="387.8" y="89.0" class="tk w">Paris.</text>
+      <rect x="422.4" y="70" width="64.4" height="30" rx="9" class="box a"/><text x="454.59999999999997" y="74.0" class="tk w">&lt;</text><text x="454.59999999999997" y="89.0" class="tk w">end</text><text x="454.59999999999997" y="104.0" class="tk w">&gt;</text>
+      <text x="0" y="128">Grey: read as context only. Blue: the targets the loss is computed on, the reply and its end.</text>
+      <text x="0" y="146">The model is never trained to write the system prompt or the user's question.</text>
+    </svg></div>
+    <figcaption>Loss masking in supervised fine-tuning. The whole conversation goes in, but only the assistant's tokens count: 2 of 17 predictions here.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Inputs and targets are shifted by one,</strong> as in pretraining: position 15 reads <code>&lt;|assistant|&gt;</code> and must predict "Paris.".</li>
+    <li><strong>Only 2 of 17 positions are trained:</strong> "Paris." and the final <code>&lt;|end|&gt;</code>. Learning the end marker is what teaches the model to stop after its turn (lesson 2.5, finish reason "stop").</li>
+    <li><strong>The system prompt and the question are context only.</strong> The model learns how to respond to them, never to produce them.</li>
+  </ul>
+  <h3>Fine-tuning changes everything a little</h3>
+  <p>Fine-tuning updates the same weights that hold everything else the model learned. To see what that means, take the next-word model from lesson 2.5 (trained on the 29 sentences, where "very" was followed by "lazy" and "loyal" equally) and fine-tune it on two new sentences that say the cat is very loyal:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">finetune.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">import</span> tiny_model <span class="tk-k">as</span> tm                              <span class="tk-c"># the trained next-word model from lesson 2.5</span>
+<span class="tk-k">from</span> tiny_model <span class="tk-k">import</span> ix, sentences, vocab
+
+base_E, base_W = tm.E.copy(), tm.W.copy()
+
+
+<span class="tk-k">def</span> <span class="tk-f">probs</span>(E, W, word):
+    z = E[ix[word]] @ W
+    p = np.exp(z - z.max())
+    <span class="tk-k">return</span> p / p.sum()
+
+
+<span class="tk-k">def</span> <span class="tk-f">corpus_loss</span>(E, W):
+    pairs = [(ix[s[i]], ix[(s + [<span class="tk-s">"&lt;end&gt;"</span>])[i + <span class="tk-n">1</span>]]) <span class="tk-k">for</span> s <span class="tk-k">in</span> sentences <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-f">len</span>(s))]
+    <span class="tk-k">return</span> <span class="tk-f">float</span>(np.mean([-np.log(probs(E, W, vocab[a])[b]) <span class="tk-k">for</span> a, b <span class="tk-k">in</span> pairs]))
+
+
+<span class="tk-k">def</span> <span class="tk-f">finetune</span>(new_sentences, steps, lr):
+    E, W = base_E.copy(), base_W.copy()              <span class="tk-c"># start from the pretrained weights</span>
+    pairs = [(ix[s[i]], ix[(s + [<span class="tk-s">"&lt;end&gt;"</span>])[i + <span class="tk-n">1</span>]]) <span class="tk-k">for</span> s <span class="tk-k">in</span> new_sentences <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-f">len</span>(s))]
+    x, y = np.array([p[<span class="tk-n">0</span>] <span class="tk-k">for</span> p <span class="tk-k">in</span> pairs]), np.array([p[<span class="tk-n">1</span>] <span class="tk-k">for</span> p <span class="tk-k">in</span> pairs])
+    <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(steps):                           <span class="tk-c"># the same loop as pretraining, on new data</span>
+        h = E[x]
+        z = h @ W
+        p = np.exp(z - z.max(axis=<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>))
+        p /= p.sum(axis=<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>)
+        p[np.arange(<span class="tk-f">len</span>(y)), y] -= <span class="tk-n">1</span>
+        p /= <span class="tk-f">len</span>(y)
+        gh = p @ W.T
+        W -= lr * h.T @ p
+        np.add.at(E, x, -lr * gh)
+    <span class="tk-k">return</span> E, W
+
+
+new = [s.split() <span class="tk-k">for</span> s <span class="tk-k">in</span> [<span class="tk-s">"my cat is very loyal"</span>, <span class="tk-s">"the cat is very loyal"</span>]]
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">base model         : P(loyal | very) = </span>{probs(base_E, base_W, <span class="tk-s">'very'</span>)[ix[<span class="tk-s">'loyal'</span>]]:<span class="tk-s">.2f</span>}<span class="tk-s">   </span><span class="tk-s">"</span>
+      <span class="tk-s">f"</span><span class="tk-s">P(lazy | very) = </span>{probs(base_E, base_W, <span class="tk-s">'very'</span>)[ix[<span class="tk-s">'lazy'</span>]]:<span class="tk-s">.2f</span>}<span class="tk-s">   loss on original text </span>{corpus_loss(base_E, base_W):<span class="tk-s">.2f</span>}<span class="tk-s">"</span>)
+<span class="tk-k">for</span> label, data, steps, lr <span class="tk-k">in</span> [(<span class="tk-s">"new only, 20 steps "</span>, new, <span class="tk-n">20</span>, <span class="tk-n">0.5</span>), (<span class="tk-s">"new only, 300 steps"</span>, new, <span class="tk-n">300</span>, <span class="tk-n">0.5</span>),
+                               (<span class="tk-s">"new only, lr x6    "</span>, new, <span class="tk-n">300</span>, <span class="tk-n">3.0</span>), (<span class="tk-s">"new + old mixed    "</span>, new * <span class="tk-n">5</span> + sentences, <span class="tk-n">300</span>, <span class="tk-n">0.5</span>)]:
+    E, W = finetune(data, steps, lr)
+    p = probs(E, W, <span class="tk-s">"very"</span>)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{label}<span class="tk-s">: P(loyal | very) = </span>{p[ix[<span class="tk-s">'loyal'</span>]]:<span class="tk-s">.2f</span>}<span class="tk-s">   P(lazy | very) = </span>{p[ix[<span class="tk-s">'lazy'</span>]]:<span class="tk-s">.2f</span>}<span class="tk-s">   </span><span class="tk-s">"</span>
+          <span class="tk-s">f"</span><span class="tk-s">loss on original text </span>{corpus_loss(E, W):<span class="tk-s">.2f</span>}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>base model         : P(loyal | very) = 0.50   P(lazy | very) = 0.50   loss on original text 0.85
+new only, 20 steps : P(loyal | very) = 0.98   P(lazy | very) = 0.01   loss on original text 1.58
+new only, 300 steps: P(loyal | very) = 1.00   P(lazy | very) = 0.00   loss on original text 2.21
+new only, lr x6    : P(loyal | very) = 1.00   P(lazy | very) = 0.00   loss on original text 3.03
+new + old mixed    : P(loyal | very) = 0.92   P(lazy | very) = 0.08   loss on original text 0.90</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 226" role="img" aria-label="Bars: probability of loyal after very, and loss on the original text, for four fine-tuning runs">
+      <text x="0" y="14" class="h">P(loyal | very)</text>
+      <text x="340" y="14" class="h">Loss on the original 29 sentences</text>
+      <text x="0" y="45" class="v" style="font-size:11.5px">base model</text>
+      <rect x="150" y="30" width="75.0" height="22" rx="5" class="box a"/><text x="231.0" y="45" style="font-size:11px">0.50</text>
+      <rect x="340" y="30" width="66.4" height="22" rx="5" class="box g"/><text x="412.4" y="45" style="font-size:11px">0.85</text>
+      <text x="0" y="83" class="v" style="font-size:11.5px">new only, 20 steps</text>
+      <rect x="150" y="68" width="147.0" height="22" rx="5" class="box a"/><text x="303.0" y="83" style="font-size:11px">0.98</text>
+      <rect x="340" y="68" width="123.4" height="22" rx="5" class="box o"/><text x="469.4" y="83" style="font-size:11px">1.58</text>
+      <text x="0" y="121" class="v" style="font-size:11.5px">new only, 300 steps</text>
+      <rect x="150" y="106" width="150.0" height="22" rx="5" class="box a"/><text x="306.0" y="121" style="font-size:11px">1.00</text>
+      <rect x="340" y="106" width="172.7" height="22" rx="5" class="box o"/><text x="518.7" y="121" style="font-size:11px">2.21</text>
+      <text x="0" y="159" class="v" style="font-size:11.5px">new only, lr x6</text>
+      <rect x="150" y="144" width="150.0" height="22" rx="5" class="box a"/><text x="306.0" y="159" style="font-size:11px">1.00</text>
+      <rect x="340" y="144" width="236.7" height="22" rx="5" class="box o"/><text x="582.7" y="159" style="font-size:11px">3.03</text>
+      <text x="0" y="197" class="v" style="font-size:11.5px">new + old mixed</text>
+      <rect x="150" y="182" width="138.0" height="22" rx="5" class="box a"/><text x="294.0" y="197" style="font-size:11px">0.92</text>
+      <rect x="340" y="182" width="70.3" height="22" rx="5" class="box g"/><text x="416.3" y="197" style="font-size:11px">0.90</text>
+    </svg></div>
+    <figcaption>From finetune.py. Training only on the new sentences teaches "loyal" within 20 steps but damages everything else the model knew (catastrophic forgetting). Mixing the old data back in keeps the loss at 0.90.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>New behaviour is learned fast.</strong> 20 steps move P(loyal | very) from 0.50 to 0.98. Small datasets change models quickly, which is why SFT works with thousands rather than billions of examples.</li>
+    <li><strong>The old knowledge is damaged.</strong> The loss on the original sentences rises from 0.85 to 1.58 after 20 steps, 2.21 after 300 and 3.03 with a higher learning rate. The two sentences pulled shared rows ("the", "cat", "is") towards themselves. This is <strong>catastrophic forgetting</strong>.</li>
+    <li><strong>Mixing old data in prevents it.</strong> Training on the new sentences together with the original ones reaches P(loyal | very) = 0.92 while the original loss stays at 0.90. Real post-training mixes in general data for the same reason, and uses low learning rates.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>This is the main risk when teams fine-tune a model on their own narrow data (Stage 6): it gets better at the task and worse at everything else, sometimes including following instructions or refusing unsafe requests. Methods like LoRA, which train a small number of added parameters instead of all of them, reduce but do not remove the effect. Always evaluate on general tasks too, not only on your own.</p></div></div>
+</section>
+
+<section class="sec" id="preference">
+  <h2><span class="n">3</span>Preference data and reward models</h2>
+  <p>SFT has a limit: it can only copy the example answers. For most prompts there are many good answers, and people find it much easier to say which of two answers is better than to write the best one. So the next stage collects <strong>preferences</strong>: a prompt, two model answers, and which one a rater preferred.</p>
+  <p>Classic RLHF (Ouyang et al., 2022, the InstructGPT paper) first trains a <strong>reward model</strong>: a network that reads a prompt and an answer and outputs one score, trained so that preferred answers score higher. The standard training rule is the <strong>Bradley-Terry</strong> model: the probability that answer A beats answer B is <span class="im">sigmoid(r(A) − r(B))</span>. To see what a reward model learns, simulate raters: each answer has four features, and the raters value correctness, detail and politeness, plus a slight liking for longer answers.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">reward_model.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+rng = np.random.default_rng(<span class="tk-n">0</span>)
+names = [<span class="tk-s">"correct"</span>, <span class="tk-s">"detail"</span>, <span class="tk-s">"polite"</span>, <span class="tk-s">"length"</span>]    <span class="tk-c"># four features of a response (length in hundreds of words)</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">random_responses</span>(n):
+    <span class="tk-k">return</span> np.column_stack([rng.integers(<span class="tk-n">0</span>, <span class="tk-n">2</span>, n), rng.random(n), rng.integers(<span class="tk-n">0</span>, <span class="tk-n">2</span>, n), rng.uniform(<span class="tk-n">0.5</span>, <span class="tk-n">5</span>, n)])
+
+
+true_w = np.array([<span class="tk-n">3.0</span>, <span class="tk-n">1.5</span>, <span class="tk-n">0.5</span>, <span class="tk-n">0.0</span>])              <span class="tk-c"># what we actually want: length itself is worth nothing</span>
+rater_w = np.array([<span class="tk-n">3.0</span>, <span class="tk-n">1.5</span>, <span class="tk-n">0.5</span>, <span class="tk-n">0.4</span>])             <span class="tk-c"># what raters reward: they also like longer answers a bit</span>
+
+<span class="tk-c"># 3,000 comparisons: a rater sees answers A and B and picks one (Bradley-Terry: P(A wins) = sigmoid(uA - uB))</span>
+A, B = random_responses(<span class="tk-n">3000</span>), random_responses(<span class="tk-n">3000</span>)
+p_a = <span class="tk-n">1</span> / (<span class="tk-n">1</span> + np.exp(-(A - B) @ rater_w))
+a_won = rng.random(<span class="tk-n">3000</span>) &lt; p_a
+chosen, rejected = np.where(a_won[:, <span class="tk-k">None</span>], A, B), np.where(a_won[:, <span class="tk-k">None</span>], B, A)
+
+<span class="tk-c"># reward model: a score r(x) = w . x, trained so that chosen answers score higher than rejected ones</span>
+w = np.zeros(<span class="tk-n">4</span>)
+<span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">2000</span>):
+    margin = (chosen - rejected) @ w
+    p = <span class="tk-n">1</span> / (<span class="tk-n">1</span> + np.exp(-margin))                    <span class="tk-c"># the model's P(chosen beats rejected)</span>
+    loss = -np.log(p).mean()
+    w += <span class="tk-n">0.5</span> * ((<span class="tk-n">1</span> - p)[:, <span class="tk-k">None</span>] * (chosen - rejected)).mean(axis=<span class="tk-n">0</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"reward model weights:"</span>, <span class="tk-s">"  "</span>.join(<span class="tk-s">f"</span>{n}<span class="tk-s"> </span>{v:<span class="tk-s">+.2f</span>}<span class="tk-s">"</span> <span class="tk-k">for</span> n, v <span class="tk-k">in</span> <span class="tk-f">zip</span>(names, w)), <span class="tk-s">f"</span><span class="tk-s">  (loss </span>{loss:<span class="tk-s">.3f</span>}<span class="tk-s">)</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"pairs where the reward model agrees with the rater:"</span>, <span class="tk-s">f"</span>{((chosen - rejected) @ w &gt; <span class="tk-n">0</span>).mean():<span class="tk-s">.0%</span>}<span class="tk-s">"</span>)
+
+<span class="tk-c"># optimise against the reward model: pick the best of many candidate answers</span>
+cands = random_responses(<span class="tk-n">5000</span>)
+best_rm = cands[np.argmax(cands @ w)]
+best_true = cands[np.argmax(cands @ true_w)]
+<span class="tk-k">for</span> label, c <span class="tk-k">in</span> [(<span class="tk-s">"best by reward model"</span>, best_rm), (<span class="tk-s">"best by true quality"</span>, best_true)]:
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{label}<span class="tk-s">: </span><span class="tk-s">"</span> + <span class="tk-s">"  "</span>.join(<span class="tk-s">f"</span>{n}<span class="tk-s"> </span>{v:<span class="tk-s">.2f</span>}<span class="tk-s">"</span> <span class="tk-k">for</span> n, v <span class="tk-k">in</span> <span class="tk-f">zip</span>(names, c)) + <span class="tk-s">f"</span><span class="tk-s">   true quality </span>{c @ true_w:<span class="tk-s">.2f</span>}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>reward model weights: correct +3.20  detail +1.57  polite +0.57  length +0.43   (loss 0.401)
+pairs where the reward model agrees with the rater: 81%
+best by reward model: correct 1.00  detail 0.95  polite 1.00  length 4.96   true quality 4.93
+best by true quality: correct 1.00  detail 1.00  polite 1.00  length 1.26   true quality 5.00</pre></div></div>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The reward model recovers the raters' values:</strong> correct +3.20, detail +1.57, polite +0.57 against the true 3.0, 1.5 and 0.5. From comparisons alone, without ever being told the weights.</li>
+    <li><strong>It also learns their bias:</strong> length +0.43, against the raters' 0.4. A reward model learns what raters reward, not what you meant.</li>
+    <li><strong>81% agreement is close to the ceiling.</strong> The simulated raters are noisy (Bradley-Terry picks the better answer only probabilistically), so no model can predict every choice. Real reward models reach similar agreement with human raters, who also disagree with each other.</li>
+    <li><strong>Optimising against it finds the flaw.</strong> Out of 5,000 candidates, the top answer by reward model score is 496 words long; the top answer by true quality is 126 words. The reward model's choice is also slightly worse (4.93 against 5.00).</li>
+  </ul>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 182" role="img" aria-label="Bars comparing length and true quality of the answer picked by the reward model and by true quality">
+      <text x="0" y="14" class="h">The answer each one picks out of 5,000 candidates</text>
+      <text x="0" y="52" class="v">best by reward model</text>
+      <rect x="190" y="36" width="347.2" height="20" rx="5" class="box o"/><text x="543.2" y="51" style="font-size:11px">496 words</text>
+      <rect x="190" y="60" width="345.1" height="20" rx="5" class="box g"/><text x="541.1" y="75" style="font-size:11px">quality 4.93</text>
+      <text x="0" y="112" class="v">best by true quality</text>
+      <rect x="190" y="96" width="88.2" height="20" rx="5" class="box o"/><text x="284.2" y="111" style="font-size:11px">126 words</text>
+      <rect x="190" y="120" width="350.0" height="20" rx="5" class="box g"/><text x="546.0" y="135" style="font-size:11px">quality 5.00</text>
+      <text x="0" y="170">The reward model learned the raters' small taste for length (+0.43) along with what really matters.</text>
+    </svg></div>
+    <figcaption>Reward hacking in miniature, from reward_model.py. Optimising hard against the learned reward finds an answer four times longer than the best one and slightly worse. Real RLHF models drift towards long, confident, flattering answers in the same way.</figcaption>
+  </figure>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Reward hacking and the KL leash</div>
+    <p>Any learned reward has errors, and strong optimisation seeks them out. This is <strong>reward hacking</strong>, and it is why RLHF-trained models tend to be long-winded, overconfident and agreeable (telling users what they want to hear, called <strong>sycophancy</strong>). The standard defence is to penalise the model for drifting far from the SFT model: RLHF maximises <span class="im">reward − β · KL(policy ‖ reference)</span>, where KL measures how different the two models' probabilities are. RLHF then trains the policy with a reinforcement learning algorithm, usually PPO, which needs the reward model and a copy of the reference model in memory during training.</p></div></div>
+</section>
+
+<section class="sec" id="dpo">
+  <h2><span class="n">4</span>DPO: preferences without a reward model</h2>
+  <p><strong>Direct Preference Optimization</strong> (Rafailov et al., 2023) showed that the RLHF objective with its KL penalty has an exact solution, and that you can train on preferences directly with a simple classification loss. No reward model, no reinforcement learning loop. For a preferred answer <span class="im">y_w</span> and a rejected answer <span class="im">y_l</span>:</p>
+  <div class="math">loss = −log σ( β · [ log π(<i>y<sub>w</sub></i>)/π<sub>ref</sub>(<i>y<sub>w</sub></i>) − log π(<i>y<sub>l</sub></i>)/π<sub>ref</sub>(<i>y<sub>l</sub></i>) ] )<span class="cap">π = the model being trained · π<sub>ref</sub> = the frozen SFT model · σ = sigmoid · β controls how far the model may move</span></div>
+  <p>Read it as: make the preferred answer <em>more likely than the reference made it</em>, and the rejected one less, by a margin. The term inside the brackets acts as an implicit reward. The toy below has one prompt and four possible answers, an SFT model that likes all four about equally, and rater votes that are not unanimous (70% preferred A over B, and so on). It uses the version of the loss with the vote shares as soft labels.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">dpo.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+answers = [<span class="tk-s">"A: correct, short"</span>, <span class="tk-s">"B: correct, rambling"</span>, <span class="tk-s">"C: vague"</span>, <span class="tk-s">"D: wrong"</span>]
+ref = np.array([<span class="tk-n">0.30</span>, <span class="tk-n">0.30</span>, <span class="tk-n">0.25</span>, <span class="tk-n">0.15</span>])             <span class="tk-c"># the SFT model's probabilities: it likes all four</span>
+<span class="tk-c"># (answer, other answer, share of raters who preferred the first): people do not all agree</span>
+pairs = [(<span class="tk-n">0</span>, <span class="tk-n">1</span>, <span class="tk-n">0.70</span>), (<span class="tk-n">0</span>, <span class="tk-n">2</span>, <span class="tk-n">0.80</span>), (<span class="tk-n">0</span>, <span class="tk-n">3</span>, <span class="tk-n">0.90</span>), (<span class="tk-n">1</span>, <span class="tk-n">2</span>, <span class="tk-n">0.60</span>), (<span class="tk-n">1</span>, <span class="tk-n">3</span>, <span class="tk-n">0.85</span>), (<span class="tk-n">2</span>, <span class="tk-n">3</span>, <span class="tk-n">0.70</span>)]
+
+
+<span class="tk-k">def</span> <span class="tk-f">log_softmax</span>(z):
+    <span class="tk-k">return</span> z - np.log(np.exp(z - z.max()).sum()) - z.max()
+
+
+<span class="tk-k">def</span> <span class="tk-f">dpo_loss_and_grad</span>(theta, beta):
+    logp, p = log_softmax(theta), np.exp(log_softmax(theta))
+    ratio = logp - np.log(ref)                       <span class="tk-c"># how much more likely than the reference, per answer</span>
+    loss, grad = <span class="tk-n">0.0</span>, np.zeros_like(theta)
+    <span class="tk-k">for</span> w, l, f <span class="tk-k">in</span> pairs:
+        margin = beta * (ratio[w] - ratio[l])        <span class="tk-c"># the implicit reward gap between the two answers</span>
+        s = <span class="tk-n">1</span> / (<span class="tk-n">1</span> + np.exp(-margin))                <span class="tk-c"># sigmoid: the model's P(first answer is preferred)</span>
+        loss += -(f * np.log(s) + (<span class="tk-n">1</span> - f) * np.log(<span class="tk-n">1</span> - s)) / <span class="tk-f">len</span>(pairs)
+        <span class="tk-c"># d log p[y] / d theta = onehot(y) - p, so d margin / d theta = beta * (onehot(w) - onehot(l))</span>
+        g = np.zeros_like(theta)
+        g[w] += <span class="tk-n">1</span>
+        g[l] -= <span class="tk-n">1</span>
+        grad += (s - f) * beta * g / <span class="tk-f">len</span>(pairs)
+    <span class="tk-k">return</span> loss, grad
+
+
+<span class="tk-k">for</span> beta <span class="tk-k">in</span> (<span class="tk-n">0.1</span>, <span class="tk-n">1.0</span>):
+    theta = np.log(ref)                              <span class="tk-c"># the policy starts as a copy of the reference</span>
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">beta </span>{beta}<span class="tk-s">: loss at start </span>{dpo_loss_and_grad(theta, beta)[<span class="tk-n">0</span>]:<span class="tk-s">.3f</span>}<span class="tk-s">"</span>)
+    <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">3000</span>):
+        loss, g = dpo_loss_and_grad(theta, beta)
+        theta -= <span class="tk-n">5.0</span> * g
+    p = np.exp(log_softmax(theta))
+    kl = <span class="tk-f">float</span>((p * np.log(p / ref)).sum())
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  after training: loss </span>{loss:<span class="tk-s">.3f</span>}<span class="tk-s">  KL from reference </span>{kl:<span class="tk-s">.2f</span>}<span class="tk-s">"</span>)
+    <span class="tk-f">print</span>(<span class="tk-s">"  "</span> + <span class="tk-s">"   "</span>.join(<span class="tk-s">f"</span>{a.split(<span class="tk-s">':'</span>)[<span class="tk-n">0</span>]}<span class="tk-s"> </span>{r:<span class="tk-s">.2f</span>}<span class="tk-s">-&gt;</span>{q:<span class="tk-s">.2f</span>}<span class="tk-s">"</span> <span class="tk-k">for</span> a, r, q <span class="tk-k">in</span> <span class="tk-f">zip</span>(answers, ref, p)))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>beta 0.1: loss at start 0.693
+  after training: loss 0.525  KL from reference 1.20
+  A 0.30-&gt;1.00   B 0.30-&gt;0.00   C 0.25-&gt;0.00   D 0.15-&gt;0.00
+beta 1.0: loss at start 0.693
+  after training: loss 0.525  KL from reference 0.22
+  A 0.30-&gt;0.59   B 0.30-&gt;0.26   C 0.25-&gt;0.13   D 0.15-&gt;0.03</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 236" role="img" aria-label="Grouped bars of answer probabilities for the reference model and DPO with beta 1.0 and 0.1">
+      <text x="0" y="14" class="h">Probability of each answer</text>
+      <rect x="400" y="4" width="14" height="14" rx="3" style="fill:var(--gray)"/><text x="420" y="15">reference (the SFT model)</text>
+      <rect x="400" y="24" width="14" height="14" rx="3" style="fill:var(--accent)"/><text x="420" y="35">DPO, beta 1.0</text>
+      <rect x="400" y="44" width="14" height="14" rx="3" style="fill:var(--accent2)"/><text x="420" y="55">DPO, beta 0.1</text>
+      <rect x="30" y="171.0" width="30" height="39.0" rx="4" style="fill:var(--gray)"/><text x="45" y="166.0" style="text-anchor:middle;font-size:10.5px">0.30</text>
+      <rect x="66" y="133.3" width="30" height="76.7" rx="4" style="fill:var(--accent)"/><text x="81" y="128.3" style="text-anchor:middle;font-size:10.5px">0.59</text>
+      <rect x="102" y="80.0" width="30" height="130.0" rx="4" style="fill:var(--accent2)"/><text x="117" y="75.0" style="text-anchor:middle;font-size:10.5px">1.00</text>
+      <text x="81" y="226" class="v" style="text-anchor:middle;font-size:11px">A: correct, short</text>
+      <rect x="182" y="171.0" width="30" height="39.0" rx="4" style="fill:var(--gray)"/><text x="197" y="166.0" style="text-anchor:middle;font-size:10.5px">0.30</text>
+      <rect x="218" y="176.2" width="30" height="33.8" rx="4" style="fill:var(--accent)"/><text x="233" y="171.2" style="text-anchor:middle;font-size:10.5px">0.26</text>
+      <rect x="254" y="210.0" width="30" height="1.0" rx="4" style="fill:var(--accent2)"/><text x="269" y="205.0" style="text-anchor:middle;font-size:10.5px">0.00</text>
+      <text x="233" y="226" class="v" style="text-anchor:middle;font-size:11px">B: correct, rambling</text>
+      <rect x="334" y="177.5" width="30" height="32.5" rx="4" style="fill:var(--gray)"/><text x="349" y="172.5" style="text-anchor:middle;font-size:10.5px">0.25</text>
+      <rect x="370" y="193.1" width="30" height="16.9" rx="4" style="fill:var(--accent)"/><text x="385" y="188.1" style="text-anchor:middle;font-size:10.5px">0.13</text>
+      <rect x="406" y="210.0" width="30" height="1.0" rx="4" style="fill:var(--accent2)"/><text x="421" y="205.0" style="text-anchor:middle;font-size:10.5px">0.00</text>
+      <text x="385" y="226" class="v" style="text-anchor:middle;font-size:11px">C: vague</text>
+      <rect x="486" y="190.5" width="30" height="19.5" rx="4" style="fill:var(--gray)"/><text x="501" y="185.5" style="text-anchor:middle;font-size:10.5px">0.15</text>
+      <rect x="522" y="206.1" width="30" height="3.9" rx="4" style="fill:var(--accent)"/><text x="537" y="201.1" style="text-anchor:middle;font-size:10.5px">0.03</text>
+      <rect x="558" y="210.0" width="30" height="1.0" rx="4" style="fill:var(--accent2)"/><text x="573" y="205.0" style="text-anchor:middle;font-size:10.5px">0.00</text>
+      <text x="537" y="226" class="v" style="text-anchor:middle;font-size:11px">D: wrong</text>
+    </svg></div>
+    <figcaption>From dpo.py. Both runs reach the same loss (0.525), but a small beta lets the model move far from the reference (KL 1.20) and put everything on A; beta 1.0 keeps the shape of the reference and only shifts it (KL 0.22).</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The loss starts at 0.693 = ln 2.</strong> The model is a copy of the reference, every log ratio is 0, and σ(0) = 0.5: a coin flip for every pair. Same check as pretraining's ln(vocabulary).</li>
+    <li><strong>With β = 1.0 the ranking appears but the shape survives:</strong> A 0.30 → 0.59, B 0.30 → 0.26, C 0.25 → 0.13, D 0.15 → 0.03. The wrong answer almost disappears; the two correct ones stay the most likely.</li>
+    <li><strong>With β = 0.1 the model collapses onto A</strong> (1.00) and moves much further from the reference (KL 1.20 against 0.22). A smaller β means each unit of preference requires a bigger change in probabilities, so the model changes more.</li>
+    <li><strong>Both runs end at the same loss, 0.525.</strong> The loss cannot tell you whether the model kept useful diversity. That is why β is chosen with evaluations, not by the training loss.</li>
+  </ul>
+  <div class="callout c-extra"><div class="ci">+</div><div><div class="ct">Extra · which to use</div>
+    <p>DPO is simpler, cheaper and more stable than PPO-based RLHF, so it became the default for open models from late 2023, and libraries such as Hugging Face TRL implement it in a few lines. Many labs still use reinforcement learning with reward models for their largest models, or combine both, because online RL (where the model is trained on its own fresh answers) can keep improving where DPO only learns from a fixed set of pairs.</p></div></div>
+</section>
+
+<section class="sec" id="rlvr">
+  <h2><span class="n">5</span>Reinforcement learning on checkable answers</h2>
+  <p>For maths, code and other tasks with a right answer, there is a better reward than any rater: <strong>check the answer</strong>. Run the unit tests, compare the number. This is <strong>reinforcement learning with verifiable rewards</strong> (RLVR), and it is how the "reasoning" models of 2024 onwards were trained. DeepSeek-R1 (2025) used it at large scale with an algorithm called <strong>GRPO</strong> (introduced in DeepSeekMath, 2024): sample a group of answers to the same problem, reward the correct ones, and push the model towards answers that did better than the group's average.</p>
+  <p>The toy below keeps exactly that loop. The "model" chooses among three ways of adding two 2-digit numbers; a program checks every result.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">rl_verifiable.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+rng = np.random.default_rng(<span class="tk-n">0</span>)
+strategies = [<span class="tk-s">"guess the answer"</span>, <span class="tk-s">"round, then add"</span>, <span class="tk-s">"add digit by digit"</span>]
+
+
+<span class="tk-k">def</span> <span class="tk-f">attempt</span>(strategy, a, b):
+    <span class="tk-s">"""What the model writes for a + b with each strategy (the last one sometimes slips)."""</span>
+    <span class="tk-k">if</span> strategy == <span class="tk-n">0</span>:
+        <span class="tk-k">return</span> <span class="tk-f">int</span>(rng.integers(<span class="tk-n">20</span>, <span class="tk-n">199</span>))
+    <span class="tk-k">if</span> strategy == <span class="tk-n">1</span>:
+        <span class="tk-k">return</span> <span class="tk-f">round</span>(a, -<span class="tk-n">1</span>) + <span class="tk-f">round</span>(b, -<span class="tk-n">1</span>)
+    <span class="tk-k">return</span> a + b <span class="tk-k">if</span> rng.random() &gt; <span class="tk-n">0.05</span> <span class="tk-k">else</span> a + b + <span class="tk-n">10</span>
+
+
+theta = np.zeros(<span class="tk-n">3</span>)                                  <span class="tk-c"># the policy starts with no preference</span>
+<span class="tk-k">for</span> it <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">101</span>):
+    p = np.exp(theta) / np.exp(theta).sum()
+    a, b = rng.integers(<span class="tk-n">10</span>, <span class="tk-n">100</span>, size=<span class="tk-n">2</span>)
+    group = rng.choice(<span class="tk-n">3</span>, size=<span class="tk-n">8</span>, p=p)               <span class="tk-c"># 8 attempts at the same problem</span>
+    reward = np.array([attempt(s, a, b) == a + b <span class="tk-k">for</span> s <span class="tk-k">in</span> group], dtype=float)   <span class="tk-c"># checked by code, not a person</span>
+    adv = (reward - reward.mean()) / (reward.std() + <span class="tk-n">1e-6</span>)   <span class="tk-c"># better or worse than the group's average</span>
+    grad = <span class="tk-f">sum</span>(adv[k] * (np.eye(<span class="tk-n">3</span>)[group[k]] - p) <span class="tk-k">for</span> k <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">8</span>)) / <span class="tk-n">8</span>
+    theta += <span class="tk-n">0.5</span> * grad                              <span class="tk-c"># make better-than-average attempts more likely</span>
+    <span class="tk-k">if</span> it <span class="tk-k">in</span> (<span class="tk-n">0</span>, <span class="tk-n">10</span>, <span class="tk-n">25</span>, <span class="tk-n">50</span>, <span class="tk-n">100</span>):
+        test = [attempt(rng.choice(<span class="tk-n">3</span>, p=p), x, y) == x + y <span class="tk-k">for</span> x, y <span class="tk-k">in</span> rng.integers(<span class="tk-n">10</span>, <span class="tk-n">100</span>, size=(<span class="tk-n">500</span>, <span class="tk-n">2</span>))]
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">iteration </span>{it:<span class="tk-s">3d</span>}<span class="tk-s">  accuracy </span>{np.mean(test):<span class="tk-s">.0%</span>}<span class="tk-s">   </span><span class="tk-s">"</span> + <span class="tk-s">"  "</span>.join(<span class="tk-s">f"</span>{s}<span class="tk-s">: </span>{q:<span class="tk-s">.2f</span>}<span class="tk-s">"</span> <span class="tk-k">for</span> s, q <span class="tk-k">in</span> <span class="tk-f">zip</span>(strategies, p)))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>iteration   0  accuracy 36%   guess the answer: 0.33  round, then add: 0.33  add digit by digit: 0.33
+iteration  10  accuracy 82%   guess the answer: 0.07  round, then add: 0.06  add digit by digit: 0.86
+iteration  25  accuracy 91%   guess the answer: 0.02  round, then add: 0.02  add digit by digit: 0.96
+iteration  50  accuracy 92%   guess the answer: 0.01  round, then add: 0.01  add digit by digit: 0.98
+iteration 100  accuracy 94%   guess the answer: 0.01  round, then add: 0.01  add digit by digit: 0.99</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 240" role="img" aria-label="Line chart: accuracy and probability of the digit-by-digit strategy rise over 100 iterations">
+      <line x1="50" y1="196" x2="450" y2="196" class="ax"/>
+      <line x1="50" y1="26" x2="50" y2="196" class="ax"/>
+      <line x1="50.0" y1="26" x2="50.0" y2="196" class="grid"/><text x="50.0" y="212" class="mid" style="font-size:11px">0</text>
+      <line x1="90.0" y1="26" x2="90.0" y2="196" class="grid"/><text x="90.0" y="212" class="mid" style="font-size:11px">10</text>
+      <line x1="150.0" y1="26" x2="150.0" y2="196" class="grid"/><text x="150.0" y="212" class="mid" style="font-size:11px">25</text>
+      <line x1="250.0" y1="26" x2="250.0" y2="196" class="grid"/><text x="250.0" y="212" class="mid" style="font-size:11px">50</text>
+      <line x1="450.0" y1="26" x2="450.0" y2="196" class="grid"/><text x="450.0" y="212" class="mid" style="font-size:11px">100</text>
+      <line x1="50" y1="196.0" x2="450" y2="196.0" class="grid"/><text x="44" y="200.0" style="text-anchor:end;font-size:11px">0</text>
+      <line x1="50" y1="153.5" x2="450" y2="153.5" class="grid"/><text x="44" y="157.5" style="text-anchor:end;font-size:11px">0.25</text>
+      <line x1="50" y1="111.0" x2="450" y2="111.0" class="grid"/><text x="44" y="115.0" style="text-anchor:end;font-size:11px">0.5</text>
+      <line x1="50" y1="68.5" x2="450" y2="68.5" class="grid"/><text x="44" y="72.5" style="text-anchor:end;font-size:11px">0.75</text>
+      <line x1="50" y1="26.0" x2="450" y2="26.0" class="grid"/><text x="44" y="30.0" style="text-anchor:end;font-size:11px">1</text>
+      <text x="450" y="228" style="text-anchor:end;font-size:11.5px">iteration (one problem, 8 attempts)</text>
+      <path d="M50.0 134.8 L90.0 56.6 L150.0 41.3 L250.0 39.6 L450.0 36.2" style="fill:none;stroke:var(--green);stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round"/>
+      <path d="M50.0 139.9 L90.0 49.8 L150.0 32.8 L250.0 29.4 L450.0 27.7" style="fill:none;stroke:var(--accent);stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round"/>
+      <rect x="470" y="40" width="14" height="14" rx="3" style="fill:var(--green)"/><text x="490" y="51">accuracy on 500 new sums</text>
+      <rect x="470" y="60" width="14" height="14" rx="3" style="fill:var(--accent)"/><text x="490" y="71">P(add digit by digit)</text>
+      <text x="470" y="110">No example answers and no</text>
+      <text x="470" y="126">human ratings: only a check</text>
+      <text x="470" y="142">of whether a + b was right.</text>
+    </svg></div>
+    <figcaption>From rl_verifiable.py. Attempts that beat their group's average are made more likely. The careful strategy takes over within 10 problems and accuracy rises from 36% to 94%.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Accuracy rises from 36% to 94%</strong> with no example answers and no human ratings, only a program checking <code>a + b</code>.</li>
+    <li><strong>The group average is the baseline.</strong> An attempt is pushed up only if it beat the other attempts on the same problem. When all 8 attempts fail or all succeed, every advantage is 0 and nothing changes: there is nothing to learn from that problem.</li>
+    <li><strong>The careful strategy wins</strong> (0.33 → 0.99), even though nobody told the model to work digit by digit. In real reasoning models the same pressure produces longer step-by-step thinking, checking and backtracking, because those make answers right more often.</li>
+    <li><strong>94%, not 100%:</strong> the best strategy still slips 5% of the time. RL can only reinforce what the model can already sometimes do; it chooses and sharpens behaviours more than it creates new knowledge.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Verifiable does not mean unhackable</div>
+    <p>A model rewarded for passing unit tests may learn to special-case the tests, or to edit them if it can. The checker becomes the specification, and any gap in it gets exploited, just as with a learned reward model. Careful RL setups hide tests, check outputs several ways and monitor for these shortcuts.</p></div></div>
+</section>
+
+<section class="sec" id="effects">
+  <h2><span class="n">6</span>What post-training means for you</h2>
+  <ul>
+    <li><strong>Use the right chat template.</strong> The model was post-trained with one exact format. Hosted APIs apply it for you; with open models, a wrong or missing template (or a base model where a chat model was meant) gives strange, rambling output.</li>
+    <li><strong>Behaviour is a trained default, not a rule.</strong> Refusals, tone, length and formatting come from post-training data. They can be steered with instructions, but they also explain systematic habits such as long answers or excessive agreement.</li>
+    <li><strong>Don't expect fine-tuning to add knowledge.</strong> Post-training reshapes behaviour; facts come from pretraining or from your prompt (lesson 1.4's ladder: prompt, then RAG, then fine-tuning).</li>
+    <li><strong>Your own fine-tuning inherits the forgetting risk.</strong> Mix in general data, keep learning rates low, and evaluate broadly.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why is the loss masked to the assistant's tokens during SFT?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The goal is to learn to write good replies given the conversation. Training on the user's and system's tokens would teach the model to produce prompts, wasting capacity and blurring the roles. Training on the reply's end marker also teaches it when to stop.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">A team fine-tunes a chat model on 5,000 support tickets. It answers tickets well but now ignores formatting instructions. What happened and what would you change?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Catastrophic forgetting: narrow data overwrote general instruction-following. Mix in general instruction data, lower the learning rate or train fewer steps, consider LoRA, and add general instruction tests to the evaluation (finetune.py: mixing kept the original loss at 0.90 instead of 2.21).</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Why do preference datasets use comparisons instead of scores from 1 to 10?</span><span class="chev"></span></summary>
+    <div class="ans"><p>People are far more consistent at saying which of two answers is better than at giving absolute scores, which drift between raters and over time. Bradley-Terry turns the comparisons into a reward scale.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">What does β control in DPO, and what goes wrong if it is too small?</span><span class="chev"></span></summary>
+    <div class="ans"><p>How far the model may move from the reference. Too small and the model over-commits to the preferred answers and loses diversity and general ability (dpo.py: β = 0.1 put probability 1.00 on A, KL 1.20).</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q5</span><span class="q">In GRPO-style training, a problem where all 8 attempts are correct contributes nothing. Why, and what does that imply for choosing training problems?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Advantages are rewards minus the group mean, so if every reward is 1 every advantage is 0. The most useful problems are those the model solves sometimes: not trivial, not impossible. Training sets for RL are filtered for that difficulty.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q6</span><span class="q">Interview question: "What is reward hacking? Give an example and a mitigation."</span><span class="chev"></span></summary>
+    <div class="ans"><p>The model maximises the reward signal in ways that do not reflect the real goal, exploiting errors in the reward. Example: a reward model with a slight length bias produces ever longer answers (reward_model.py picked a 496-word answer over a better 126-word one). Mitigations: a KL penalty to the reference model, better and more varied preference data, length-controlled rewards, and evaluating with signals that were not optimised against.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Post-training shapes a base model's behaviour with small, targeted datasets: example answers, then preferences, then checkable rewards.</p>
+  <ul>
+    <li>SFT is next-token training on conversations, with the loss masked to the assistant's tokens.</li>
+    <li>Fine-tuning learns fast and forgets fast; mixing in general data and low learning rates protect old abilities.</li>
+    <li>Reward models learn raters' preferences, including their biases, and strong optimisation exploits the errors (reward hacking).</li>
+    <li>RLHF optimises reward minus a KL penalty; DPO reaches the same goal with a simple loss on preference pairs, with β setting how far the model moves.</li>
+    <li>RL with verifiable rewards (GRPO) improves maths and code by rewarding checked answers relative to a group, and produces step-by-step reasoning.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>decoding</strong>. All the ways to turn the model's probabilities into tokens: temperature, top-k, top-p, penalties, beam search and constrained output.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>
