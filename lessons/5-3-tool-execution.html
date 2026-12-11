@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>5.3 · Executing tools safely</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l5-3" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 5 · Agents and workflows</span></div>
+  <h1>5.3 Executing tools safely</h1>
+  <p>An agent's tool calls are requests from a model that can be wrong, confused or manipulated (lesson 3.2). The code that executes them is where safety actually happens. This lesson builds a tool runner that refuses unknown tools, validates arguments, stops slow calls, cuts huge outputs, and never repeats a side effect, and then runs model-written Python code in a separate process with a time limit.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 5</span><span class="chip">2 real runs</span><span class="chip">Python</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="runner">
+  <h2><span class="n">1</span>A tool runner with checks</h2>
+  <p>Lesson 3.5 validated arguments and returned errors as text. An agent running many steps needs more: a slow service must not hang the loop, a tool returning 100 pages must not flood the prompt, and a retried "send email" must not send twice.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 144" role="img" aria-label="A row of checks between the model and the tool: allowlist, validation, idempotency, timeout, output cap">
+      <defs><marker id="a53a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="40" width="90" height="44" rx="9" class="box p"/><text x="45.0" y="58.5" class="mid w">model asks</text><text x="45.0" y="73.5" class="mid w">for a tool</text>
+      <path d="M92 62 L 102 62" class="arr " marker-end="url(#a53a)"/><rect x="104" y="40" width="90" height="44" rx="9" class="box a"/><text x="149.0" y="58.5" class="mid w">known tool?</text><text x="149.0" y="73.5" class="mid w">allowlist</text>
+      <path d="M192 62 L 202 62" class="arr " marker-end="url(#a53a)"/><rect x="204" y="40" width="90" height="44" rx="9" class="box a"/><text x="249.0" y="58.5" class="mid w">valid args?</text><text x="249.0" y="73.5" class="mid w">Pydantic</text>
+      <path d="M292 62 L 302 62" class="arr " marker-end="url(#a53a)"/><rect x="304" y="40" width="90" height="44" rx="9" class="box a"/><text x="349.0" y="58.5" class="mid w">repeat?</text><text x="349.0" y="73.5" class="mid w">idempotency</text>
+      <path d="M392 62 L 402 62" class="arr " marker-end="url(#a53a)"/><rect x="404" y="40" width="90" height="44" rx="9" class="box a"/><text x="449.0" y="58.5" class="mid w">in time?</text><text x="449.0" y="73.5" class="mid w">timeout</text>
+      <path d="M492 62 L 502 62" class="arr " marker-end="url(#a53a)"/><rect x="504" y="40" width="90" height="44" rx="9" class="box a"/><text x="549.0" y="58.5" class="mid w">small enough?</text><text x="549.0" y="73.5" class="mid w">output cap</text>
+      <path d="M604 62 L 618 62" class="arr " marker-end="url(#a53a)"/>
+      <text x="0" y="112" class="v">Any "no" returns an error message to the model instead of running or crashing.</text>
+      <text x="0" y="132">Writes (emails, payments, deletions) also need the approval step of lesson 5.6.</text>
+    </svg></div>
+    <figcaption>The checks a tool runner applies to every call, in order. Each one is a few lines in safe_exec.py.</figcaption>
+  </figure>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">safe_exec.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 80 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> json
+<span class="tk-k">import</span> time
+<span class="tk-k">from</span> concurrent.futures <span class="tk-k">import</span> ThreadPoolExecutor, TimeoutError <span class="tk-k">as</span> FutureTimeout
+
+<span class="tk-k">from</span> pydantic <span class="tk-k">import</span> BaseModel, Field, ValidationError
+
+outbox = []                                          <span class="tk-c"># emails actually "sent"</span>
+
+
+<span class="tk-k">class</span> <span class="tk-f">SearchArgs</span>(BaseModel):
+    query: str = Field(max_length=<span class="tk-n">200</span>)
+
+
+<span class="tk-k">class</span> <span class="tk-f">EmailArgs</span>(BaseModel):
+    to: str = Field(pattern=<span class="tk-s">r"^[^@\s]+@acme\.example$"</span>)   <span class="tk-c"># only internal addresses</span>
+    subject: str = Field(max_length=<span class="tk-n">120</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">slow_search</span>(query):
+    time.sleep(<span class="tk-n">3</span>)                                    <span class="tk-c"># a service that hangs</span>
+    <span class="tk-k">return</span> <span class="tk-s">"results"</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">big_report</span>(query):
+    <span class="tk-k">return</span> <span class="tk-s">"row "</span> * <span class="tk-n">20_000</span>                           <span class="tk-c"># 80,000 characters</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">send_email</span>(to, subject):
+    outbox.append((to, subject))
+    <span class="tk-k">return</span> <span class="tk-s">f"</span><span class="tk-s">sent to </span>{to}<span class="tk-s">"</span>
+
+
+<span class="tk-k">class</span> <span class="tk-f">ToolRunner</span>:
+    <span class="tk-k">def</span> <span class="tk-f">__init__</span>(self, max_chars=<span class="tk-n">2000</span>):
+        self.tools, self.max_chars, self.done_keys = {}, max_chars, {}
+        self.pool = ThreadPoolExecutor(max_workers=<span class="tk-n">4</span>)
+
+    <span class="tk-k">def</span> <span class="tk-f">register</span>(self, name, fn, args_model, kind=<span class="tk-s">"read"</span>, timeout=<span class="tk-n">2.0</span>):
+        self.tools[name] = (fn, args_model, kind, timeout)
+
+    <span class="tk-k">def</span> <span class="tk-f">run</span>(self, name, arguments_json, idempotency_key=<span class="tk-k">None</span>):
+        <span class="tk-k">if</span> name <span class="tk-k">not</span> <span class="tk-k">in</span> self.tools:
+            <span class="tk-k">return</span> {<span class="tk-s">"ok"</span>: <span class="tk-k">False</span>, <span class="tk-s">"error"</span>: <span class="tk-s">f"</span><span class="tk-s">unknown tool </span>{name}<span class="tk-s">"</span>}
+        fn, model, kind, timeout = self.tools[name]
+        <span class="tk-k">try</span>:
+            args = model.model_validate_json(arguments_json)
+        <span class="tk-k">except</span> ValidationError <span class="tk-k">as</span> e:
+            <span class="tk-k">return</span> {<span class="tk-s">"ok"</span>: <span class="tk-k">False</span>, <span class="tk-s">"error"</span>: <span class="tk-s">f"</span><span class="tk-s">invalid arguments: </span>{e.errors()[<span class="tk-n">0</span>][<span class="tk-s">'loc'</span>][<span class="tk-n">0</span>]}<span class="tk-s">: </span>{e.errors()[<span class="tk-n">0</span>][<span class="tk-s">'msg'</span>]}<span class="tk-s">"</span>}
+        <span class="tk-k">if</span> kind == <span class="tk-s">"write"</span> <span class="tk-k">and</span> idempotency_key <span class="tk-k">in</span> self.done_keys:
+            <span class="tk-k">return</span> {<span class="tk-s">"ok"</span>: <span class="tk-k">True</span>, <span class="tk-s">"result"</span>: self.done_keys[idempotency_key], <span class="tk-s">"note"</span>: <span class="tk-s">"already done, not repeated"</span>}
+        future = self.pool.submit(fn, **args.model_dump())
+        <span class="tk-k">try</span>:
+            result = <span class="tk-f">str</span>(future.result(timeout=timeout))
+        <span class="tk-k">except</span> FutureTimeout:
+            <span class="tk-k">return</span> {<span class="tk-s">"ok"</span>: <span class="tk-k">False</span>, <span class="tk-s">"error"</span>: <span class="tk-s">f"</span><span class="tk-s">timed out after </span>{timeout}<span class="tk-s">s</span><span class="tk-s">"</span>}
+        <span class="tk-k">except</span> Exception <span class="tk-k">as</span> e:
+            <span class="tk-k">return</span> {<span class="tk-s">"ok"</span>: <span class="tk-k">False</span>, <span class="tk-s">"error"</span>: <span class="tk-s">f"</span>{type(e).__name__}<span class="tk-s">: </span>{e}<span class="tk-s">"</span>}
+        <span class="tk-k">if</span> <span class="tk-f">len</span>(result) &gt; self.max_chars:             <span class="tk-c"># never flood the context with tool output</span>
+            result = result[:self.max_chars] + <span class="tk-s">f"</span><span class="tk-s">... [truncated, </span>{<span class="tk-f">len</span>(result):<span class="tk-s">,</span>}<span class="tk-s"> characters in total]</span><span class="tk-s">"</span>
+        <span class="tk-k">if</span> kind == <span class="tk-s">"write"</span> <span class="tk-k">and</span> idempotency_key:
+            self.done_keys[idempotency_key] = result
+        <span class="tk-k">return</span> {<span class="tk-s">"ok"</span>: <span class="tk-k">True</span>, <span class="tk-s">"result"</span>: result}
+
+
+runner = ToolRunner()
+runner.register(<span class="tk-s">"search"</span>, slow_search, SearchArgs, timeout=<span class="tk-n">1.0</span>)
+runner.register(<span class="tk-s">"report"</span>, big_report, SearchArgs)
+runner.register(<span class="tk-s">"send_email"</span>, send_email, EmailArgs, kind=<span class="tk-s">"write"</span>)
+
+cases = [(<span class="tk-s">"delete_all"</span>, <span class="tk-s">"{}"</span>, <span class="tk-k">None</span>), (<span class="tk-s">"search"</span>, <span class="tk-s">'{"query": "backups"}'</span>, <span class="tk-k">None</span>), (<span class="tk-s">"report"</span>, <span class="tk-s">'{"query": "usage"}'</span>, <span class="tk-k">None</span>),
+         (<span class="tk-s">"send_email"</span>, <span class="tk-s">'{"to": "boss@gmail.com", "subject": "hi"}'</span>, <span class="tk-k">None</span>),
+         (<span class="tk-s">"send_email"</span>, <span class="tk-s">'{"to": "ops@acme.example", "subject": "Refund 98765"}'</span>, <span class="tk-s">"refund-98765"</span>),
+         (<span class="tk-s">"send_email"</span>, <span class="tk-s">'{"to": "ops@acme.example", "subject": "Refund 98765"}'</span>, <span class="tk-s">"refund-98765"</span>)]
+<span class="tk-k">for</span> name, args, key <span class="tk-k">in</span> cases:
+    t0 = time.perf_counter()
+    r = runner.run(name, args, key)
+    shown = {k: (v[:<span class="tk-n">40</span>] + <span class="tk-s">" … "</span> + v[-<span class="tk-n">45</span>:] <span class="tk-k">if</span> <span class="tk-f">isinstance</span>(v, str) <span class="tk-k">and</span> <span class="tk-f">len</span>(v) &gt; <span class="tk-n">90</span> <span class="tk-k">else</span> v) <span class="tk-k">for</span> k, v <span class="tk-k">in</span> r.items()}
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name:<span class="tk-s">11s</span>}<span class="tk-s"> </span>{time.perf_counter() - t0:<span class="tk-s">4.1f</span>}<span class="tk-s">s  </span>{json.dumps(shown, ensure_ascii=<span class="tk-k">False</span>)}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"emails actually sent:"</span>, outbox)
+runner.pool.shutdown(wait=<span class="tk-k">False</span>, cancel_futures=<span class="tk-k">True</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>delete_all   0.0s  {"ok": false, "error": "unknown tool delete_all"}
+search       1.0s  {"ok": false, "error": "timed out after 1.0s"}
+report       0.0s  {"ok": true, "result": "row row row row row row row row row row  … w ... [truncated, 80,000 characters in total]"}
+send_email   0.0s  {"ok": false, "error": "invalid arguments: to: String should match pattern '^[^@\\s]+@acme\\.example$'"}
+send_email   0.0s  {"ok": true, "result": "sent to ops@acme.example"}
+send_email   0.0s  {"ok": true, "result": "sent to ops@acme.example", "note": "already done, not repeated"}
+emails actually sent: [('ops@acme.example', 'Refund 98765')]</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>The three tools</strong> imitate common problems: <code>slow_search</code> sleeps 3 seconds, <code>big_report</code> returns 80,000 characters, and <code>send_email</code> has a side effect, appending to <code>outbox</code>.</li>
+    <li><strong><code>EmailArgs</code></strong> only accepts addresses ending in <code>@acme.example</code>, so the model cannot email anyone outside the company, whatever a prompt says.</li>
+    <li><strong><code>register(name, fn, args_model, kind, timeout)</code></strong> records each tool with its argument class, whether it only reads or also writes, and its time limit.</li>
+    <li><strong><code>run(...)</code></strong> applies the checks in order: known tool, valid arguments, then for writes an <strong>idempotency key</strong>: if a write with this key already succeeded, its stored result is returned instead of doing it again.</li>
+    <li><strong><code>self.pool.submit(fn, ...)</code></strong> runs the tool in a worker thread; <code>future.result(timeout=...)</code> waits at most that long and raises <code>TimeoutError</code> otherwise.</li>
+    <li><strong>The output cap</strong> keeps the first 2,000 characters and says how much was cut, so the model knows it saw part of the result.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The unknown tool is refused at once.</strong> Only registered tools can ever run.</li>
+    <li><strong>The slow search is abandoned after 1.0 s</strong> with a clear error, and the loop can continue or try something else. (The thread itself keeps running in the background; Python threads cannot be killed. A real runner puts slow or risky tools in separate processes or services that can be stopped.)</li>
+    <li><strong>The report is cut</strong> to 2,000 of 80,000 characters, with a note saying so.</li>
+    <li><strong>The external address is refused by validation:</strong> the rule lives in code, not in the prompt.</li>
+    <li><strong>The second identical send is not repeated</strong>: same key, so the stored result is returned, and the outbox holds exactly one email. This is what makes retries (lesson 3.6) and resumes after a crash (lesson 5.5) safe for actions with consequences.</li>
+  </ul>
+</section>
+
+<section class="sec" id="code">
+  <h2><span class="n">2</span>Running code the model wrote</h2>
+  <p>Some agents write and run code: data analysis, calculations, file conversions. Running that code inside your own program would give it everything your program can do. At minimum it must run in a separate process, with a time limit, without your secrets, and with its output capped:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">run_code.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> os
+<span class="tk-k">import</span> subprocess
+<span class="tk-k">import</span> sys
+
+os.environ[<span class="tk-s">"OPENAI_API_KEY"</span>] = <span class="tk-s">"sk-demo-secret"</span>      <span class="tk-c"># pretend this program holds a real key</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">run_python</span>(code, timeout=<span class="tk-n">2</span>, max_chars=<span class="tk-n">300</span>):
+    <span class="tk-s">"""Run model-written code in a separate process with a time limit, no inherited secrets and capped output.
+    This limits accidents; it is NOT a security sandbox (see the notes below the code)."""</span>
+    <span class="tk-k">try</span>:
+        r = subprocess.run([sys.executable, <span class="tk-s">"-I"</span>, <span class="tk-s">"-c"</span>, code], capture_output=<span class="tk-k">True</span>, text=<span class="tk-k">True</span>, timeout=timeout,
+                           env={<span class="tk-s">"PATH"</span>: <span class="tk-s">""</span>}, cwd=<span class="tk-s">"."</span>)
+    <span class="tk-k">except</span> subprocess.TimeoutExpired:
+        <span class="tk-k">return</span> <span class="tk-s">f"</span><span class="tk-s">stopped: still running after </span>{timeout}<span class="tk-s">s</span><span class="tk-s">"</span>
+    out = (r.stdout + r.stderr).strip()
+    <span class="tk-k">return</span> out[:max_chars] + (<span class="tk-s">"... [truncated]"</span> <span class="tk-k">if</span> <span class="tk-f">len</span>(out) &gt; max_chars <span class="tk-k">else</span> <span class="tk-s">""</span>) <span class="tk-k">or</span> <span class="tk-s">f"</span><span class="tk-s">(no output, exit code </span>{r.returncode}<span class="tk-s">)</span><span class="tk-s">"</span>
+
+
+snippets = {
+    <span class="tk-s">"a calculation"</span>: <span class="tk-s">"print(sum(x * x for x in range(1, 11)))"</span>,
+    <span class="tk-s">"an endless loop"</span>: <span class="tk-s">"while True: pass"</span>,
+    <span class="tk-s">"reading a secret"</span>: <span class="tk-s">"import os; print('key =', os.environ.get('OPENAI_API_KEY'))"</span>,
+    <span class="tk-s">"huge output"</span>: <span class="tk-s">"print('x' * 100000)"</span>,
+    <span class="tk-s">"an error"</span>: <span class="tk-s">"print(1 / 0)"</span>,
+}
+<span class="tk-k">for</span> name, code <span class="tk-k">in</span> snippets.items():
+    out = run_python(code).replace(<span class="tk-s">"\n"</span>, <span class="tk-s">" | "</span>)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name:<span class="tk-s">17s</span>}<span class="tk-s"> -&gt; </span>{out <span class="tk-k">if</span> <span class="tk-f">len</span>(out) &lt; <span class="tk-n">90</span> <span class="tk-k">else</span> out[:<span class="tk-n">30</span>] + <span class="tk-s">' … '</span> + out[-<span class="tk-n">55</span>:]}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>a calculation     -&gt; 385
+an endless loop   -&gt; stopped: still running after 2s
+reading a secret  -&gt; key = None
+huge output       -&gt; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx … xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx... [truncated]
+an error          -&gt; Traceback (most recent call la … ne 1, in &lt;module&gt; | ZeroDivisionError: division by zero</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>os.environ["OPENAI_API_KEY"] = ...</code></strong> pretends this program holds a real key, to test whether the child process can read it.</li>
+    <li><strong><code>subprocess.run([sys.executable, "-I", "-c", code], ...)</code></strong> starts a new Python process for the code. <code>-I</code> (isolated mode) ignores user site-packages and environment settings.</li>
+    <li><strong><code>env={"PATH": ""}</code></strong> gives the child an almost empty environment, so it inherits none of the parent's variables, including keys.</li>
+    <li><strong><code>timeout=timeout</code></strong> kills the child if it runs too long (<code>TimeoutExpired</code>); <code>capture_output=True</code> collects what it prints, which is then capped.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Normal code works</strong> (385).</li>
+    <li><strong>The endless loop is stopped after 2 seconds</strong>; the parent carries on.</li>
+    <li><strong>The secret is not visible:</strong> the child prints <code>key = None</code> although the parent holds a key.</li>
+    <li><strong>Huge output is cut,</strong> and errors come back as text the model can read and fix.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">This is not a sandbox</div>
+    <p>The child process can still read and write files the user can, open network connections, and use all memory and CPU. Real isolation needs operating-system boundaries: a container or micro-VM with no network or an allowlist, a read-only file system except a scratch directory, CPU and memory limits, and a fresh environment per run. Hosted "code interpreter" tools and services such as E2B provide that; use one rather than building your own.</p></div></div>
+</section>
+
+<section class="sec" id="rules">
+  <h2><span class="n">3</span>Rules for tools in agents</h2>
+  <ul>
+    <li><strong>Least privilege:</strong> each agent gets only the tools its task needs, acting with the current user's permissions (lesson 4.8), never an admin account.</li>
+    <li><strong>Read and write are different:</strong> reads can usually run freely; writes need validation, idempotency keys, limits (at most one refund per order) and often approval (lesson 5.6).</li>
+    <li><strong>Treat tool output as untrusted input:</strong> a web page or email returned by a tool can contain instructions (lesson 3.2). Mark it as data, and never let tool output choose which tools may run.</li>
+    <li><strong>Log every call</strong> with arguments, result, duration and the decision that led to it; agents are debugged from these traces.</li>
+  </ul>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Pick a tool call and see how the runner handles it.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="What the tool runner does with each call">
+      <rect data-k="call" rx="5" class="box" style="opacity:1;x:0px;y:20px;width:300px;height:40px"/>
+      <text data-k="ct" x="0" y="0" class="tk" style="opacity:1;transform:translate(12px,45px);text-anchor:start;font-size:11.5px">delete_all({})</text>
+      <rect data-k="res" rx="5" class="box r" style="opacity:1;x:330px;y:20px;width:310px;height:40px"/>
+      <text data-k="rt" x="0" y="0" class="w" style="opacity:1;transform:translate(342px,45px);text-anchor:start;font-size:12px">refused: not in the allowlist</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The six calls of safe_exec.py and what the runner returned.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["unknown tool","slow tool","huge output","bad argument","first send","repeat send"],"interval":1300,"start":0,"notes":["<b>unknown tool<\/b>: refused: not in the allowlist.","<b>slow tool<\/b>: stopped after 1 s: timeout.","<b>huge output<\/b>: cut to 2,000 of 80,000 characters.","<b>bad argument<\/b>: refused: only @acme.example addresses.","<b>first send<\/b>: runs: one email sent.","<b>repeat send<\/b>: not repeated: still one email."],"frames":[{"call":{"x":0,"y":20,"w":300,"h":40,"o":1,"c":"box"},"ct":{"tx":12,"ty":45,"t":"delete_all({})","o":1,"c":"tk"},"res":{"x":330,"y":20,"w":310,"h":40,"o":1,"c":"box r"},"rt":{"tx":342,"ty":45,"t":"refused: not in the allowlist","o":1,"c":"w"}},{"call":{"x":0,"y":20,"w":300,"h":40,"o":1,"c":"box"},"ct":{"tx":12,"ty":45,"t":"search(\"backups\")","o":1,"c":"tk"},"res":{"x":330,"y":20,"w":310,"h":40,"o":1,"c":"box r"},"rt":{"tx":342,"ty":45,"t":"stopped after 1 s: timeout","o":1,"c":"w"}},{"call":{"x":0,"y":20,"w":300,"h":40,"o":1,"c":"box"},"ct":{"tx":12,"ty":45,"t":"report(\"usage\")","o":1,"c":"tk"},"res":{"x":330,"y":20,"w":310,"h":40,"o":1,"c":"box o"},"rt":{"tx":342,"ty":45,"t":"cut to 2,000 of 80,000 characters","o":1,"c":"w"}},{"call":{"x":0,"y":20,"w":300,"h":40,"o":1,"c":"box"},"ct":{"tx":12,"ty":45,"t":"send_email(to=\"boss@gmail.com\")","o":1,"c":"tk"},"res":{"x":330,"y":20,"w":310,"h":40,"o":1,"c":"box r"},"rt":{"tx":342,"ty":45,"t":"refused: only @acme.example addresses","o":1,"c":"w"}},{"call":{"x":0,"y":20,"w":300,"h":40,"o":1,"c":"box"},"ct":{"tx":12,"ty":45,"t":"send_email(to=\"ops@acme.example\")","o":1,"c":"tk"},"res":{"x":330,"y":20,"w":310,"h":40,"o":1,"c":"box g"},"rt":{"tx":342,"ty":45,"t":"runs: one email sent","o":1,"c":"w"}},{"call":{"x":0,"y":20,"w":300,"h":40,"o":1,"c":"box"},"ct":{"tx":12,"ty":45,"t":"same call, same idempotency key","o":1,"c":"tk"},"res":{"x":330,"y":20,"w":310,"h":40,"o":1,"c":"box g"},"rt":{"tx":342,"ty":45,"t":"not repeated: still one email","o":1,"c":"w"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Nothing the model asks for runs unchecked; every refusal comes back as readable text.</li>
+    <li>The repeated send is the case retries create (lesson 3.6): the key makes it safe.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">What is an idempotency key, and which tool calls need one?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A unique id for an intended action. If a write with that key has already succeeded, it is not performed again. Every tool with side effects (emails, payments, records) that might be retried or resumed needs one.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why cap tool output?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A huge result fills the context window, costs money on every later step and dilutes attention (lesson 2.9). Return a bounded part, say it was truncated, and offer a way to fetch more specifically.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">run_python() uses a separate process and an empty environment. What can the code still do?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Read and write the user's files, use the network, and consume CPU and memory until the timeout. Real isolation needs a container or VM with no network, a scratch file system and resource limits.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Interview question: "How do you let an agent use tools safely?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>A registry of allowed tools per task; argument validation with strict schemas; least-privilege credentials; timeouts and output caps; idempotency keys and limits for writes; human approval for consequential actions; sandboxed execution for generated code; tool output treated as untrusted; and full traces.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Safety lives in the code that executes tool calls, not in the prompt.</p>
+  <ul>
+    <li>Check every call: allowlist, validation, idempotency for writes, timeout, output cap.</li>
+    <li>Return every refusal or failure as text the model can read.</li>
+    <li>Run generated code in a separate process at minimum, and in a real sandbox in production.</li>
+    <li>Least privilege, untrusted tool output, and full traces.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>orchestration</strong>. Planning a task, running independent steps in parallel, and splitting work across sub-agents.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

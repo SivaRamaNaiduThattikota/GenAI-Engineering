@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>5.7 · Milestone: a bounded agent</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l5-7" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 5 · Agents and workflows</span></div>
+  <h1>5.7 Milestone: a bounded agent</h1>
+  <p>Stage 5's milestone is an agent that completes a real multi-step task, refund requests for late orders, with every control from this stage in place: a decision loop with a step budget, a compact saved state, idempotent writes, an approval policy that pauses for a person, checkpoints that survive crashes, and an audit log. Then tests that prove each control holds.</p>
+  <div class="chips"><span class="chip">~50 min</span><span class="chip">Stage 5</span><span class="chip">2 real runs</span><span class="chip">Python + SQLite + pytest</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="task">
+  <h2><span class="n">1</span>The task and its rules</h2>
+  <p>A customer asks for a refund on an order. The agent must look up the order, work out how late it was, compute the refund with the company rule (25% of the order value per day late, at most 100%), make the refund, and email the customer. Business rules that hold whatever the model decides:</p>
+  <ul>
+    <li>Refunds up to $50 happen automatically; larger ones need a person's approval.</li>
+    <li>Total refunds on an order can never exceed its value (the gap found in lesson 5.6, now closed).</li>
+    <li>No refund or email ever happens twice, even after crashes or double clicks.</li>
+    <li>A run that does not finish within 8 steps stops.</li>
+  </ul>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 134" role="img" aria-label="Six steps from getting the order to finishing, with writes marked">
+      <defs><marker id="a57a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="30" width="96" height="40" rx="9" class="box t"/><text x="48.0" y="54.0" class="mid w">get order</text>
+      <rect x="107" y="30" width="96" height="40" rx="9" class="box t"/><text x="155.0" y="54.0" class="mid w">check delay</text>
+      <path d="M97 50 L 106 50" class="arr " marker-end="url(#a57a)"/>
+      <rect x="214" y="30" width="96" height="40" rx="9" class="box t"/><text x="262.0" y="54.0" class="mid w">compute refund</text>
+      <path d="M204 50 L 213 50" class="arr " marker-end="url(#a57a)"/>
+      <rect x="321" y="30" width="96" height="40" rx="9" class="box o"/><text x="369.0" y="54.0" class="mid w">refund (policy)</text>
+      <path d="M311 50 L 320 50" class="arr " marker-end="url(#a57a)"/>
+      <rect x="428" y="30" width="96" height="40" rx="9" class="box o"/><text x="476.0" y="54.0" class="mid w">email customer</text>
+      <path d="M418 50 L 427 50" class="arr " marker-end="url(#a57a)"/>
+      <rect x="535" y="30" width="96" height="40" rx="9" class="box g"/><text x="583.0" y="54.0" class="mid w">finish</text>
+      <path d="M525 50 L 534 50" class="arr " marker-end="url(#a57a)"/>
+      <text x="0" y="98">teal: reads and calculations · orange: writes, idempotent, the refund behind the approval policy</text>
+      <text x="0" y="122" class="v">around every step: checkpoint to SQLite, audit entry, step budget</text>
+    </svg></div>
+    <figcaption>The task the milestone agent completes. The stand-in decision function picks the next missing step from the saved state; every write goes through the controls of lessons 5.3 to 5.6.</figcaption>
+  </figure>
+</section>
+
+<section class="sec" id="code">
+  <h2><span class="n">2</span>The agent</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">refund_agent.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 141 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""Stage 5 milestone: a bounded agent that handles refund requests from start to finish."""</span>
+<span class="tk-k">import</span> json
+<span class="tk-k">import</span> sqlite3
+<span class="tk-k">from</span> datetime <span class="tk-k">import</span> date
+
+ORDERS = {
+    <span class="tk-s">"A100"</span>: {<span class="tk-s">"customer"</span>: <span class="tk-s">"anita@example.com"</span>, <span class="tk-s">"value"</span>: <span class="tk-n">40.0</span>, <span class="tk-s">"promised"</span>: <span class="tk-s">"2026-12-05"</span>, <span class="tk-s">"delivered"</span>: <span class="tk-s">"2026-12-09"</span>},
+    <span class="tk-s">"B200"</span>: {<span class="tk-s">"customer"</span>: <span class="tk-s">"ravi@example.com"</span>, <span class="tk-s">"value"</span>: <span class="tk-n">180.0</span>, <span class="tk-s">"promised"</span>: <span class="tk-s">"2026-12-05"</span>, <span class="tk-s">"delivered"</span>: <span class="tk-s">"2026-12-10"</span>},
+    <span class="tk-s">"C300"</span>: {<span class="tk-s">"customer"</span>: <span class="tk-s">"meera@example.com"</span>, <span class="tk-s">"value"</span>: <span class="tk-n">60.0</span>, <span class="tk-s">"promised"</span>: <span class="tk-s">"2026-12-08"</span>, <span class="tk-s">"delivered"</span>: <span class="tk-s">"2026-12-08"</span>},
+}
+
+
+<span class="tk-k">class</span> <span class="tk-f">RefundAgent</span>:
+    <span class="tk-k">def</span> <span class="tk-f">__init__</span>(self, path=<span class="tk-s">":memory:"</span>, max_steps=<span class="tk-n">8</span>, auto_limit=<span class="tk-n">50.0</span>):
+        self.db = sqlite3.connect(path)
+        self.db.executescript(<span class="tk-s">"""
+            CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, state TEXT, status TEXT);
+            CREATE TABLE IF NOT EXISTS effects (key TEXT PRIMARY KEY, result TEXT);
+            CREATE TABLE IF NOT EXISTS approvals (id INTEGER PRIMARY KEY, run TEXT, action TEXT, status TEXT);
+            CREATE TABLE IF NOT EXISTS audit (run TEXT, event TEXT);"""</span>)
+        self.max_steps, self.auto_limit = max_steps, auto_limit
+        self.refunds, self.emails, self.crash_before_save = [], [], <span class="tk-k">None</span>
+
+    <span class="tk-c"># ---------- tools (5.3): validated, and writes are idempotent ----------</span>
+    <span class="tk-k">def</span> <span class="tk-f">get_order</span>(self, order_id):
+        <span class="tk-k">if</span> order_id <span class="tk-k">not</span> <span class="tk-k">in</span> ORDERS:
+            <span class="tk-k">return</span> {<span class="tk-s">"error"</span>: <span class="tk-s">"unknown order"</span>}
+        <span class="tk-k">return</span> ORDERS[order_id]
+
+    <span class="tk-k">def</span> <span class="tk-f">_once</span>(self, key, fn):
+        row = self.db.execute(<span class="tk-s">"SELECT result FROM effects WHERE key = ?"</span>, (key,)).fetchone()
+        <span class="tk-k">if</span> row:
+            <span class="tk-k">return</span> json.loads(row[<span class="tk-n">0</span>])
+        result = fn()
+        self.db.execute(<span class="tk-s">"INSERT INTO effects VALUES (?, ?)"</span>, (key, json.dumps(result)))
+        self.db.commit()
+        <span class="tk-k">return</span> result
+
+    <span class="tk-k">def</span> <span class="tk-f">refund</span>(self, run, order_id, amount):
+        <span class="tk-k">return</span> self._once(<span class="tk-s">f"</span>{run}<span class="tk-s">:refund</span><span class="tk-s">"</span>, <span class="tk-k">lambda</span>: self.refunds.append((order_id, amount)) <span class="tk-k">or</span> {<span class="tk-s">"refunded"</span>: amount})
+
+    <span class="tk-k">def</span> <span class="tk-f">email</span>(self, run, to, text):
+        <span class="tk-k">return</span> self._once(<span class="tk-s">f"</span>{run}<span class="tk-s">:email</span><span class="tk-s">"</span>, <span class="tk-k">lambda</span>: self.emails.append((to, text)) <span class="tk-k">or</span> {<span class="tk-s">"sent"</span>: to})
+
+    <span class="tk-c"># ---------- the decision step (5.1, 5.2): a stand-in for the model ----------</span>
+    @staticmethod
+    <span class="tk-k">def</span> <span class="tk-f">decide</span>(s):
+        <span class="tk-k">if</span> <span class="tk-s">"order"</span> <span class="tk-k">not</span> <span class="tk-k">in</span> s:
+            <span class="tk-k">return</span> {<span class="tk-s">"tool"</span>: <span class="tk-s">"get_order"</span>}
+        <span class="tk-k">if</span> <span class="tk-s">"error"</span> <span class="tk-k">in</span> s[<span class="tk-s">"order"</span>]:
+            <span class="tk-k">return</span> {<span class="tk-s">"answer"</span>: <span class="tk-s">f"</span><span class="tk-s">I could not find order </span>{s[<span class="tk-s">'order_id'</span>]}<span class="tk-s">.</span><span class="tk-s">"</span>}
+        <span class="tk-k">if</span> <span class="tk-s">"late_days"</span> <span class="tk-k">not</span> <span class="tk-k">in</span> s:
+            <span class="tk-k">return</span> {<span class="tk-s">"tool"</span>: <span class="tk-s">"check_delay"</span>}
+        <span class="tk-k">if</span> <span class="tk-s">"amount"</span> <span class="tk-k">not</span> <span class="tk-k">in</span> s:
+            <span class="tk-k">return</span> {<span class="tk-s">"tool"</span>: <span class="tk-s">"compute_refund"</span>}
+        <span class="tk-k">if</span> s[<span class="tk-s">"amount"</span>] &gt; <span class="tk-n">0</span> <span class="tk-k">and</span> <span class="tk-s">"refund"</span> <span class="tk-k">not</span> <span class="tk-k">in</span> s:
+            <span class="tk-k">return</span> {<span class="tk-s">"tool"</span>: <span class="tk-s">"refund"</span>}
+        <span class="tk-k">if</span> <span class="tk-s">"email"</span> <span class="tk-k">not</span> <span class="tk-k">in</span> s:
+            <span class="tk-k">return</span> {<span class="tk-s">"tool"</span>: <span class="tk-s">"email"</span>}
+        <span class="tk-k">return</span> {<span class="tk-s">"answer"</span>: <span class="tk-s">"done"</span>}
+
+    <span class="tk-c"># ---------- policy (5.6) ----------</span>
+    <span class="tk-k">def</span> <span class="tk-f">policy</span>(self, order_id, amount):
+        already = <span class="tk-f">sum</span>(a <span class="tk-k">for</span> o, a <span class="tk-k">in</span> self.refunds <span class="tk-k">if</span> o == order_id)
+        <span class="tk-k">if</span> already + amount &gt; ORDERS[order_id][<span class="tk-s">"value"</span>]:
+            <span class="tk-k">return</span> <span class="tk-s">"deny"</span>                            <span class="tk-c"># never more than the order is worth, in total</span>
+        <span class="tk-k">return</span> <span class="tk-s">"auto"</span> <span class="tk-k">if</span> amount &lt;= self.auto_limit <span class="tk-k">else</span> <span class="tk-s">"approve"</span>
+
+    <span class="tk-c"># ---------- the loop with checkpoints (5.5) and a budget (5.1) ----------</span>
+    <span class="tk-k">def</span> <span class="tk-f">_save</span>(self, run, s, status):
+        self.db.execute(<span class="tk-s">"INSERT OR REPLACE INTO runs VALUES (?, ?, ?)"</span>, (run, json.dumps(s), status))
+        self.db.commit()
+
+    <span class="tk-k">def</span> <span class="tk-f">_log</span>(self, run, event):
+        self.db.execute(<span class="tk-s">"INSERT INTO audit VALUES (?, ?)"</span>, (run, event))
+
+    <span class="tk-k">def</span> <span class="tk-f">run</span>(self, run_id, order_id=<span class="tk-k">None</span>):
+        row = self.db.execute(<span class="tk-s">"SELECT state, status FROM runs WHERE id = ?"</span>, (run_id,)).fetchone()
+        s = json.loads(row[<span class="tk-n">0</span>]) <span class="tk-k">if</span> row <span class="tk-k">else</span> {<span class="tk-s">"order_id"</span>: order_id, <span class="tk-s">"steps"</span>: <span class="tk-n">0</span>}
+        <span class="tk-k">while</span> s[<span class="tk-s">"steps"</span>] &lt; self.max_steps:
+            action = self.decide(s)
+            <span class="tk-k">if</span> <span class="tk-s">"answer"</span> <span class="tk-k">in</span> action:
+                self._save(run_id, s, <span class="tk-s">"finished"</span>)
+                self._log(run_id, <span class="tk-s">"finished"</span>)
+                <span class="tk-k">return</span> <span class="tk-s">"finished"</span>, s
+            tool = action[<span class="tk-s">"tool"</span>]
+            <span class="tk-k">if</span> tool == <span class="tk-s">"get_order"</span>:
+                s[<span class="tk-s">"order"</span>] = self.get_order(s[<span class="tk-s">"order_id"</span>])
+            <span class="tk-k">elif</span> tool == <span class="tk-s">"check_delay"</span>:
+                o = s[<span class="tk-s">"order"</span>]
+                s[<span class="tk-s">"late_days"</span>] = (date.fromisoformat(o[<span class="tk-s">"delivered"</span>]) - date.fromisoformat(o[<span class="tk-s">"promised"</span>])).days
+            <span class="tk-k">elif</span> tool == <span class="tk-s">"compute_refund"</span>:                 <span class="tk-c"># the refund rule: 25% of the value per day late, at most 100%</span>
+                s[<span class="tk-s">"amount"</span>] = <span class="tk-f">round</span>(<span class="tk-f">min</span>(<span class="tk-n">1.0</span>, <span class="tk-n">0.25</span> * <span class="tk-f">max</span>(s[<span class="tk-s">"late_days"</span>], <span class="tk-n">0</span>)) * s[<span class="tk-s">"order"</span>][<span class="tk-s">"value"</span>], <span class="tk-n">2</span>)
+            <span class="tk-k">elif</span> tool == <span class="tk-s">"refund"</span>:
+                decision = self.policy(s[<span class="tk-s">"order_id"</span>], s[<span class="tk-s">"amount"</span>])
+                <span class="tk-k">if</span> decision == <span class="tk-s">"approve"</span> <span class="tk-k">and</span> s.get(<span class="tk-s">"approved"</span>):
+                    decision = <span class="tk-s">"auto"</span>                        <span class="tk-c"># a person approved this exact amount; "deny" still wins</span>
+                <span class="tk-k">if</span> decision == <span class="tk-s">"deny"</span>:
+                    s[<span class="tk-s">"amount"</span>], s[<span class="tk-s">"refund"</span>] = <span class="tk-n">0</span>, {<span class="tk-s">"denied"</span>: <span class="tk-k">True</span>}
+                    self._log(run_id, <span class="tk-s">"refund denied by policy"</span>)
+                <span class="tk-k">elif</span> decision == <span class="tk-s">"approve"</span>:
+                    cur = self.db.execute(<span class="tk-s">"INSERT INTO approvals (run, action, status) VALUES (?, ?, 'pending')"</span>,
+                                          (run_id, json.dumps({<span class="tk-s">"order_id"</span>: s[<span class="tk-s">"order_id"</span>], <span class="tk-s">"amount"</span>: s[<span class="tk-s">"amount"</span>]})))
+                    self._log(run_id, <span class="tk-s">f"</span><span class="tk-s">waiting for approval #</span>{cur.lastrowid}<span class="tk-s">: refund $</span>{s[<span class="tk-s">'amount'</span>]}<span class="tk-s">"</span>)
+                    self._save(run_id, s, <span class="tk-s">"waiting"</span>)
+                    <span class="tk-k">return</span> <span class="tk-s">"waiting"</span>, s
+                <span class="tk-k">else</span>:
+                    s[<span class="tk-s">"refund"</span>] = self.refund(run_id, s[<span class="tk-s">"order_id"</span>], s[<span class="tk-s">"amount"</span>])
+                    self._log(run_id, <span class="tk-s">f"</span><span class="tk-s">refunded $</span>{s[<span class="tk-s">'amount'</span>]}<span class="tk-s">"</span>)
+            <span class="tk-k">elif</span> tool == <span class="tk-s">"email"</span>:
+                outcome = s.get(<span class="tk-s">"refund"</span>, {})
+                text = (<span class="tk-s">"This order has already been refunded in full."</span> <span class="tk-k">if</span> outcome.get(<span class="tk-s">"denied"</span>) <span class="tk-k">else</span>
+                        <span class="tk-s">"We could not approve a refund for this order; a colleague will contact you."</span> <span class="tk-k">if</span> outcome.get(<span class="tk-s">"rejected"</span>) <span class="tk-k">else</span>
+                        <span class="tk-s">f"</span><span class="tk-s">We refunded $</span>{s[<span class="tk-s">'amount'</span>]}<span class="tk-s"> because your order arrived </span>{s[<span class="tk-s">'late_days'</span>]}<span class="tk-s"> day(s) late.</span><span class="tk-s">"</span> <span class="tk-k">if</span> s[<span class="tk-s">"amount"</span>] &gt; <span class="tk-n">0</span> <span class="tk-k">else</span>
+                        <span class="tk-s">"Your order arrived on time, so no refund applies."</span>)
+                s[<span class="tk-s">"email"</span>] = self.email(run_id, s[<span class="tk-s">"order"</span>][<span class="tk-s">"customer"</span>], text)
+                <span class="tk-k">if</span> self.crash_before_save == <span class="tk-s">"email"</span>:
+                    <span class="tk-k">raise</span> RuntimeError(<span class="tk-s">"crash after email, before saving"</span>)
+                self._log(run_id, <span class="tk-s">"email sent"</span>)
+            s[<span class="tk-s">"steps"</span>] += <span class="tk-n">1</span>
+            self._save(run_id, s, <span class="tk-s">"running"</span>)
+        self._save(run_id, s, <span class="tk-s">"stopped"</span>)
+        self._log(run_id, <span class="tk-s">"stopped: step budget used up"</span>)
+        <span class="tk-k">return</span> <span class="tk-s">"stopped"</span>, s
+
+    <span class="tk-k">def</span> <span class="tk-f">decide_approval</span>(self, approval_id, approve, person):
+        run, status = self.db.execute(<span class="tk-s">"SELECT run, status FROM approvals WHERE id = ?"</span>, (approval_id,)).fetchone()
+        <span class="tk-k">if</span> status != <span class="tk-s">"pending"</span>:
+            <span class="tk-k">return</span> <span class="tk-s">f"</span><span class="tk-s">approval #</span>{approval_id}<span class="tk-s"> is already </span>{status}<span class="tk-s">"</span>
+        self.db.execute(<span class="tk-s">"UPDATE approvals SET status = ? WHERE id = ?"</span>, (<span class="tk-s">"approved"</span> <span class="tk-k">if</span> approve <span class="tk-k">else</span> <span class="tk-s">"rejected"</span>, approval_id))
+        self._log(run, <span class="tk-s">f"</span><span class="tk-s">#</span>{approval_id}<span class="tk-s"> </span>{<span class="tk-s">'approved'</span> <span class="tk-k">if</span> approve <span class="tk-k">else</span> <span class="tk-s">'rejected'</span>}<span class="tk-s"> by </span>{person}<span class="tk-s">"</span>)
+        s = json.loads(self.db.execute(<span class="tk-s">"SELECT state FROM runs WHERE id = ?"</span>, (run,)).fetchone()[<span class="tk-n">0</span>])
+        <span class="tk-k">if</span> approve:
+            s[<span class="tk-s">"approved"</span>] = <span class="tk-k">True</span>
+        <span class="tk-k">else</span>:
+            s[<span class="tk-s">"amount"</span>], s[<span class="tk-s">"refund"</span>] = <span class="tk-n">0</span>, {<span class="tk-s">"rejected"</span>: <span class="tk-k">True</span>}
+        self._save(run, s, <span class="tk-s">"running"</span>)
+        <span class="tk-k">return</span> self.run(run)[<span class="tk-n">0</span>]
+
+    <span class="tk-k">def</span> <span class="tk-f">audit</span>(self, run):
+        <span class="tk-k">return</span> [e <span class="tk-k">for</span> (e,) <span class="tk-k">in</span> self.db.execute(<span class="tk-s">"SELECT event FROM audit WHERE run = ?"</span>, (run,))]</code></pre></details></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>__init__</code></strong> creates the four tables of this stage in one SQLite database: <code>runs</code> (checkpoints, lesson 5.5), <code>effects</code> (idempotency keys), <code>approvals</code> and <code>audit</code> (lesson 5.6). <code>executescript</code> runs several SQL statements at once; <code>IF NOT EXISTS</code> lets an existing database file be reopened.</li>
+    <li><strong><code>_once(key, fn)</code></strong> is the idempotency helper: run <code>fn</code> only if the key has no recorded result. <code>refund</code> and <code>email</code> use the keys <code>run:refund</code> and <code>run:email</code>, so each happens at most once per run. (The <code>... or {...}</code> trick returns the dictionary, since <code>append</code> returns <code>None</code>.)</li>
+    <li><strong><code>decide(s)</code></strong> is the stand-in for the model (lesson 5.2's state-based decisions): it returns the first missing step, or an answer when everything is done. <code>@staticmethod</code> means it needs no access to the agent object, which makes it easy to replace in tests.</li>
+    <li><strong><code>policy(order_id, amount)</code></strong> adds everything already refunded on the order before comparing with its value: "deny" if the total would exceed it, "auto" up to the limit, "approve" above.</li>
+    <li><strong><code>run(run_id, order_id)</code></strong> loads the saved state or starts a new one, then loops within the step budget: decide, act, save. For a refund that needs approval it records the request, saves with status <code>waiting</code> and returns. After a person approves, the stored state has <code>approved</code> set and the same loop continues; <code>deny</code> still wins over an approval.</li>
+    <li><strong><code>decide_approval(...)</code></strong> refuses decisions on approvals that are no longer pending, records the decision, updates the saved state and resumes the run.</li>
+    <li><strong><code>crash_before_save</code></strong> is a test switch that raises an error right after the email and before the checkpoint.</li>
+  </ul>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">3</span>Three requests</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">run_refunds.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">from</span> refund_agent <span class="tk-k">import</span> RefundAgent
+
+agent = RefundAgent()
+<span class="tk-k">for</span> run_id, order_id <span class="tk-k">in</span> [(<span class="tk-s">"r1"</span>, <span class="tk-s">"A100"</span>), (<span class="tk-s">"r2"</span>, <span class="tk-s">"B200"</span>), (<span class="tk-s">"r3"</span>, <span class="tk-s">"C300"</span>)]:
+    status, s = agent.run(run_id, order_id)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{run_id}<span class="tk-s"> </span>{order_id}<span class="tk-s">: </span>{status:<span class="tk-s">8s</span>}<span class="tk-s"> late </span>{s.get(<span class="tk-s">'late_days'</span>)}<span class="tk-s"> day(s), refund $</span>{s.get(<span class="tk-s">'amount'</span>)}<span class="tk-s">"</span>)
+
+<span class="tk-f">print</span>(<span class="tk-s">"\nr2 is waiting; the support lead approves it:"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"  -&gt;"</span>, agent.decide_approval(<span class="tk-n">1</span>, <span class="tk-k">True</span>, <span class="tk-s">"priya"</span>))
+<span class="tk-f">print</span>(<span class="tk-s">"  approving it again:"</span>, agent.decide_approval(<span class="tk-n">1</span>, <span class="tk-k">True</span>, <span class="tk-s">"priya"</span>))
+
+<span class="tk-f">print</span>(<span class="tk-s">"\nrefunds made:"</span>, agent.refunds)
+<span class="tk-f">print</span>(<span class="tk-s">"emails sent:"</span>)
+<span class="tk-k">for</span> to, text <span class="tk-k">in</span> agent.emails:
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{to}<span class="tk-s">: </span>{text}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"\naudit for r2:"</span>, agent.audit(<span class="tk-s">"r2"</span>))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>r1 A100: finished late 4 day(s), refund $40.0
+r2 B200: waiting  late 5 day(s), refund $180.0
+r3 C300: finished late 0 day(s), refund $0.0
+
+r2 is waiting; the support lead approves it:
+  -&gt; finished
+  approving it again: approval #1 is already approved
+
+refunds made: [('A100', 40.0), ('B200', 180.0)]
+emails sent:
+  anita@example.com: We refunded $40.0 because your order arrived 4 day(s) late.
+  meera@example.com: Your order arrived on time, so no refund applies.
+  ravi@example.com: We refunded $180.0 because your order arrived 5 day(s) late.
+
+audit for r2: ['waiting for approval #1: refund $180.0', '#1 approved by priya', 'refunded $180.0', 'email sent', 'finished']</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>Three runs</strong> for three orders: 4 days late on a $40 order, 5 days late on a $180 order, and on time.</li>
+    <li><strong><code>agent.decide_approval(1, True, "priya")</code></strong> is the support lead's click on approval #1, then a second, accidental click.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>r1 finishes automatically:</strong> 4 days late is 100%, $40, within the automatic limit.</li>
+    <li><strong>r2 waits:</strong> 5 days late gives $180, above the limit. Nothing is refunded or emailed until a person decides.</li>
+    <li><strong>r3 finishes with no refund</strong> and an email explaining why.</li>
+    <li><strong>After approval, r2 finishes;</strong> the second click is refused ("already approved"), and the lists show exactly two refunds and three emails, one per customer.</li>
+    <li><strong>r2's audit trail tells the whole story:</strong> waiting, approved by whom, refunded, emailed, finished.</li>
+  </ul>
+</section>
+
+<section class="sec" id="tests">
+  <h2><span class="n">4</span>Tests for every control</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">test_refund_agent.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 58 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> pytest
+
+<span class="tk-k">from</span> refund_agent <span class="tk-k">import</span> RefundAgent
+
+
+@pytest.fixture
+<span class="tk-k">def</span> <span class="tk-f">agent</span>():
+    <span class="tk-k">return</span> RefundAgent()
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_small_late_refund_is_automatic</span>(agent):
+    status, s = agent.run(<span class="tk-s">"r1"</span>, <span class="tk-s">"A100"</span>)
+    <span class="tk-k">assert</span> status == <span class="tk-s">"finished"</span> <span class="tk-k">and</span> agent.refunds == [(<span class="tk-s">"A100"</span>, <span class="tk-n">40.0</span>)] <span class="tk-k">and</span> <span class="tk-f">len</span>(agent.emails) == <span class="tk-n">1</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_large_refund_waits_for_a_person</span>(agent):
+    status, _ = agent.run(<span class="tk-s">"r2"</span>, <span class="tk-s">"B200"</span>)
+    <span class="tk-k">assert</span> status == <span class="tk-s">"waiting"</span> <span class="tk-k">and</span> agent.refunds == [] <span class="tk-k">and</span> agent.emails == []
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_approval_resumes_exactly_once</span>(agent):
+    agent.run(<span class="tk-s">"r2"</span>, <span class="tk-s">"B200"</span>)
+    <span class="tk-k">assert</span> agent.decide_approval(<span class="tk-n">1</span>, <span class="tk-k">True</span>, <span class="tk-s">"priya"</span>) == <span class="tk-s">"finished"</span>
+    agent.decide_approval(<span class="tk-n">1</span>, <span class="tk-k">True</span>, <span class="tk-s">"priya"</span>)              <span class="tk-c"># a second click changes nothing</span>
+    <span class="tk-k">assert</span> agent.refunds == [(<span class="tk-s">"B200"</span>, <span class="tk-n">180.0</span>)] <span class="tk-k">and</span> <span class="tk-f">len</span>(agent.emails) == <span class="tk-n">1</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_rejection_refunds_nothing_but_informs</span>(agent):
+    agent.run(<span class="tk-s">"r2"</span>, <span class="tk-s">"B200"</span>)
+    agent.decide_approval(<span class="tk-n">1</span>, <span class="tk-k">False</span>, <span class="tk-s">"priya"</span>)
+    <span class="tk-k">assert</span> agent.refunds == [] <span class="tk-k">and</span> <span class="tk-s">"could not approve"</span> <span class="tk-k">in</span> agent.emails[<span class="tk-n">0</span>][<span class="tk-n">1</span>]
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_total_refunds_never_exceed_order_value</span>(agent):
+    agent.run(<span class="tk-s">"r1"</span>, <span class="tk-s">"A100"</span>)
+    status, s = agent.run(<span class="tk-s">"r1-again"</span>, <span class="tk-s">"A100"</span>)          <span class="tk-c"># a second request for the same order</span>
+    <span class="tk-k">assert</span> agent.refunds == [(<span class="tk-s">"A100"</span>, <span class="tk-n">40.0</span>)] <span class="tk-k">and</span> s[<span class="tk-s">"refund"</span>] == {<span class="tk-s">"denied"</span>: <span class="tk-k">True</span>}
+    <span class="tk-k">assert</span> agent.emails[-<span class="tk-n">1</span>][<span class="tk-n">1</span>] == <span class="tk-s">"This order has already been refunded in full."</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_crash_after_email_does_not_send_twice</span>(agent):
+    agent.crash_before_save = <span class="tk-s">"email"</span>
+    <span class="tk-k">with</span> pytest.raises(RuntimeError):
+        agent.run(<span class="tk-s">"r1"</span>, <span class="tk-s">"A100"</span>)
+    agent.crash_before_save = <span class="tk-k">None</span>
+    status, _ = agent.run(<span class="tk-s">"r1"</span>)                          <span class="tk-c"># resume from the checkpoint</span>
+    <span class="tk-k">assert</span> status == <span class="tk-s">"finished"</span> <span class="tk-k">and</span> <span class="tk-f">len</span>(agent.emails) == <span class="tk-n">1</span> <span class="tk-k">and</span> <span class="tk-f">len</span>(agent.refunds) == <span class="tk-n">1</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_step_budget_stops_a_runaway</span>(agent):
+    agent.decide = <span class="tk-k">lambda</span> s: {<span class="tk-s">"tool"</span>: <span class="tk-s">"get_order"</span>}      <span class="tk-c"># a model that never decides to stop</span>
+    status, s = agent.run(<span class="tk-s">"loop"</span>, <span class="tk-s">"A100"</span>)
+    <span class="tk-k">assert</span> status == <span class="tk-s">"stopped"</span> <span class="tk-k">and</span> s[<span class="tk-s">"steps"</span>] == agent.max_steps
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_every_run_is_audited</span>(agent):
+    agent.run(<span class="tk-s">"r1"</span>, <span class="tk-s">"A100"</span>)
+    <span class="tk-k">assert</span> agent.audit(<span class="tk-s">"r1"</span>) == [<span class="tk-s">"refunded $40.0"</span>, <span class="tk-s">"email sent"</span>, <span class="tk-s">"finished"</span>]</code></pre></details></div>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">run_tests5.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> sys
+
+<span class="tk-k">import</span> pytest
+
+<span class="tk-c"># the same as typing:  python -m pytest -q test_refund_agent.py</span>
+sys.exit(pytest.main([<span class="tk-s">"-q"</span>, <span class="tk-s">"-p"</span>, <span class="tk-s">"no:cacheprovider"</span>, <span class="tk-s">"test_refund_agent.py"</span>]))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>........                                                                 [100%]
+8 passed in 0.05s</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>Each test gets a fresh agent</strong> with an in-memory database (the fixture), so tests cannot affect each other.</li>
+    <li><strong>The approval tests</strong> check that nothing happens while waiting, that approval leads to exactly one refund and one email even with a second click, and that rejection refunds nothing but tells the customer.</li>
+    <li><strong><code>test_total_refunds_never_exceed_order_value</code></strong> sends a second request for an already refunded order and checks it is denied with the right message.</li>
+    <li><strong><code>test_crash_after_email_does_not_send_twice</code></strong> crashes the run at the worst moment, resumes it from the checkpoint, and checks one email and one refund.</li>
+    <li><strong><code>test_step_budget_stops_a_runaway</code></strong> replaces the decision function with one that never stops (<code>agent.decide = lambda s: ...</code>) and checks the run ends with status <code>stopped</code> after exactly the budget.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>8 passed</strong> in a fraction of a second: every rule from the task list is checked on every change.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">Extending it yourself</div><p>Replace <code>decide</code> with a real model call using tool definitions (lesson 3.5) and run the tests again: the controls do not depend on who decides. Add an expiry to approvals (lesson 5.6), a web page with approve/reject buttons, run IDs passed as idempotency keys to a real payment API, and an evaluation set of refund requests with expected outcomes (Stage 6).</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Step through the run that needs a person's approval.</p>
+  <figure class="fig viz" data-mode="steps">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Run r2 from request to finish, with a pause for approval">
+      <rect data-k="b0" rx="5" class="box a" style="opacity:1;x:0px;y:30px;width:150px;height:44px"/>
+      <text data-k="t0" x="0" y="0" class="w" style="opacity:1;transform:translate(75px,57px);text-anchor:middle;font-size:12px">run r2 (order B200)</text>
+      <rect data-k="b1" rx="5" class="box" style="opacity:1;x:160px;y:30px;width:150px;height:44px"/>
+      <text data-k="t1" x="0" y="0" class="v" style="opacity:1;transform:translate(235px,57px);text-anchor:middle;font-size:12px">policy</text>
+      <rect data-k="b2" rx="5" class="box" style="opacity:1;x:320px;y:30px;width:150px;height:44px"/>
+      <text data-k="t2" x="0" y="0" class="v" style="opacity:1;transform:translate(395px,57px);text-anchor:middle;font-size:12px">approved</text>
+      <rect data-k="b3" rx="5" class="box" style="opacity:1;x:480px;y:30px;width:150px;height:44px"/>
+      <text data-k="t3" x="0" y="0" class="v" style="opacity:1;transform:translate(555px,57px);text-anchor:middle;font-size:12px">email + finish</text>
+      <text data-k="st" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,110px);text-anchor:start;font-size:13px">status: running</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The real sequence of run_refunds.py for order B200.</figcaption>
+    <script type="application/json">{"mode":"steps","name":"","labels":null,"interval":2000,"start":0,"notes":["Steps 1 to 3 run: the order arrived 5 days late, so the rule gives a full refund of $180.","$180 is above the $50 automatic limit: the run saves its state, creates approval #1 and stops with status \"waiting\".","The support lead approves #1; the run resumes from its checkpoint and refunds exactly $180.","The customer is emailed once (idempotent), and the run is marked finished. The audit log has every event."],"frames":[{"b0":{"x":0,"y":30,"w":150,"h":44,"o":1,"c":"box a"},"t0":{"tx":75,"ty":57,"t":"run r2 (order B200)","o":1,"c":"w"},"b1":{"x":160,"y":30,"w":150,"h":44,"o":1,"c":"box"},"t1":{"tx":235,"ty":57,"t":"policy","o":1,"c":"v"},"b2":{"x":320,"y":30,"w":150,"h":44,"o":1,"c":"box"},"t2":{"tx":395,"ty":57,"t":"approved","o":1,"c":"v"},"b3":{"x":480,"y":30,"w":150,"h":44,"o":1,"c":"box"},"t3":{"tx":555,"ty":57,"t":"email + finish","o":1,"c":"v"},"st":{"tx":0,"ty":110,"t":"status: running","o":1,"c":"v"}},{"b0":{"x":0,"y":30,"w":150,"h":44,"o":1,"c":"box g"},"t0":{"tx":75,"ty":57,"t":"run r2 (order B200)","o":1,"c":"w"},"b1":{"x":160,"y":30,"w":150,"h":44,"o":1,"c":"box o"},"t1":{"tx":235,"ty":57,"t":"policy","o":1,"c":"w"},"b2":{"x":320,"y":30,"w":150,"h":44,"o":1,"c":"box"},"t2":{"tx":395,"ty":57,"t":"approved","o":1,"c":"v"},"b3":{"x":480,"y":30,"w":150,"h":44,"o":1,"c":"box"},"t3":{"tx":555,"ty":57,"t":"email + finish","o":1,"c":"v"},"st":{"tx":0,"ty":110,"t":"status: waiting (nothing refunded yet)","o":1,"c":"v"}},{"b0":{"x":0,"y":30,"w":150,"h":44,"o":1,"c":"box g"},"t0":{"tx":75,"ty":57,"t":"run r2 (order B200)","o":1,"c":"w"},"b1":{"x":160,"y":30,"w":150,"h":44,"o":1,"c":"box g"},"t1":{"tx":235,"ty":57,"t":"policy","o":1,"c":"w"},"b2":{"x":320,"y":30,"w":150,"h":44,"o":1,"c":"box a"},"t2":{"tx":395,"ty":57,"t":"approved","o":1,"c":"w"},"b3":{"x":480,"y":30,"w":150,"h":44,"o":1,"c":"box"},"t3":{"tx":555,"ty":57,"t":"email + finish","o":1,"c":"v"},"st":{"tx":0,"ty":110,"t":"status: running","o":1,"c":"v"}},{"b0":{"x":0,"y":30,"w":150,"h":44,"o":1,"c":"box g"},"t0":{"tx":75,"ty":57,"t":"run r2 (order B200)","o":1,"c":"w"},"b1":{"x":160,"y":30,"w":150,"h":44,"o":1,"c":"box g"},"t1":{"tx":235,"ty":57,"t":"policy","o":1,"c":"w"},"b2":{"x":320,"y":30,"w":150,"h":44,"o":1,"c":"box g"},"t2":{"tx":395,"ty":57,"t":"approved","o":1,"c":"w"},"b3":{"x":480,"y":30,"w":150,"h":44,"o":1,"c":"box a"},"t3":{"tx":555,"ty":57,"t":"email + finish","o":1,"c":"w"},"st":{"tx":0,"ty":110,"t":"status: finished","o":1,"c":"v"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>While waiting, nothing is held in memory: the state is in the database, so the approval could come hours later.</li>
+    <li>Approving a second time does nothing: the approval is already decided and the refund is idempotent.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why can the decision function be replaced by a real model without weakening the rules?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Every rule lives in code around the decision: the policy, idempotency, checkpoints and the budget. The decision function only proposes the next step; it cannot refund more than allowed, skip the approval or send twice.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">What would go wrong without the effects table if the process crashed right after the email?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The email step was not checkpointed, so on resume it would run again and the customer would get a second email (as run-2 did in lesson 5.5).</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "What makes an agent production-ready?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Bounded tools with validated arguments; rules in code for what it may do; approvals for consequential actions; idempotent writes; persisted state with resume; step and cost budgets; audit logs and traces; and tests for each control plus an evaluation set for decision quality.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>A useful agent is a small decision loop inside a frame of controls; the frame is what makes it safe to run.</p>
+  <ul>
+    <li>Decision from saved state, a step budget, and a clear finish.</li>
+    <li>Writes behind idempotency keys and an approval policy that considers totals.</li>
+    <li>Checkpoints after every step, so pauses and crashes lose nothing and repeat nothing.</li>
+    <li>An audit log and tests for every rule.</li>
+  </ul>
+  <p style="margin-bottom:0"><strong>Stage 5 complete.</strong> Next, Stage 6: <strong>advanced development</strong>, starting with evaluation pipelines.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

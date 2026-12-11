@@ -42,6 +42,12 @@ Live site: https://sivaramanaiduthattikota.github.io/GenAI-Engineering/
 - 4.9 Evaluating RAG
 - 4.10 Milestone: a document Q&A app
 - 5.1 Workflows and agents
+- 5.2 State and memory
+- 5.3 Executing tools safely
+- 5.4 Orchestration
+- 5.5 Persistence and recovery
+- 5.6 Approvals and human in the loop
+- 5.7 Milestone: a bounded agent
 
 ## Running locally
 

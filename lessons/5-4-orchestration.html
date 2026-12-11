@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>5.4 · Orchestration</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l5-4" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 5 · Agents and workflows</span></div>
+  <h1>5.4 Orchestration</h1>
+  <p>The agent in lesson 5.1 did one thing at a time. Bigger tasks have many parts, many of them independent, and some too large for one context. Orchestration is the code that plans the parts, runs independent ones in parallel, and splits work across sub-agents. This lesson turns a plan into data, executes it in dependency order with measured speed-ups, and runs an orchestrator with isolated workers.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 5</span><span class="chip">2 real runs</span><span class="chip">Python</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="plan">
+  <h2><span class="n">1</span>A plan as data</h2>
+  <p>"Check three orders, compare one delivery date with the trip, and get the weather for two cities" has six steps. If the model writes them as a <strong>plan</strong> (a list of steps, each saying which earlier steps it needs), your code can inspect it, show it to a person, and run it efficiently. This is the <strong>plan-and-execute</strong> pattern; here a stand-in function writes the plan a model would produce.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">plan_execute.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 67 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> time
+<span class="tk-k">from</span> concurrent.futures <span class="tk-k">import</span> ThreadPoolExecutor
+
+<span class="tk-k">import</span> tools5
+
+
+<span class="tk-k">def</span> <span class="tk-f">slow</span>(fn, seconds=<span class="tk-n">0.4</span>):
+    <span class="tk-k">def</span> <span class="tk-f">wrapped</span>(**kw):
+        time.sleep(seconds)                          <span class="tk-c"># every real service takes time to answer</span>
+        <span class="tk-k">return</span> fn(**kw)
+    <span class="tk-k">return</span> wrapped
+
+
+TOOLS = {name: slow(fn) <span class="tk-k">for</span> name, fn <span class="tk-k">in</span> tools5.TOOLS.items()}
+
+
+<span class="tk-k">def</span> <span class="tk-f">plan</span>(request):
+    <span class="tk-s">"""Stand-in planner: a model would write this list from the request. Each step names the steps it needs first."""</span>
+    steps = []
+    <span class="tk-k">for</span> oid <span class="tk-k">in</span> request[<span class="tk-s">"orders"</span>]:
+        steps.append({<span class="tk-s">"id"</span>: <span class="tk-s">f"</span><span class="tk-s">order </span>{oid}<span class="tk-s">"</span>, <span class="tk-s">"tool"</span>: <span class="tk-s">"get_order_status"</span>, <span class="tk-s">"args"</span>: {<span class="tk-s">"order_id"</span>: oid}, <span class="tk-s">"needs"</span>: []})
+    steps.append({<span class="tk-s">"id"</span>: <span class="tk-s">"gap 98765"</span>, <span class="tk-s">"tool"</span>: <span class="tk-s">"days_between"</span>, <span class="tk-s">"needs"</span>: [<span class="tk-s">"order 98765"</span>],     <span class="tk-c"># depends on an earlier result</span>
+                  <span class="tk-s">"args"</span>: {<span class="tk-s">"a"</span>: <span class="tk-s">"$order 98765.arrives"</span>, <span class="tk-s">"b"</span>: request[<span class="tk-s">"day"</span>]}})
+    <span class="tk-k">for</span> city <span class="tk-k">in</span> request[<span class="tk-s">"cities"</span>]:
+        steps.append({<span class="tk-s">"id"</span>: <span class="tk-s">f"</span><span class="tk-s">weather </span>{city}<span class="tk-s">"</span>, <span class="tk-s">"tool"</span>: <span class="tk-s">"get_weather"</span>, <span class="tk-s">"args"</span>: {<span class="tk-s">"city"</span>: city, <span class="tk-s">"day"</span>: request[<span class="tk-s">"day"</span>]}, <span class="tk-s">"needs"</span>: []})
+    <span class="tk-k">return</span> steps
+
+
+<span class="tk-k">def</span> <span class="tk-f">resolve</span>(args, results):
+    <span class="tk-s">"""Fill in "$step.field" placeholders with values from finished steps."""</span>
+    out = {}
+    <span class="tk-k">for</span> k, v <span class="tk-k">in</span> args.items():
+        <span class="tk-k">if</span> <span class="tk-f">isinstance</span>(v, str) <span class="tk-k">and</span> v.startswith(<span class="tk-s">"$"</span>):
+            step, field = v[<span class="tk-n">1</span>:].rsplit(<span class="tk-s">"."</span>, <span class="tk-n">1</span>)
+            v = results[step][field]
+        out[k] = v
+    <span class="tk-k">return</span> out
+
+
+<span class="tk-k">def</span> <span class="tk-f">run_sequential</span>(steps):
+    results = {}
+    <span class="tk-k">for</span> s <span class="tk-k">in</span> steps:
+        results[s[<span class="tk-s">"id"</span>]] = TOOLS[s[<span class="tk-s">"tool"</span>]](**resolve(s[<span class="tk-s">"args"</span>], results))
+    <span class="tk-k">return</span> results
+
+
+<span class="tk-k">def</span> <span class="tk-f">run_parallel</span>(steps, workers=<span class="tk-n">8</span>):
+    results, pending = {}, <span class="tk-f">list</span>(steps)
+    <span class="tk-k">with</span> ThreadPoolExecutor(max_workers=workers) <span class="tk-k">as</span> pool:
+        <span class="tk-k">while</span> pending:
+            ready = [s <span class="tk-k">for</span> s <span class="tk-k">in</span> pending <span class="tk-k">if</span> <span class="tk-f">all</span>(n <span class="tk-k">in</span> results <span class="tk-k">for</span> n <span class="tk-k">in</span> s[<span class="tk-s">"needs"</span>])]   <span class="tk-c"># everything whose inputs exist</span>
+            futures = {s[<span class="tk-s">"id"</span>]: pool.submit(TOOLS[s[<span class="tk-s">"tool"</span>]], **resolve(s[<span class="tk-s">"args"</span>], results)) <span class="tk-k">for</span> s <span class="tk-k">in</span> ready}
+            <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  wave: </span>{[s[<span class="tk-s">'id'</span>] <span class="tk-k">for</span> s <span class="tk-k">in</span> ready]}<span class="tk-s">"</span>)
+            <span class="tk-k">for</span> sid, fut <span class="tk-k">in</span> futures.items():
+                results[sid] = fut.result()
+            pending = [s <span class="tk-k">for</span> s <span class="tk-k">in</span> pending <span class="tk-k">if</span> s[<span class="tk-s">"id"</span>] <span class="tk-k">not</span> <span class="tk-k">in</span> results]
+    <span class="tk-k">return</span> results
+
+
+request = {<span class="tk-s">"orders"</span>: [<span class="tk-s">"98765"</span>, <span class="tk-s">"55555"</span>, <span class="tk-s">"11111"</span>], <span class="tk-s">"cities"</span>: [<span class="tk-s">"Paris"</span>, <span class="tk-s">"Hyderabad"</span>], <span class="tk-s">"day"</span>: <span class="tk-s">"2026-12-13"</span>}
+steps = plan(request)
+<span class="tk-f">print</span>(<span class="tk-s">"plan:"</span>, [s[<span class="tk-s">"id"</span>] <span class="tk-k">for</span> s <span class="tk-k">in</span> steps])
+<span class="tk-k">for</span> name, fn <span class="tk-k">in</span> [(<span class="tk-s">"one after another"</span>, run_sequential), (<span class="tk-s">"in parallel"</span>, run_parallel)]:
+    t0 = time.perf_counter()
+    results = fn(steps)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name:<span class="tk-s">18s</span>}<span class="tk-s"> </span>{time.perf_counter() - t0:<span class="tk-s">.2f</span>}<span class="tk-s">s  </span>{<span class="tk-f">len</span>(results)}<span class="tk-s"> results</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"results:"</span>, {k: v <span class="tk-k">for</span> k, v <span class="tk-k">in</span> results.items()})</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>plan: ['order 98765', 'order 55555', 'order 11111', 'gap 98765', 'weather Paris', 'weather Hyderabad']
+one after another  2.41s  6 results
+  wave: ['order 98765', 'order 55555', 'order 11111', 'weather Paris', 'weather Hyderabad']
+  wave: ['gap 98765']
+in parallel        0.81s  6 results
+results: {'order 98765': {'status': 'shipped', 'arrives': '2026-12-12'}, 'order 55555': {'status': 'delayed', 'arrives': '2026-12-20'}, 'order 11111': {'error': 'order 11111 not found'}, 'weather Paris': {'forecast': '4°C, light rain'}, 'weather Hyderabad': {'forecast': '29°C, sunny'}, 'gap 98765': {'days': 1}}</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>slow(fn)</code></strong> wraps every tool so it takes 0.4 s, like a real service. It returns a new function, <code>wrapped</code>, that sleeps and then calls the original.</li>
+    <li><strong><code>plan(request)</code></strong> returns a list of dictionaries: an id, the tool, its arguments and <code>needs</code>, the ids of steps that must finish first. The "gap" step's argument <code>"$order 98765.arrives"</code> is a placeholder for a value another step will produce.</li>
+    <li><strong><code>resolve(args, results)</code></strong> replaces such placeholders with real values: <code>rsplit(".", 1)</code> splits "order 98765.arrives" into the step id and the field.</li>
+    <li><strong><code>run_parallel</code></strong> repeats in waves: find every pending step whose <code>needs</code> are all finished, submit them all at once to a thread pool, wait for them, then look again.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>One after another takes a little over 2.4 s:</strong> six calls of 0.4 s each, plus some overhead (timings vary between runs).</li>
+    <li><strong>In parallel it takes about a second</strong>, in two waves of 0.4 s plus overhead: the five independent calls together, then the date comparison, which needed the order's delivery date from the first wave.</li>
+    <li><strong>The unknown order fails without stopping anything else</strong>; its result is just an error entry, handled when the results are combined.</li>
+  </ul>
+</section>
+
+<section class="sec" id="workers">
+  <h2><span class="n">2</span>Orchestrator and workers</h2>
+  <p>When the parts are themselves small tasks, give each to its own <strong>worker</strong>, a sub-agent with its own goal, tools and history. The <strong>orchestrator</strong> splits the work, starts the workers and combines their short reports. Each worker's context holds only its own part, which keeps prompts small and stops one task's details from confusing another.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 208" role="img" aria-label="An orchestrator sending three sub-tasks to three workers">
+      <defs><marker id="a54a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="250" y="4" width="140" height="46" rx="9" class="box b"/><text x="320.0" y="23.5" class="mid w">orchestrator</text><text x="320.0" y="38.5" class="mid w">splits and merges</text>
+      <path d="M320 52 L 110 94" class="arr " marker-end="url(#a54a)"/><rect x="30" y="98" width="160" height="46" rx="9" class="box a"/><text x="110.0" y="117.5" class="mid w">worker: Anita</text><text x="110.0" y="132.5" class="mid w">own goal, own history</text>
+      <text x="110" y="166" style="text-anchor:middle;font-size:10.5px">tools: order, dates, weather</text>
+      <path d="M320 52 L 320 94" class="arr " marker-end="url(#a54a)"/><rect x="240" y="98" width="160" height="46" rx="9" class="box a"/><text x="320.0" y="117.5" class="mid w">worker: Ravi</text><text x="320.0" y="132.5" class="mid w">own goal, own history</text>
+      <text x="320" y="166" style="text-anchor:middle;font-size:10.5px">tools: order, dates, weather</text>
+      <path d="M320 52 L 530 94" class="arr " marker-end="url(#a54a)"/><rect x="450" y="98" width="160" height="46" rx="9" class="box a"/><text x="530.0" y="117.5" class="mid w">worker: Meera</text><text x="530.0" y="132.5" class="mid w">own goal, own history</text>
+      <text x="530" y="166" style="text-anchor:middle;font-size:10.5px">tools: order, dates, weather</text>
+      <text x="0" y="196">Each worker sees only its own task; the orchestrator sees only the workers' short reports.</text>
+    </svg></div>
+    <figcaption>The orchestrator-worker pattern from workers.py. Splitting keeps every context small and lets the workers run at the same time.</figcaption>
+  </figure>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">workers.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> json
+<span class="tk-k">from</span> concurrent.futures <span class="tk-k">import</span> ThreadPoolExecutor
+
+<span class="tk-k">from</span> agent <span class="tk-k">import</span> run_agent
+
+customers = [
+    {<span class="tk-s">"name"</span>: <span class="tk-s">"Anita"</span>, <span class="tk-s">"order_id"</span>: <span class="tk-s">"98765"</span>, <span class="tk-s">"city"</span>: <span class="tk-s">"Paris"</span>, <span class="tk-s">"trip_day"</span>: <span class="tk-s">"2026-12-13"</span>},
+    {<span class="tk-s">"name"</span>: <span class="tk-s">"Ravi"</span>, <span class="tk-s">"order_id"</span>: <span class="tk-s">"55555"</span>, <span class="tk-s">"city"</span>: <span class="tk-s">"Hyderabad"</span>, <span class="tk-s">"trip_day"</span>: <span class="tk-s">"2026-12-13"</span>},
+    {<span class="tk-s">"name"</span>: <span class="tk-s">"Meera"</span>, <span class="tk-s">"order_id"</span>: <span class="tk-s">"11111"</span>, <span class="tk-s">"city"</span>: <span class="tk-s">"Paris"</span>, <span class="tk-s">"trip_day"</span>: <span class="tk-s">"2026-12-13"</span>},
+]
+
+
+<span class="tk-k">def</span> <span class="tk-f">worker</span>(c):
+    <span class="tk-s">"""A sub-agent with its own goal and its own small history: it never sees the other customers."""</span>
+    answer, history = run_agent({k: c[k] <span class="tk-k">for</span> k <span class="tk-k">in</span> (<span class="tk-s">"order_id"</span>, <span class="tk-s">"city"</span>, <span class="tk-s">"trip_day"</span>)})
+    context_words = <span class="tk-f">len</span>(json.dumps(history).split())
+    <span class="tk-k">return</span> c[<span class="tk-s">"name"</span>], answer, <span class="tk-f">len</span>(history), context_words
+
+
+<span class="tk-k">with</span> ThreadPoolExecutor() <span class="tk-k">as</span> pool:                   <span class="tk-c"># the orchestrator hands out the sub-tasks</span>
+    reports = <span class="tk-f">list</span>(pool.map(worker, customers))
+
+total_words = <span class="tk-n">0</span>
+<span class="tk-k">for</span> name, answer, steps, words <span class="tk-k">in</span> reports:
+    total_words += words
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name:<span class="tk-s">6s</span>}<span class="tk-s"> </span>{steps}<span class="tk-s"> step</span>{<span class="tk-s">'s'</span> * (steps != <span class="tk-n">1</span>)}<span class="tk-s">, context </span>{words:<span class="tk-s">3d</span>}<span class="tk-s"> words -&gt; </span>{answer}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\nlargest worker context: </span>{<span class="tk-f">max</span>(r[<span class="tk-n">3</span>] <span class="tk-k">for</span> r <span class="tk-k">in</span> reports)}<span class="tk-s"> words; one agent doing all three would carry ~</span>{total_words}<span class="tk-s"> words</span><span class="tk-s">"</span>)
+summary = <span class="tk-s">"; "</span>.join(<span class="tk-s">f"</span>{name}<span class="tk-s">: </span>{<span class="tk-s">'on time'</span> <span class="tk-k">if</span> <span class="tk-s">'before'</span> <span class="tk-k">in</span> answer <span class="tk-k">else</span> <span class="tk-s">'needs attention'</span>}<span class="tk-s">"</span> <span class="tk-k">for</span> name, answer, _, _ <span class="tk-k">in</span> reports)
+<span class="tk-f">print</span>(<span class="tk-s">"orchestrator summary:"</span>, summary)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>Anita  3 steps, context  23 words -&gt; Order 98765 arrives 2026-12-12, 1 day(s) before your trip. Forecast for Paris: 4°C, light rain.
+Ravi   3 steps, context  22 words -&gt; Order 55555 arrives 2026-12-20, 7 day(s) after your trip. Forecast for Hyderabad: 29°C, sunny.
+Meera  1 step, context   8 words -&gt; I could not find order 11111. Could you check the number?
+
+largest worker context: 23 words; one agent doing all three would carry ~53 words
+orchestrator summary: Anita: on time; Ravi: needs attention; Meera: needs attention</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>worker(c)</code></strong> runs lesson 5.1's agent for one customer, with only that customer's goal, and reports the answer, the number of steps and the size of its history.</li>
+    <li><strong><code>pool.map(worker, customers)</code></strong> runs the workers at the same time and returns their reports in the original order.</li>
+    <li><strong>The summary</strong> is the orchestrator's merge step: it reads the reports, not the workers' full histories.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Each worker finished its own task</strong>: Anita's order arrives in time, Ravi's arrives after his trip, Meera's number is unknown.</li>
+    <li><strong>No worker's context is larger than its own task</strong> (at most 23 words here); one agent doing all three would carry everything in one growing history. With real tool outputs (lesson 5.2) the difference is large.</li>
+    <li><strong>The orchestrator's summary flags two customers</strong> who need attention, using only the reports.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Costs of orchestration</div>
+    <p>Every worker is extra model calls, so multi-agent systems typically use several times more tokens than one agent. Information can get lost between workers (each sees only its part), and coordination itself can fail: two workers duplicating work, or an orchestrator merging reports wrongly. Use it when parts are truly independent or too big for one context, and test the merge step as carefully as the workers.</p></div></div>
+</section>
+
+<section class="sec" id="patterns">
+  <h2><span class="n">3</span>Other orchestration shapes</h2>
+  <ul>
+    <li><strong>Handoffs:</strong> a triage agent passes the whole conversation to a specialist agent (billing, technical support), like routing (lesson 5.1) but in mid-conversation.</li>
+    <li><strong>Re-planning:</strong> after each wave the planner sees the results and may change the remaining plan, for example when a step fails.</li>
+    <li><strong>Graphs:</strong> frameworks such as LangGraph describe a workflow or agent as nodes and edges with explicit state, which makes complex flows inspectable and resumable (lesson 5.5).</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Prefer plans as data, executed by your code, over a model that both plans and executes free-form: data can be validated (only allowed tools, a maximum number of steps), shown for approval, logged and resumed. Put limits on parallelism to respect rate limits (lesson 3.6), and give every worker the same tool runner checks as a single agent (lesson 5.3).</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Switch between running the plan one step at a time and in parallel.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 240" role="img" aria-label="Timeline of the plan run one after another and in parallel">
+      <text data-k="n0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,30px);text-anchor:start;font-size:11.5px">order 98765</text>
+      <rect data-k="b0" rx="5" class="box t" style="opacity:1;x:140.0px;y:16px;width:96.0px;height:22px"/>
+      <text data-k="n1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,62px);text-anchor:start;font-size:11.5px">order 55555</text>
+      <rect data-k="b1" rx="5" class="box t" style="opacity:1;x:240.0px;y:48px;width:96.0px;height:22px"/>
+      <text data-k="n2" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,94px);text-anchor:start;font-size:11.5px">order 11111</text>
+      <rect data-k="b2" rx="5" class="box t" style="opacity:1;x:340.0px;y:80px;width:96.0px;height:22px"/>
+      <text data-k="n3" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,126px);text-anchor:start;font-size:11.5px">gap 98765</text>
+      <rect data-k="b3" rx="5" class="box o" style="opacity:1;x:440.0px;y:112px;width:96.0px;height:22px"/>
+      <text data-k="n4" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,158px);text-anchor:start;font-size:11.5px">weather Paris</text>
+      <rect data-k="b4" rx="5" class="box t" style="opacity:1;x:540.0px;y:144px;width:96.0px;height:22px"/>
+      <text data-k="n5" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,190px);text-anchor:start;font-size:11.5px">weather Hyderabad</text>
+      <rect data-k="b5" rx="5" class="box t" style="opacity:1;x:640.0px;y:176px;width:96.0px;height:22px"/>
+      <rect data-k="end" rx="5" class="box r" style="opacity:1;x:740.0px;y:10px;width:2px;height:196px"/>
+      <text data-k="et" x="0" y="0" class="v" style="opacity:1;transform:translate(736.0px,226px);text-anchor:end;font-size:11.5px">done at 2.4 s</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Bars are tool calls of about 0.4 s, as in plan_execute.py. Orange: the step that must wait for an earlier result.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["one after another","in parallel"],"interval":1300,"start":0,"notes":["One after another: six calls of about 0.4 s each, <b>about 2.4 s<\/b>.","In parallel: the five independent calls run together, then \"gap 98765\", which needs the order's date: <b>about 0.8 s<\/b>."],"frames":[{"n0":{"tx":0,"ty":30,"t":"order 98765","o":1,"c":"v"},"b0":{"x":140.0,"y":16,"w":96.0,"h":22,"o":1,"c":"box t"},"n1":{"tx":0,"ty":62,"t":"order 55555","o":1,"c":"v"},"b1":{"x":240.0,"y":48,"w":96.0,"h":22,"o":1,"c":"box t"},"n2":{"tx":0,"ty":94,"t":"order 11111","o":1,"c":"v"},"b2":{"x":340.0,"y":80,"w":96.0,"h":22,"o":1,"c":"box t"},"n3":{"tx":0,"ty":126,"t":"gap 98765","o":1,"c":"v"},"b3":{"x":440.0,"y":112,"w":96.0,"h":22,"o":1,"c":"box o"},"n4":{"tx":0,"ty":158,"t":"weather Paris","o":1,"c":"v"},"b4":{"x":540.0,"y":144,"w":96.0,"h":22,"o":1,"c":"box t"},"n5":{"tx":0,"ty":190,"t":"weather Hyderabad","o":1,"c":"v"},"b5":{"x":640.0,"y":176,"w":96.0,"h":22,"o":1,"c":"box t"},"end":{"x":740.0,"y":10,"w":2,"h":196,"o":1,"c":"box r"},"et":{"tx":736.0,"ty":226,"t":"done at 2.4 s","o":1,"c":"v"}},{"n0":{"tx":0,"ty":30,"t":"order 98765","o":1,"c":"v"},"b0":{"x":140.0,"y":16,"w":96.0,"h":22,"o":1,"c":"box t"},"n1":{"tx":0,"ty":62,"t":"order 55555","o":1,"c":"v"},"b1":{"x":140.0,"y":48,"w":96.0,"h":22,"o":1,"c":"box t"},"n2":{"tx":0,"ty":94,"t":"order 11111","o":1,"c":"v"},"b2":{"x":140.0,"y":80,"w":96.0,"h":22,"o":1,"c":"box t"},"n3":{"tx":0,"ty":126,"t":"gap 98765","o":1,"c":"v"},"b3":{"x":240.0,"y":112,"w":96.0,"h":22,"o":1,"c":"box o"},"n4":{"tx":0,"ty":158,"t":"weather Paris","o":1,"c":"v"},"b4":{"x":140.0,"y":144,"w":96.0,"h":22,"o":1,"c":"box t"},"n5":{"tx":0,"ty":190,"t":"weather Hyderabad","o":1,"c":"v"},"b5":{"x":140.0,"y":176,"w":96.0,"h":22,"o":1,"c":"box t"},"end":{"x":340.0,"y":10,"w":2,"h":196,"o":1,"c":"box r"},"et":{"tx":336.0,"ty":226,"t":"done at 0.8 s","o":1,"c":"v"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Independent steps overlap completely; only real dependencies force waiting.</li>
+    <li>The speed-up comes from the plan being data: the executor can see which steps depend on which.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why did the parallel run need two waves?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The date comparison needs order 98765's delivery date, which only exists after the order lookup. Everything independent ran in the first wave; the dependent step had to wait for it.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">What does a worker's isolated history give you, and what does it cost?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Small, focused contexts, no cross-talk between tasks, and parallel work. The cost is more calls in total, and information that one worker found is invisible to the others unless the orchestrator passes it on.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Why represent a plan as a list of steps with dependencies instead of letting the model act directly?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Code can validate it (allowed tools, step limits), run independent steps in parallel, show it to a person for approval, log it, and resume it after a failure.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Interview question: "When would you use multiple agents?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>When a task splits into independent parts that can run in parallel, or parts too large or different for one context (each with its own tools and instructions). Not by default: multi-agent systems cost more tokens and add coordination failures, so a single agent or a workflow should be shown not to suffice first.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Orchestration plans the parts of a task, runs independent parts together and splits large work across workers.</p>
+  <ul>
+    <li>A plan as data (steps with dependencies) can be validated, parallelised, approved and resumed.</li>
+    <li>Run in waves: everything whose inputs exist goes together.</li>
+    <li>Orchestrator-workers keep contexts small and isolated; the orchestrator merges short reports.</li>
+    <li>More agents mean more calls and new failure modes; use them when the task needs it.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>persistence and recovery</strong>. Saving an agent's progress so a crash or restart does not repeat or lose work.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

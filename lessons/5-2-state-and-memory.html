@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>5.2 · State and memory</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l5-2" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 5 · Agents and workflows</span></div>
+  <h1>5.2 State and memory</h1>
+  <p>The model remembers nothing between calls (lesson 1.3), yet an agent working through a ten-step task, or an assistant that should remember your home city next week, needs to keep information. This lesson separates the kinds of memory, builds a compact task state that replaces an ever-growing transcript, and a long-term memory store with updates and deletion.</p>
+  <div class="chips"><span class="chip">~40 min</span><span class="chip">Stage 5</span><span class="chip">2 real runs</span><span class="chip">Python</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="kinds">
+  <h2><span class="n">1</span>Where information lives</h2>
+  <p>"Memory" in an AI application is always something your code stores and puts back into the prompt. It is worth separating four kinds, because each has different rules:</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 200" role="img" aria-label="Four kinds of memory: prompt, task state, long-term memory and knowledge">
+      <rect x="0" y="6" width="150" height="40" rx="9" class="box p"/><text x="75.0" y="30.0" class="mid w">in the prompt</text><text x="162" y="23" class="v" style="font-size:11.5px">the current conversation and</text><text x="162" y="39" style="font-size:11.5px">task state, for this call only</text><text x="640" y="31" style="text-anchor:end;font-size:11px">lesson 1.3, 2.9</text>
+      <rect x="0" y="54" width="150" height="40" rx="9" class="box a"/><text x="75.0" y="78.0" class="mid w">task state</text><text x="162" y="71" class="v" style="font-size:11.5px">goal, facts found, failures, steps:</text><text x="162" y="87" style="font-size:11.5px">kept by your code during one task</text><text x="640" y="79" style="text-anchor:end;font-size:11px">section 2</text>
+      <rect x="0" y="102" width="150" height="40" rx="9" class="box b"/><text x="75.0" y="126.0" class="mid w">long-term memory</text><text x="162" y="119" class="v" style="font-size:11.5px">facts about the user across sessions,</text><text x="162" y="135" style="font-size:11.5px">stored, retrieved when relevant</text><text x="640" y="127" style="text-anchor:end;font-size:11px">section 3</text>
+      <rect x="0" y="150" width="150" height="40" rx="9" class="box g"/><text x="75.0" y="174.0" class="mid w">knowledge</text><text x="162" y="167" class="v" style="font-size:11.5px">documents for everyone, searched</text><text x="162" y="183" style="font-size:11.5px">with retrieval (Stage 4)</text><text x="640" y="175" style="text-anchor:end;font-size:11px">Stage 4</text>
+    </svg></div>
+    <figcaption>Four places an assistant keeps information. Only the first is ever seen by the model; the others are your code's job to store and to bring into the prompt when needed.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Task state</strong> is the structured record an agent keeps while working on one task: the goal, the facts found, what failed and how far it has got. <strong>Long-term memory</strong> is information kept across sessions, usually about a user, stored outside the model and retrieved into the prompt when relevant.</p></div></div>
+</section>
+
+<section class="sec" id="state">
+  <h2><span class="n">2</span>Task state instead of a growing transcript</h2>
+  <p>The simplest agent appends every tool call and result to the message list and sends all of it each step. That works for short tasks; for long ones the prompt grows with every step, costs more each time, and buries the important facts (lesson 2.9's dilution). The alternative: keep a small structured state, update it after each step, and let the decision be made from the state.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">state.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 57 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> json
+<span class="tk-k">from</span> dataclasses <span class="tk-k">import</span> asdict, dataclass, field
+
+<span class="tk-k">from</span> tools5 <span class="tk-k">import</span> TOOLS
+
+
+@dataclass
+<span class="tk-k">class</span> <span class="tk-f">TaskState</span>:
+    <span class="tk-s">"""Everything the agent needs to continue a task, kept small and structured."""</span>
+    goal: dict
+    facts: dict = field(default_factory=dict)        <span class="tk-c"># what has been learned, by name</span>
+    failures: dict = field(default_factory=dict)     <span class="tk-c"># tool name -&gt; how many times it failed</span>
+    steps: int = <span class="tk-n">0</span>
+    done: bool = <span class="tk-k">False</span>
+    answer: str = <span class="tk-s">""</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">decide</span>(state):
+    <span class="tk-s">"""Stand-in for the model: chooses the next action from the state alone."""</span>
+    g, f = state.goal, state.facts
+    <span class="tk-k">if</span> <span class="tk-s">"order"</span> <span class="tk-k">not</span> <span class="tk-k">in</span> f:
+        <span class="tk-k">return</span> (<span class="tk-s">"get_order_status"</span>, {<span class="tk-s">"order_id"</span>: g[<span class="tk-s">"order_id"</span>]}, <span class="tk-s">"order"</span>)
+    <span class="tk-k">if</span> <span class="tk-s">"days"</span> <span class="tk-k">not</span> <span class="tk-k">in</span> f:
+        <span class="tk-k">return</span> (<span class="tk-s">"days_between"</span>, {<span class="tk-s">"a"</span>: f[<span class="tk-s">"order"</span>][<span class="tk-s">"arrives"</span>], <span class="tk-s">"b"</span>: g[<span class="tk-s">"trip_day"</span>]}, <span class="tk-s">"days"</span>)
+    <span class="tk-k">if</span> <span class="tk-s">"weather"</span> <span class="tk-k">not</span> <span class="tk-k">in</span> f <span class="tk-k">and</span> state.failures.get(<span class="tk-s">"get_weather"</span>, <span class="tk-n">0</span>) &lt; <span class="tk-n">2</span>:
+        <span class="tk-k">return</span> (<span class="tk-s">"get_weather"</span>, {<span class="tk-s">"city"</span>: g[<span class="tk-s">"city"</span>], <span class="tk-s">"day"</span>: g[<span class="tk-s">"trip_day"</span>]}, <span class="tk-s">"weather"</span>)
+    <span class="tk-k">return</span> <span class="tk-k">None</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">step</span>(state):
+    action = decide(state)
+    <span class="tk-k">if</span> action <span class="tk-k">is</span> <span class="tk-k">None</span>:
+        w = state.facts.get(<span class="tk-s">"weather"</span>, {}).get(<span class="tk-s">"forecast"</span>, <span class="tk-s">"unavailable"</span>)
+        state.done, state.answer = <span class="tk-k">True</span>, <span class="tk-s">f"</span><span class="tk-s">Arrives </span>{state.facts[<span class="tk-s">'order'</span>][<span class="tk-s">'arrives'</span>]}<span class="tk-s">, </span>{state.facts[<span class="tk-s">'days'</span>][<span class="tk-s">'days'</span>]}<span class="tk-s"> day(s) before the trip; forecast: </span>{w}<span class="tk-s">.</span><span class="tk-s">"</span>
+        <span class="tk-k">return</span>
+    tool, args, key = action
+    <span class="tk-k">try</span>:
+        state.facts[key] = TOOLS[tool](**args)
+    <span class="tk-k">except</span> Exception:
+        state.failures[tool] = state.failures.get(tool, <span class="tk-n">0</span>) + <span class="tk-n">1</span>
+    state.steps += <span class="tk-n">1</span>
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    s = TaskState(goal={<span class="tk-s">"order_id"</span>: <span class="tk-s">"98765"</span>, <span class="tk-s">"city"</span>: <span class="tk-s">"Paris"</span>, <span class="tk-s">"trip_day"</span>: <span class="tk-s">"2026-12-13"</span>})
+    transcript = [json.dumps({<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"Will order 98765 arrive before my Paris trip on 2026-12-13, and what weather should I expect?"</span>})]
+    <span class="tk-k">while</span> <span class="tk-k">True</span>:
+        action = decide(s)
+        step(s)
+        <span class="tk-k">if</span> s.done:
+            <span class="tk-k">break</span>
+        tool, args, key = action                      <span class="tk-c"># what a transcript-based agent would append instead</span>
+        transcript.append(json.dumps({<span class="tk-s">"role"</span>: <span class="tk-s">"assistant"</span>, <span class="tk-s">"tool_calls"</span>: [{<span class="tk-s">"name"</span>: tool, <span class="tk-s">"arguments"</span>: args}]}))
+        transcript.append(json.dumps({<span class="tk-s">"role"</span>: <span class="tk-s">"tool"</span>, <span class="tk-s">"content"</span>: s.facts.get(key, <span class="tk-s">"error"</span>)}))
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">after step </span>{s.steps}<span class="tk-s">: state </span>{<span class="tk-f">len</span>(json.dumps(asdict(s)).split())}<span class="tk-s"> words, full transcript </span>{<span class="tk-f">len</span>(<span class="tk-s">' '</span>.join(transcript).split())}<span class="tk-s"> words</span><span class="tk-s">"</span>)
+    <span class="tk-f">print</span>(<span class="tk-s">"answer:"</span>, s.answer)
+    <span class="tk-f">print</span>(<span class="tk-s">"saved state:"</span>, json.dumps(asdict(s))[:<span class="tk-n">150</span>], <span class="tk-s">"..."</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>after step 1: state 21 words, full transcript 34 words
+after step 2: state 24 words, full transcript 49 words
+after step 3: state 29 words, full transcript 66 words
+answer: Arrives 2026-12-12, 1 day(s) before the trip; forecast: 4°C, light rain.
+saved state: {"goal": {"order_id": "98765", "city": "Paris", "trip_day": "2026-12-13"}, "facts": {"order": {"status": "shipped", "arrives": "2026-12-12"}, "days":  ...</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>@dataclass class TaskState</code></strong> holds the goal, a <code>facts</code> dictionary (what was learned, by name), a count of failures per tool, the number of steps and the final answer. <code>field(default_factory=dict)</code> gives every state its own new dictionary.</li>
+    <li><strong><code>decide(state)</code></strong> is the stand-in for the model: it reads only the state and returns the next tool, its arguments, and the name under which to store the result, or <code>None</code> when nothing is missing.</li>
+    <li><strong><code>step(state)</code></strong> runs one action and writes the result into <code>facts</code> (or counts a failure). When <code>decide</code> returns <code>None</code>, it writes the answer and marks the task done.</li>
+    <li><strong>The demo</strong> runs the task and, for comparison, also builds the transcript a message-appending agent would send: every tool call and every result as JSON. <code>asdict(s)</code> turns the dataclass into a dictionary, and <code>json.dumps</code> into text whose words are counted.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>After three steps the state is 29 words and the transcript 66.</strong> The gap is small here because these tool results are tiny; with real tool results (documents, search results, logs) it grows fast, as the interactive figure below shows.</li>
+    <li><strong>The state is plain JSON.</strong> It can be saved, inspected, logged and resumed from (lesson 5.5), which a long transcript makes awkward.</li>
+    <li><strong>The answer is the same</strong> as in lesson 5.1: the decision needs facts, not the full history.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">What to keep in state</div>
+    <p>Keep facts you will need, with their source (a document id, a tool call id) so they can be checked or re-read; keep counts of failures and the remaining budget; keep the plan if there is one (lesson 5.4). Drop raw tool output once its facts are extracted. Real agents often combine both: the last few messages verbatim, plus a summary or state for everything older.</p></div></div>
+</section>
+
+<section class="sec" id="memory">
+  <h2><span class="n">3</span>Long-term memory</h2>
+  <p>Some information should outlive a task: a user's preferences, their location, decisions they made. Long-term memory stores such facts and brings the relevant ones into a later conversation. It is retrieval (Stage 4) over a small, personal, frequently changing collection, with one extra requirement: facts change and users can ask you to forget.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">memory.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> re
+<span class="tk-k">from</span> datetime <span class="tk-k">import</span> datetime
+
+
+<span class="tk-k">class</span> <span class="tk-f">MemoryStore</span>:
+    <span class="tk-s">"""Long-term memory: short facts about a user, with where and when they were learned."""</span>
+
+    <span class="tk-k">def</span> <span class="tk-f">__init__</span>(self):
+        self.items = []
+
+    <span class="tk-k">def</span> <span class="tk-f">remember</span>(self, user, key, value, source):
+        self.items = [m <span class="tk-k">for</span> m <span class="tk-k">in</span> self.items <span class="tk-k">if</span> <span class="tk-k">not</span> (m[<span class="tk-s">"user"</span>] == user <span class="tk-k">and</span> m[<span class="tk-s">"key"</span>] == key)]   <span class="tk-c"># a newer fact replaces the old one</span>
+        self.items.append({<span class="tk-s">"user"</span>: user, <span class="tk-s">"key"</span>: key, <span class="tk-s">"value"</span>: value, <span class="tk-s">"source"</span>: source, <span class="tk-s">"when"</span>: datetime(<span class="tk-n">2026</span>, <span class="tk-n">12</span>, <span class="tk-n">11</span>).isoformat()})
+
+    <span class="tk-k">def</span> <span class="tk-f">forget</span>(self, user, key=<span class="tk-k">None</span>):
+        self.items = [m <span class="tk-k">for</span> m <span class="tk-k">in</span> self.items <span class="tk-k">if</span> <span class="tk-k">not</span> (m[<span class="tk-s">"user"</span>] == user <span class="tk-k">and</span> (key <span class="tk-k">is</span> <span class="tk-k">None</span> <span class="tk-k">or</span> m[<span class="tk-s">"key"</span>] == key))]
+
+    <span class="tk-k">def</span> <span class="tk-f">recall</span>(self, user, question, k=<span class="tk-n">2</span>):
+        <span class="tk-s">"""The user's memories that share words with the question (a tiny stand-in for vector search, lesson 4.3)."""</span>
+        qw = <span class="tk-f">set</span>(re.findall(<span class="tk-s">r"[a-z]+"</span>, question.lower()))
+        scored = [(<span class="tk-f">len</span>(qw &amp; <span class="tk-f">set</span>(re.findall(<span class="tk-s">r"[a-z]+"</span>, (m[<span class="tk-s">"key"</span>] + <span class="tk-s">" "</span> + m[<span class="tk-s">"value"</span>]).lower()))), m) <span class="tk-k">for</span> m <span class="tk-k">in</span> self.items <span class="tk-k">if</span> m[<span class="tk-s">"user"</span>] == user]
+        <span class="tk-k">return</span> [m <span class="tk-k">for</span> s, m <span class="tk-k">in</span> <span class="tk-f">sorted</span>(scored, key=<span class="tk-k">lambda</span> x: -x[<span class="tk-n">0</span>]) <span class="tk-k">if</span> s &gt; <span class="tk-n">0</span>][:k]
+
+
+store = MemoryStore()
+<span class="tk-c"># session 1: the assistant notices facts worth keeping</span>
+store.remember(<span class="tk-s">"anita"</span>, <span class="tk-s">"home city"</span>, <span class="tk-s">"Hyderabad"</span>, <span class="tk-s">"chat 2026-12-01"</span>)
+store.remember(<span class="tk-s">"anita"</span>, <span class="tk-s">"temperature unit"</span>, <span class="tk-s">"Celsius"</span>, <span class="tk-s">"chat 2026-12-01"</span>)
+store.remember(<span class="tk-s">"ravi"</span>, <span class="tk-s">"home city"</span>, <span class="tk-s">"Paris"</span>, <span class="tk-s">"chat 2026-12-03"</span>)
+
+<span class="tk-c"># session 2, days later: only relevant memories of this user go into the prompt</span>
+<span class="tk-k">for</span> q <span class="tk-k">in</span> [<span class="tk-s">"What will the weather be in my home city?"</span>, <span class="tk-s">"Can you summarise my last invoice?"</span>]:
+    <span class="tk-f">print</span>(q, <span class="tk-s">"-&gt;"</span>, [<span class="tk-s">f"</span>{m[<span class="tk-s">'key'</span>]}<span class="tk-s">: </span>{m[<span class="tk-s">'value'</span>]}<span class="tk-s">"</span> <span class="tk-k">for</span> m <span class="tk-k">in</span> store.recall(<span class="tk-s">"anita"</span>, q)])
+
+store.remember(<span class="tk-s">"anita"</span>, <span class="tk-s">"home city"</span>, <span class="tk-s">"Bengaluru"</span>, <span class="tk-s">"chat 2026-12-11"</span>)      <span class="tk-c"># she moved</span>
+<span class="tk-f">print</span>(<span class="tk-s">"after an update:"</span>, [<span class="tk-s">f"</span>{m[<span class="tk-s">'key'</span>]}<span class="tk-s">: </span>{m[<span class="tk-s">'value'</span>]}<span class="tk-s"> (</span>{m[<span class="tk-s">'source'</span>]}<span class="tk-s">)</span><span class="tk-s">"</span> <span class="tk-k">for</span> m <span class="tk-k">in</span> store.recall(<span class="tk-s">"anita"</span>, <span class="tk-s">"my home city"</span>)])
+store.forget(<span class="tk-s">"anita"</span>)                                                    <span class="tk-c"># "please forget what you know about me"</span>
+<span class="tk-f">print</span>(<span class="tk-s">"after forget:"</span>, store.recall(<span class="tk-s">"anita"</span>, <span class="tk-s">"my home city"</span>), <span class="tk-s">"| others kept:"</span>, <span class="tk-f">len</span>(store.items))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>What will the weather be in my home city? -&gt; ['home city: Hyderabad']
+Can you summarise my last invoice? -&gt; []
+after an update: ['home city: Bengaluru (chat 2026-12-11)']
+after forget: [] | others kept: 1</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>remember(user, key, value, source)</code></strong> first removes any existing memory with the same user and key (a list comprehension that keeps everything else), then stores the new one with its source and date, so a newer fact replaces the old one instead of contradicting it.</li>
+    <li><strong><code>forget(user, key=None)</code></strong> removes one memory, or all of a user's memories when no key is given.</li>
+    <li><strong><code>recall(user, question, k)</code></strong> scores only this user's memories by shared words with the question (<code>&amp;</code> on two sets is their intersection) and returns the best <code>k</code> with a non-zero score. In production this would be vector or hybrid search (lessons 4.3 to 4.5).</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The weather question recalls "home city: Hyderabad"</strong>, so an assistant could answer for the right city without asking. The invoice question recalls nothing: irrelevant memories are not stuffed into every prompt.</li>
+    <li><strong>The update replaces the fact</strong>: after Anita moves, recall returns Bengaluru with its newer source, not two conflicting cities.</li>
+    <li><strong>Forget removes all of her memories and nobody else's</strong> (Ravi's remains). Deletion on request is a legal requirement in many places and must reach every copy (lesson 4.8).</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Decide deliberately what is remembered: store only what users would expect and agree to, show them what is stored, and let them edit and delete it. Keep each user's memories strictly separate (a memory from one user retrieved for another is a data leak, lesson 4.8). Write memories from what users said, not from what the model guessed, and record the source so wrong memories can be traced and fixed.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Drag through a 15-step reading task and compare what each approach sends to the model at every step.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 200" role="img" aria-label="Words sent per step: full transcript versus compact state">
+      <text data-k="a" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,40px);text-anchor:start;font-size:12px">full transcript</text>
+      <rect data-k="ab" rx="5" class="box o" style="opacity:1;x:130px;y:24px;width:96.0px;height:26px"/>
+      <text data-k="at" x="0" y="0" style="opacity:1;transform:translate(232.0px,42px);text-anchor:start;font-size:11.5px">260</text>
+      <text data-k="b" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,100px);text-anchor:start;font-size:12px">task state</text>
+      <rect data-k="bb" rx="5" class="box a" style="opacity:1;x:130px;y:84px;width:30.3px;height:26px"/>
+      <text data-k="bt" x="0" y="0" style="opacity:1;transform:translate(166.3px,102px);text-anchor:start;font-size:11.5px">82</text>
+      <text data-k="r" x="0" y="0" class="h" style="opacity:1;transform:translate(0px,160px);text-anchor:start;font-size:16px">ratio: 3.2×</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Tool results are real chunk texts from the Stage 4 knowledge base; the state keeps a short note per chunk instead of the whole text.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"step","labels":["1","2","3","4","5","6","7","8","9","10","11","12","13","14","15"],"interval":1300,"start":4,"notes":["After <b>1<\/b> reading steps the full transcript is <b>81<\/b> words and is resent with every call; a state that keeps one short note per step is <b>35<\/b> words.","After <b>2<\/b> reading steps the full transcript is <b>124<\/b> words and is resent with every call; a state that keeps one short note per step is <b>49<\/b> words.","After <b>3<\/b> reading steps the full transcript is <b>173<\/b> words and is resent with every call; a state that keeps one short note per step is <b>58<\/b> words.","After <b>4<\/b> reading steps the full transcript is <b>210<\/b> words and is resent with every call; a state that keeps one short note per step is <b>68<\/b> words.","After <b>5<\/b> reading steps the full transcript is <b>260<\/b> words and is resent with every call; a state that keeps one short note per step is <b>82<\/b> words.","After <b>6<\/b> reading steps the full transcript is <b>310<\/b> words and is resent with every call; a state that keeps one short note per step is <b>92<\/b> words.","After <b>7<\/b> reading steps the full transcript is <b>351<\/b> words and is resent with every call; a state that keeps one short note per step is <b>100<\/b> words.","After <b>8<\/b> reading steps the full transcript is <b>414<\/b> words and is resent with every call; a state that keeps one short note per step is <b>115<\/b> words.","After <b>9<\/b> reading steps the full transcript is <b>458<\/b> words and is resent with every call; a state that keeps one short note per step is <b>129<\/b> words.","After <b>10<\/b> reading steps the full transcript is <b>522<\/b> words and is resent with every call; a state that keeps one short note per step is <b>139<\/b> words.","After <b>11<\/b> reading steps the full transcript is <b>562<\/b> words and is resent with every call; a state that keeps one short note per step is <b>152<\/b> words.","After <b>12<\/b> reading steps the full transcript is <b>599<\/b> words and is resent with every call; a state that keeps one short note per step is <b>163<\/b> words.","After <b>13<\/b> reading steps the full transcript is <b>638<\/b> words and is resent with every call; a state that keeps one short note per step is <b>169<\/b> words.","After <b>14<\/b> reading steps the full transcript is <b>672<\/b> words and is resent with every call; a state that keeps one short note per step is <b>178<\/b> words.","After <b>15<\/b> reading steps the full transcript is <b>713<\/b> words and is resent with every call; a state that keeps one short note per step is <b>187<\/b> words."],"frames":[{"a":{"tx":0,"ty":40,"t":"full transcript","o":1,"c":"v"},"ab":{"x":130,"y":24,"w":29.9,"h":26,"o":1,"c":"box o"},"at":{"tx":165.9,"ty":42,"t":"81","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"task state","o":1,"c":"v"},"bb":{"x":130,"y":84,"w":12.9,"h":26,"o":1,"c":"box a"},"bt":{"tx":148.9,"ty":102,"t":"35","o":1,"c":""},"r":{"tx":0,"ty":160,"t":"ratio: 2.3×","o":1,"c":"h"}},{"a":{"tx":0,"ty":40,"t":"full transcript","o":1,"c":"v"},"ab":{"x":130,"y":24,"w":45.8,"h":26,"o":1,"c":"box o"},"at":{"tx":181.8,"ty":42,"t":"124","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"task state","o":1,"c":"v"},"bb":{"x":130,"y":84,"w":18.1,"h":26,"o":1,"c":"box a"},"bt":{"tx":154.1,"ty":102,"t":"49","o":1,"c":""},"r":{"tx":0,"ty":160,"t":"ratio: 2.5×","o":1,"c":"h"}},{"a":{"tx":0,"ty":40,"t":"full transcript","o":1,"c":"v"},"ab":{"x":130,"y":24,"w":63.9,"h":26,"o":1,"c":"box o"},"at":{"tx":199.9,"ty":42,"t":"173","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"task state","o":1,"c":"v"},"bb":{"x":130,"y":84,"w":21.4,"h":26,"o":1,"c":"box a"},"bt":{"tx":157.4,"ty":102,"t":"58","o":1,"c":""},"r":{"tx":0,"ty":160,"t":"ratio: 3.0×","o":1,"c":"h"}},{"a":{"tx":0,"ty":40,"t":"full transcript","o":1,"c":"v"},"ab":{"x":130,"y":24,"w":77.5,"h":26,"o":1,"c":"box o"},"at":{"tx":213.5,"ty":42,"t":"210","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"task state","o":1,"c":"v"},"bb":{"x":130,"y":84,"w":25.1,"h":26,"o":1,"c":"box a"},"bt":{"tx":161.1,"ty":102,"t":"68","o":1,"c":""},"r":{"tx":0,"ty":160,"t":"ratio: 3.1×","o":1,"c":"h"}},{"a":{"tx":0,"ty":40,"t":"full transcript","o":1,"c":"v"},"ab":{"x":130,"y":24,"w":96.0,"h":26,"o":1,"c":"box o"},"at":{"tx":232.0,"ty":42,"t":"260","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"task state","o":1,"c":"v"},"bb":{"x":130,"y":84,"w":30.3,"h":26,"o":1,"c":"box a"},"bt":{"tx":166.3,"ty":102,"t":"82","o":1,"c":""},"r":{"tx":0,"ty":160,"t":"ratio: 3.2×","o":1,"c":"h"}},{"a":{"tx":0,"ty":40,"t":"full transcript","o":1,"c":"v"},"ab":{"x":130,"y":24,"w":114.5,"h":26,"o":1,"c":"box o"},"at":{"tx":250.5,"ty":42,"t":"310","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"task state","o":1,"c":"v"},"bb":{"x":130,"y":84,"w":34.0,"h":26,"o":1,"c":"box a"},"bt":{"tx":170.0,"ty":102,"t":"92","o":1,"c":""},"r":{"tx":0,"ty":160,"t":"ratio: 3.4×","o":1,"c":"h"}},{"a":{"tx":0,"ty":40,"t":"full transcript","o":1,"c":"v"},"ab":{"x":130,"y":24,"w":129.6,"h":26,"o":1,"c":"box o"},"at":{"tx":265.6,"ty":42,"t":"351","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"task state","o":1,"c":"v"},"bb":{"x":130,"y":84,"w":36.9,"h":26,"o":1,"c":"box a"},"bt":{"tx":172.9,"ty":102,"t":"100","o":1,"c":""},"r":{"tx":0,"ty":160,"t":"ratio: 3.5×","o":1,"c":"h"}},{"a":{"tx":0,"ty":40,"t":"full transcript","o":1,"c":"v"},"ab":{"x":130,"y":24,"w":152.9,"h":26,"o":1,"c":"box o"},"at":{"tx":288.9,"ty":42,"t":"414","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"task state","o":1,"c":"v"},"bb":{"x":130,"y":84,"w":42.5,"h":26,"o":1,"c":"box a"},"bt":{"tx":178.5,"ty":102,"t":"115","o":1,"c":""},"r":{"tx":0,"ty":160,"t":"ratio: 3.6×","o":1,"c":"h"}},{"a":{"tx":0,"ty":40,"t":"full transcript","o":1,"c":"v"},"ab":{"x":130,"y":24,"w":169.1,"h":26,"o":1,"c":"box o"},"at":{"tx":305.1,"ty":42,"t":"458","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"task state","o":1,"c":"v"},"bb":{"x":130,"y":84,"w":47.6,"h":26,"o":1,"c":"box a"},"bt":{"tx":183.6,"ty":102,"t":"129","o":1,"c":""},"r":{"tx":0,"ty":160,"t":"ratio: 3.6×","o":1,"c":"h"}},{"a":{"tx":0,"ty":40,"t":"full transcript","o":1,"c":"v"},"ab":{"x":130,"y":24,"w":192.7,"h":26,"o":1,"c":"box o"},"at":{"tx":328.7,"ty":42,"t":"522","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"task state","o":1,"c":"v"},"bb":{"x":130,"y":84,"w":51.3,"h":26,"o":1,"c":"box a"},"bt":{"tx":187.3,"ty":102,"t":"139","o":1,"c":""},"r":{"tx":0,"ty":160,"t":"ratio: 3.8×","o":1,"c":"h"}},{"a":{"tx":0,"ty":40,"t":"full transcript","o":1,"c":"v"},"ab":{"x":130,"y":24,"w":207.5,"h":26,"o":1,"c":"box o"},"at":{"tx":343.5,"ty":42,"t":"562","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"task state","o":1,"c":"v"},"bb":{"x":130,"y":84,"w":56.1,"h":26,"o":1,"c":"box a"},"bt":{"tx":192.1,"ty":102,"t":"152","o":1,"c":""},"r":{"tx":0,"ty":160,"t":"ratio: 3.7×","o":1,"c":"h"}},{"a":{"tx":0,"ty":40,"t":"full transcript","o":1,"c":"v"},"ab":{"x":130,"y":24,"w":221.2,"h":26,"o":1,"c":"box o"},"at":{"tx":357.2,"ty":42,"t":"599","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"task state","o":1,"c":"v"},"bb":{"x":130,"y":84,"w":60.2,"h":26,"o":1,"c":"box a"},"bt":{"tx":196.2,"ty":102,"t":"163","o":1,"c":""},"r":{"tx":0,"ty":160,"t":"ratio: 3.7×","o":1,"c":"h"}},{"a":{"tx":0,"ty":40,"t":"full transcript","o":1,"c":"v"},"ab":{"x":130,"y":24,"w":235.6,"h":26,"o":1,"c":"box o"},"at":{"tx":371.6,"ty":42,"t":"638","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"task state","o":1,"c":"v"},"bb":{"x":130,"y":84,"w":62.4,"h":26,"o":1,"c":"box a"},"bt":{"tx":198.4,"ty":102,"t":"169","o":1,"c":""},"r":{"tx":0,"ty":160,"t":"ratio: 3.8×","o":1,"c":"h"}},{"a":{"tx":0,"ty":40,"t":"full transcript","o":1,"c":"v"},"ab":{"x":130,"y":24,"w":248.1,"h":26,"o":1,"c":"box o"},"at":{"tx":384.1,"ty":42,"t":"672","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"task state","o":1,"c":"v"},"bb":{"x":130,"y":84,"w":65.7,"h":26,"o":1,"c":"box a"},"bt":{"tx":201.7,"ty":102,"t":"178","o":1,"c":""},"r":{"tx":0,"ty":160,"t":"ratio: 3.8×","o":1,"c":"h"}},{"a":{"tx":0,"ty":40,"t":"full transcript","o":1,"c":"v"},"ab":{"x":130,"y":24,"w":263.3,"h":26,"o":1,"c":"box o"},"at":{"tx":399.3,"ty":42,"t":"713","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"task state","o":1,"c":"v"},"bb":{"x":130,"y":84,"w":69.0,"h":26,"o":1,"c":"box a"},"bt":{"tx":205.0,"ty":102,"t":"187","o":1,"c":""},"r":{"tx":0,"ty":160,"t":"ratio: 3.8×","o":1,"c":"h"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>The transcript grows by a whole chunk every step; the state grows by a few words.</li>
+    <li>Every word in the prompt is paid for on every later call (lesson 1.3), so the gap compounds.</li>
+    <li>The trade-off: notes lose detail, so keep the sources (ids) to re-read when needed.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Does the model have memory?</span><span class="chev"></span></summary>
+    <div class="ans"><p>No. Every call starts from nothing. All memory is information your code stores and puts back into the prompt: conversation history, task state, retrieved long-term memories, retrieved documents.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why replace a growing transcript with a task state in long agent runs?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The transcript is resent every step, so cost and latency grow with each step, and important facts get diluted among raw tool output. A compact state carries the needed facts in a few words, and is easy to save and resume.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">A user says "I moved to Bengaluru". What should the memory store do, and why?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Replace the old home-city memory, not add a second one, and record the new source and date. Two conflicting memories would be retrieved together and the model would have to guess.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Interview question: "How would you add memory to an assistant?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Separate short-term (recent messages, summarised when long), task state (structured facts for the current job) and long-term memory (per-user facts with source and date, retrieved by relevance, updatable and deletable by the user). Keep users strictly separated, store only consented information, and evaluate that recalled memories are relevant and current.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Memory is something your code stores and brings back; the model itself remembers nothing.</p>
+  <ul>
+    <li>Four kinds: the prompt, task state, long-term memory and shared knowledge.</li>
+    <li>A small structured task state beats an ever-growing transcript for long tasks, and can be saved and resumed.</li>
+    <li>Long-term memories need sources, dates, replacement on update and deletion on request, per user.</li>
+    <li>Retrieve only relevant memories into the prompt.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>executing tools safely</strong>. Timeouts, output limits, permissions and running model-written code.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

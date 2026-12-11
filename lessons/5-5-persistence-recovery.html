@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>5.5 · Persistence and recovery</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l5-5" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 5 · Agents and workflows</span></div>
+  <h1>5.5 Persistence and recovery</h1>
+  <p>Agent tasks can run for minutes or hours and wait for people (lesson 5.6). Servers restart, deployments happen, processes crash. If progress lives only in memory, a crash means starting over, and starting over means repeating actions that already happened. This lesson saves an agent's state after every step to a database, crashes it on purpose twice, and resumes it without losing work or sending the customer a second email.</p>
+  <div class="chips"><span class="chip">~40 min</span><span class="chip">Stage 5</span><span class="chip">1 real run</span><span class="chip">Python + SQLite</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="why">
+  <h2><span class="n">1</span>Two problems a crash causes</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Lost progress</div>
+    <p>Everything done so far is gone, and the task starts again: wasted time and model calls.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Repeated side effects</div>
+    <p>Worse: a step that changed something outside (an email, a payment, a ticket) runs again. The customer gets two emails, or two refunds.</p></div></div>
+  <p>The fixes are a <strong>checkpoint</strong> after every completed step (the state from lesson 5.2, saved to a database) and an <strong>idempotency key</strong> for every write (lesson 5.3), recorded in the same database.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 162" role="img" aria-label="Step, save, next step; a crash between a step and its save means the step is redone">
+      <defs><marker id="a55a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="30" width="150" height="40" rx="9" class="box a"/><text x="75.0" y="54.0" class="mid w">do a step</text>
+      <rect x="180" y="30" width="150" height="40" rx="9" class="box g"/><text x="255.0" y="54.0" class="mid w">save state</text>
+      <path d="M154 50 L 176 50" class="arr " marker-end="url(#a55a)"/>
+      <rect x="360" y="30" width="150" height="40" rx="9" class="box a"/><text x="435.0" y="54.0" class="mid w">next step</text>
+      <path d="M334 50 L 356 50" class="arr " marker-end="url(#a55a)"/>
+      <text x="0" y="104" class="v">crash here → the step is redone on resume (fine for reads).</text>
+      <text x="0" y="122">If the step was a write, the idempotency key stops it happening twice.</text>
+      <path d="M165 72 L 165 88" style="stroke:var(--red);stroke-width:3"/>
+      <text x="0" y="150">Everything before the last save is never repeated.</text>
+    </svg></div>
+    <figcaption>The checkpoint cycle in checkpoint.py: after every completed step the state is written to the database, so a restart continues from the last save.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> A <strong>checkpoint</strong> is the saved state of a run after a completed step. <strong>Recovery</strong> loads the latest checkpoint and continues from there; steps after it are redone, which is only safe if writes are idempotent.</p></div></div>
+</section>
+
+<section class="sec" id="code">
+  <h2><span class="n">2</span>Checkpoints in SQLite</h2>
+  <p>SQLite is a database in a single file, built into Python as <code>sqlite3</code>; the same design works with PostgreSQL or any other database. Two tables: <code>runs</code> holds each run's state as JSON, <code>effects</code> holds the idempotency keys of writes already performed.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">checkpoint.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 63 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> json
+<span class="tk-k">import</span> sqlite3
+<span class="tk-k">import</span> uuid
+
+<span class="tk-k">import</span> tools5
+
+db = sqlite3.connect(<span class="tk-s">":memory:"</span>)                     <span class="tk-c"># a file path such as "agent.db" in a real service</span>
+db.execute(<span class="tk-s">"CREATE TABLE runs (id TEXT PRIMARY KEY, state TEXT, status TEXT)"</span>)
+db.execute(<span class="tk-s">"CREATE TABLE effects (key TEXT PRIMARY KEY, result TEXT)"</span>)      <span class="tk-c"># side effects already performed</span>
+emails = []                                          <span class="tk-c"># what actually reached customers</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">send_email</span>(to, text, key):
+    <span class="tk-s">"""A write with an idempotency key: the database remembers it was done, even if the agent crashes right after."""</span>
+    row = db.execute(<span class="tk-s">"SELECT result FROM effects WHERE key = ?"</span>, (key,)).fetchone()
+    <span class="tk-k">if</span> row:
+        <span class="tk-k">return</span> json.loads(row[<span class="tk-n">0</span>])
+    emails.append((to, text))
+    db.execute(<span class="tk-s">"INSERT INTO effects VALUES (?, ?)"</span>, (key, json.dumps({<span class="tk-s">"sent"</span>: to})))
+    db.commit()
+    <span class="tk-k">return</span> {<span class="tk-s">"sent"</span>: to}
+
+
+PLAN = [<span class="tk-s">"order"</span>, <span class="tk-s">"gap"</span>, <span class="tk-s">"email"</span>]
+
+
+<span class="tk-k">def</span> <span class="tk-f">run</span>(run_id, goal, crash_after=<span class="tk-k">None</span>, idempotent=<span class="tk-k">True</span>):
+    row = db.execute(<span class="tk-s">"SELECT state FROM runs WHERE id = ?"</span>, (run_id,)).fetchone()
+    state = json.loads(row[<span class="tk-n">0</span>]) <span class="tk-k">if</span> row <span class="tk-k">else</span> {<span class="tk-s">"goal"</span>: goal, <span class="tk-s">"done"</span>: []}
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  start: already done </span>{state[<span class="tk-s">'done'</span>]}<span class="tk-s">"</span>)
+    <span class="tk-k">for</span> step <span class="tk-k">in</span> PLAN:
+        <span class="tk-k">if</span> step <span class="tk-k">in</span> state[<span class="tk-s">"done"</span>]:
+            <span class="tk-k">continue</span>                                 <span class="tk-c"># finished before the crash: never repeated</span>
+        <span class="tk-k">if</span> step == <span class="tk-s">"order"</span>:
+            state[<span class="tk-s">"order"</span>] = tools5.get_order_status(goal[<span class="tk-s">"order_id"</span>])
+        <span class="tk-k">elif</span> step == <span class="tk-s">"gap"</span>:
+            state[<span class="tk-s">"gap"</span>] = tools5.days_between(state[<span class="tk-s">"order"</span>][<span class="tk-s">"arrives"</span>], goal[<span class="tk-s">"trip_day"</span>])[<span class="tk-s">"days"</span>]
+        <span class="tk-k">elif</span> step == <span class="tk-s">"email"</span>:
+            text = <span class="tk-s">f"</span><span class="tk-s">Your order arrives </span>{state[<span class="tk-s">'order'</span>][<span class="tk-s">'arrives'</span>]}<span class="tk-s">, </span>{state[<span class="tk-s">'gap'</span>]}<span class="tk-s"> day(s) before your trip.</span><span class="tk-s">"</span>
+            key = <span class="tk-s">f"</span>{run_id}<span class="tk-s">:email</span><span class="tk-s">"</span> <span class="tk-k">if</span> idempotent <span class="tk-k">else</span> uuid.uuid4().hex      <span class="tk-c"># a new key every time = no protection</span>
+            state[<span class="tk-s">"email"</span>] = send_email(goal[<span class="tk-s">"email"</span>], text, key=key)
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  did </span>{step}<span class="tk-s">"</span>)
+        <span class="tk-k">if</span> step == crash_after:
+            <span class="tk-k">raise</span> RuntimeError(<span class="tk-s">f"</span><span class="tk-s">crash after </span>{step}<span class="tk-s">, before saving</span><span class="tk-s">"</span>)
+        state[<span class="tk-s">"done"</span>].append(step)
+        db.execute(<span class="tk-s">"INSERT OR REPLACE INTO runs VALUES (?, ?, ?)"</span>, (run_id, json.dumps(state), <span class="tk-s">"running"</span>))
+        db.commit()                                  <span class="tk-c"># the checkpoint: progress survives from here on</span>
+    db.execute(<span class="tk-s">"UPDATE runs SET status = 'finished' WHERE id = ?"</span>, (run_id,))
+    <span class="tk-k">return</span> state
+
+
+goal = {<span class="tk-s">"order_id"</span>: <span class="tk-s">"98765"</span>, <span class="tk-s">"trip_day"</span>: <span class="tk-s">"2026-12-13"</span>, <span class="tk-s">"email"</span>: <span class="tk-s">"anita@example.com"</span>}
+<span class="tk-k">for</span> run_id, idem <span class="tk-k">in</span> [(<span class="tk-s">"run-1"</span>, <span class="tk-k">True</span>), (<span class="tk-s">"run-2"</span>, <span class="tk-k">False</span>)]:
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">== </span>{run_id}<span class="tk-s">, idempotency key </span>{<span class="tk-s">'stable'</span> <span class="tk-k">if</span> idem <span class="tk-k">else</span> <span class="tk-s">'new on every try'</span>}<span class="tk-s">"</span>)
+    before = <span class="tk-f">len</span>(emails)
+    <span class="tk-k">for</span> attempt, crash <span class="tk-k">in</span> [(<span class="tk-n">1</span>, <span class="tk-s">"gap"</span>), (<span class="tk-n">2</span>, <span class="tk-s">"email"</span>), (<span class="tk-n">3</span>, <span class="tk-k">None</span>)]:
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">attempt </span>{attempt}<span class="tk-s">"</span> + (<span class="tk-s">f"</span><span class="tk-s"> (will crash after '</span>{crash}<span class="tk-s">')</span><span class="tk-s">"</span> <span class="tk-k">if</span> crash <span class="tk-k">else</span> <span class="tk-s">""</span>))
+        <span class="tk-k">try</span>:
+            run(run_id, goal, crash_after=crash, idempotent=idem)
+            <span class="tk-f">print</span>(<span class="tk-s">"  finished"</span>)
+        <span class="tk-k">except</span> RuntimeError <span class="tk-k">as</span> e:
+            <span class="tk-f">print</span>(<span class="tk-s">"  "</span> + <span class="tk-f">str</span>(e))
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">emails sent to the customer in </span>{run_id}<span class="tk-s">: </span>{<span class="tk-f">len</span>(emails) - before}<span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><details class="fold"><summary><span class="fc">Show the full output · 32 lines</span><span class="fo">Hide the output</span><span class="chev"></span></summary><pre>== run-1, idempotency key stable
+attempt 1 (will crash after 'gap')
+  start: already done []
+  did order
+  did gap
+  crash after gap, before saving
+attempt 2 (will crash after 'email')
+  start: already done ['order']
+  did gap
+  did email
+  crash after email, before saving
+attempt 3
+  start: already done ['order', 'gap']
+  did email
+  finished
+emails sent to the customer in run-1: 1
+== run-2, idempotency key new on every try
+attempt 1 (will crash after 'gap')
+  start: already done []
+  did order
+  did gap
+  crash after gap, before saving
+attempt 2 (will crash after 'email')
+  start: already done ['order']
+  did gap
+  did email
+  crash after email, before saving
+attempt 3
+  start: already done ['order', 'gap']
+  did email
+  finished
+emails sent to the customer in run-2: 2</pre></details></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>sqlite3.connect(":memory:")</code></strong> creates a temporary database for the demo; a real service passes a file name so the data survives restarts. <code>CREATE TABLE</code> defines the two tables, exactly as in SQL.</li>
+    <li><strong><code>send_email(to, text, key)</code></strong> first looks the key up in <code>effects</code> with a parameterised query (<code>?</code> placeholders, never string formatting). If found, it returns the stored result without sending. Otherwise it sends, records the key and <code>commit()</code>s.</li>
+    <li><strong><code>run(run_id, goal, crash_after, idempotent)</code></strong> loads the run's saved state if there is one, and skips every step already in <code>state["done"]</code>.</li>
+    <li><strong>After each step</strong> the step is added to <code>done</code> and the whole state is saved with <code>INSERT OR REPLACE</code> and committed: the checkpoint.</li>
+    <li><strong><code>crash_after</code></strong> raises an error right after a step and before its checkpoint, the most awkward moment for a crash.</li>
+    <li><strong><code>idempotent=False</code></strong> uses a new random key on every try (<code>uuid.uuid4().hex</code>), which is what code without a stable key effectively does.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Attempt 1 crashes after "gap"</strong>: "order" was saved, "gap" was not.</li>
+    <li><strong>Attempt 2 starts with "order" done</strong>, redoes "gap" (a harmless read), sends the email and crashes before saving that.</li>
+    <li><strong>Attempt 3 resumes after "gap"</strong> and runs "email" again: with the stable key, the effects table says it is done and nothing is sent. <strong>run-1 sends exactly one email.</strong></li>
+    <li><strong>run-2, without a stable key, sends two</strong>: the same crash pattern, but the retried step cannot be recognised as already done.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">The awkward window</div>
+    <p>A crash between "the email was sent" and "we recorded that it was sent" can still produce a duplicate if the outside system has no idempotency of its own. Payment and email providers solve this by accepting an idempotency key in the request itself (many payment APIs do): pass yours through, so the provider de-duplicates on its side too.</p></div></div>
+</section>
+
+<section class="sec" id="practice">
+  <h2><span class="n">3</span>In practice</h2>
+  <ul>
+    <li><strong>Save state after every step,</strong> including the plan (lesson 5.4), the facts (lesson 5.2), the budget used and any pending approval (lesson 5.6).</li>
+    <li><strong>Key every write</strong> by run and step, and pass the key to external systems that accept one.</li>
+    <li><strong>Give runs a status</strong> (running, waiting, finished, failed) and a worker that picks up runs that stopped without finishing.</li>
+    <li><strong>Version the state format,</strong> so a new deployment can still read runs saved by the old one.</li>
+    <li>Workflow engines (Temporal, AWS Step Functions) and agent frameworks with checkpointing (LangGraph) provide these mechanics; the concepts are the same.</li>
+  </ul>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Step through the three attempts of run-1 and watch the two tables.</p>
+  <figure class="fig viz" data-mode="steps">
+    <div class="sv"><svg viewBox="0 0 640 170" role="img" aria-label="Checkpoints and side effects across three attempts">
+      <text x="0" y="16" class="h">runs table: steps saved</text>
+      <text x="380" y="16" class="h">effects table</text>
+      <rect data-k="s0" rx="5" class="box g" style="opacity:1;x:0px;y:30px;width:100px;height:36px"/>
+      <text data-k="st0" x="0" y="0" class="w" style="opacity:1;transform:translate(50px,53px);text-anchor:middle;font-size:12px">order</text>
+      <rect data-k="s1" rx="5" class="box" style="opacity:1;x:110px;y:30px;width:100px;height:36px"/>
+      <text data-k="st1" x="0" y="0" class="v" style="opacity:1;transform:translate(160px,53px);text-anchor:middle;font-size:12px">gap</text>
+      <rect data-k="s2" rx="5" class="box" style="opacity:1;x:220px;y:30px;width:100px;height:36px"/>
+      <text data-k="st2" x="0" y="0" class="v" style="opacity:1;transform:translate(270px,53px);text-anchor:middle;font-size:12px">email</text>
+      <rect data-k="e" rx="5" class="box" style="opacity:1;x:380px;y:30px;width:200px;height:36px"/>
+      <text data-k="et" x="0" y="0" style="opacity:1;transform:translate(480px,53px);text-anchor:middle;font-size:11.5px">(empty)</text>
+      <text data-k="mail" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,120px);text-anchor:start;font-size:13px">emails the customer has received: 0</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The real sequence of checkpoint.py with a stable idempotency key. With a new key on every try (run-2), the customer gets two emails.</figcaption>
+    <script type="application/json">{"mode":"steps","name":"","labels":null,"interval":2200,"start":0,"notes":["Attempt 1: \"order\" is done and saved; \"gap\" runs, then the process crashes before saving it.","Attempt 2: resumes after \"order\"; redoes \"gap\" (a harmless read), saves it, sends the email (its key is recorded), then crashes before saving.","Attempt 3: resumes after \"gap\"; \"email\" runs again, but the key is already in the effects table, so nothing is sent. Finished, with exactly one email."],"frames":[{"s0":{"x":0,"y":30,"w":100,"h":36,"o":1,"c":"box g"},"st0":{"tx":50,"ty":53,"t":"order","o":1,"c":"w"},"s1":{"x":110,"y":30,"w":100,"h":36,"o":1,"c":"box"},"st1":{"tx":160,"ty":53,"t":"gap","o":1,"c":"v"},"s2":{"x":220,"y":30,"w":100,"h":36,"o":1,"c":"box"},"st2":{"tx":270,"ty":53,"t":"email","o":1,"c":"v"},"e":{"x":380,"y":30,"w":200,"h":36,"o":1,"c":"box"},"et":{"tx":480,"ty":53,"t":"(empty)","o":1,"c":""},"mail":{"tx":0,"ty":120,"t":"emails the customer has received: 0","o":1,"c":"v"}},{"s0":{"x":0,"y":30,"w":100,"h":36,"o":1,"c":"box g"},"st0":{"tx":50,"ty":53,"t":"order","o":1,"c":"w"},"s1":{"x":110,"y":30,"w":100,"h":36,"o":1,"c":"box g"},"st1":{"tx":160,"ty":53,"t":"gap","o":1,"c":"w"},"s2":{"x":220,"y":30,"w":100,"h":36,"o":1,"c":"box"},"st2":{"tx":270,"ty":53,"t":"email","o":1,"c":"v"},"e":{"x":380,"y":30,"w":200,"h":36,"o":1,"c":"box a"},"et":{"tx":480,"ty":53,"t":"run-1:email → sent","o":1,"c":"w"},"mail":{"tx":0,"ty":120,"t":"emails the customer has received: 1","o":1,"c":"v"}},{"s0":{"x":0,"y":30,"w":100,"h":36,"o":1,"c":"box g"},"st0":{"tx":50,"ty":53,"t":"order","o":1,"c":"w"},"s1":{"x":110,"y":30,"w":100,"h":36,"o":1,"c":"box g"},"st1":{"tx":160,"ty":53,"t":"gap","o":1,"c":"w"},"s2":{"x":220,"y":30,"w":100,"h":36,"o":1,"c":"box g"},"st2":{"tx":270,"ty":53,"t":"email","o":1,"c":"w"},"e":{"x":380,"y":30,"w":200,"h":36,"o":1,"c":"box a"},"et":{"tx":480,"ty":53,"t":"run-1:email → sent","o":1,"c":"w"},"mail":{"tx":0,"ty":120,"t":"emails the customer has received: 1","o":1,"c":"v"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Saved steps are skipped on resume; unsaved ones are redone.</li>
+    <li>Redoing a read is harmless; redoing a write is only safe because the effects table remembers it.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">On resume, which steps are redone?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Every step after the last saved checkpoint, including one that ran but whose result was not yet saved. Steps in the saved state are skipped.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why did run-2 send two emails?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The email step ran in attempt 2, then the crash came before the checkpoint, so attempt 3 ran it again. Its key was new each time, so the effects table could not recognise the repeat.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "How do you make a long-running agent reliable across restarts?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Persist structured state after every step (plan, facts, budget, pending approvals) with a run status; resume from the last checkpoint; make every write idempotent with a stable key per run and step, passed on to external systems; and have a supervisor resume or fail runs that stopped.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Checkpoints keep progress; idempotency keys keep side effects from repeating.</p>
+  <ul>
+    <li>Save the state after every completed step; resume from the last save.</li>
+    <li>Steps after the last save are redone: harmless for reads, dangerous for writes without keys.</li>
+    <li>Record write keys in the same database, and pass them to external systems.</li>
+    <li>Track run status so stopped runs can be resumed.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>approvals and human in the loop</strong>. Pausing an agent for a person's decision, and resuming it afterwards.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

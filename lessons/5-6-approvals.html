@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>5.6 · Approvals and human in the loop</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l5-6" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 5 · Agents and workflows</span></div>
+  <h1>5.6 Approvals and human in the loop</h1>
+  <p>Some actions are too costly to leave to a model: refunds, emails to customers, deleting data, changing production systems. The answer is not to forbid agents from proposing them, but to put a person between the proposal and the action when the stakes are high. This lesson builds a policy that sends each action down one of three lanes, pauses the run for a person's decision, resumes it afterwards, expires forgotten approvals and records everything in an audit log.</p>
+  <div class="chips"><span class="chip">~40 min</span><span class="chip">Stage 5</span><span class="chip">1 real run</span><span class="chip">Python + SQLite</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="lanes">
+  <h2><span class="n">1</span>Three lanes for every action</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Auto</div>
+    <p>Reads and low-risk writes run immediately and are logged. Asking a person to approve everything makes them stop reading and approve blindly.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Approve</div>
+    <p>Consequential actions pause the run until a person decides. The person sees exactly what will happen ("refund $120 on order 98765") and why.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Deny</div>
+    <p>Some actions are never allowed, whoever approves: a refund larger than the order, an email to an outside address (lesson 5.3).</p></div></div>
+  <p>The lane is decided by <strong>rules in code</strong> from the action's details, never by the model, so injected text (lesson 3.2) cannot move an action into a cheaper lane.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 222" role="img" aria-label="Flow: proposed action, policy, auto or approve or deny, then resume or nothing">
+      <defs><marker id="a56a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="70" width="120" height="46" rx="9" class="box p"/><text x="60.0" y="89.5" class="mid w">agent proposes</text><text x="60.0" y="104.5" class="mid w">an action</text>
+      <path d="M122 93 L 150 93" class="arr " marker-end="url(#a56a)"/>
+      <rect x="152" y="70" width="110" height="46" rx="9" class="box t"/><text x="207.0" y="89.5" class="mid w">policy</text><text x="207.0" y="104.5" class="mid w">(code rules)</text>
+      <path d="M264 80 L 330 30" class="arr " marker-end="url(#a56a)"/>
+      <path d="M264 93 L 330 93" class="arr " marker-end="url(#a56a)"/>
+      <path d="M264 106 L 330 158" class="arr " marker-end="url(#a56a)"/>
+      <rect x="332" y="10" width="140" height="38" rx="9" class="box g"/><text x="402.0" y="33.0" class="mid w">auto: do it, log it</text>
+      <rect x="332" y="74" width="140" height="38" rx="9" class="box o"/><text x="402.0" y="89.5" class="mid w">approve: pause,</text><text x="402.0" y="104.5" class="mid w">ask a person</text>
+      <rect x="332" y="140" width="140" height="38" rx="9" class="box r"/><text x="402.0" y="163.0" class="mid w">deny: never</text>
+      <path d="M474 93 L 500 93" class="arr " marker-end="url(#a56a)"/>
+      <rect x="502" y="70" width="138" height="52" rx="9" class="box b"/><text x="571.0" y="85.0" class="mid w">approved → resume</text><text x="571.0" y="100.0" class="mid w">rejected / expired →</text><text x="571.0" y="115.0" class="mid w">nothing done</text>
+      <text x="0" y="210">Every branch writes to the audit log: what was proposed, decided, by whom and when.</text>
+    </svg></div>
+    <figcaption>The approval flow in approvals.py. The model only proposes; rules decide whether a person is needed; the person's decision resumes the run.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Human in the loop</strong> means an agent's run pauses at defined points for a person's decision, which is recorded and then used to resume or stop the run. An <strong>approval policy</strong> decides, from each proposed action, whether it runs automatically, needs approval, or is refused.</p></div></div>
+</section>
+
+<section class="sec" id="code">
+  <h2><span class="n">2</span>Pausing, deciding, resuming</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">approvals.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 65 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> json
+<span class="tk-k">import</span> sqlite3
+<span class="tk-k">from</span> datetime <span class="tk-k">import</span> datetime, timedelta
+
+db = sqlite3.connect(<span class="tk-s">":memory:"</span>)
+db.execute(<span class="tk-s">"CREATE TABLE approvals (id INTEGER PRIMARY KEY, run TEXT, action TEXT, status TEXT, expires TEXT, decided_by TEXT)"</span>)
+db.execute(<span class="tk-s">"CREATE TABLE audit (at TEXT, run TEXT, event TEXT)"</span>)
+ORDER_VALUE = {<span class="tk-s">"98765"</span>: <span class="tk-n">150.0</span>}
+refunds = []
+NOW = datetime(<span class="tk-n">2026</span>, <span class="tk-n">12</span>, <span class="tk-n">11</span>, <span class="tk-n">10</span>, <span class="tk-n">0</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">log</span>(run, event, at=NOW):
+    db.execute(<span class="tk-s">"INSERT INTO audit VALUES (?, ?, ?)"</span>, (at.isoformat(timespec=<span class="tk-s">"minutes"</span>), run, event))
+
+
+<span class="tk-k">def</span> <span class="tk-f">policy</span>(action):
+    <span class="tk-s">"""Decide by rules, not by the model: auto, needs a person, or never."""</span>
+    <span class="tk-k">if</span> action[<span class="tk-s">"tool"</span>] != <span class="tk-s">"refund"</span>:
+        <span class="tk-k">return</span> <span class="tk-s">"auto"</span>                                <span class="tk-c"># reads and harmless actions</span>
+    <span class="tk-k">if</span> action[<span class="tk-s">"amount"</span>] &gt; ORDER_VALUE[action[<span class="tk-s">"order_id"</span>]]:
+        <span class="tk-k">return</span> <span class="tk-s">"deny"</span>                                <span class="tk-c"># impossible whatever anyone says</span>
+    <span class="tk-k">return</span> <span class="tk-s">"auto"</span> <span class="tk-k">if</span> action[<span class="tk-s">"amount"</span>] &lt;= <span class="tk-n">50</span> <span class="tk-k">else</span> <span class="tk-s">"approve"</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">propose</span>(run, action):
+    decision = policy(action)
+    <span class="tk-k">if</span> decision == <span class="tk-s">"deny"</span>:
+        log(run, <span class="tk-s">f"</span><span class="tk-s">denied </span>{json.dumps(action)}<span class="tk-s">"</span>)
+        <span class="tk-k">return</span> <span class="tk-s">"denied by policy"</span>
+    <span class="tk-k">if</span> decision == <span class="tk-s">"auto"</span>:
+        refunds.append(action)
+        log(run, <span class="tk-s">f"</span><span class="tk-s">done automatically </span>{json.dumps(action)}<span class="tk-s">"</span>)
+        <span class="tk-k">return</span> <span class="tk-s">"done"</span>
+    cur = db.execute(<span class="tk-s">"INSERT INTO approvals (run, action, status, expires) VALUES (?, ?, 'pending', ?)"</span>,
+                     (run, json.dumps(action), (NOW + timedelta(hours=<span class="tk-n">24</span>)).isoformat()))
+    log(run, <span class="tk-s">f"</span><span class="tk-s">waiting for approval #</span>{cur.lastrowid}<span class="tk-s">"</span>)
+    <span class="tk-k">return</span> <span class="tk-s">f"</span><span class="tk-s">paused: approval #</span>{cur.lastrowid}<span class="tk-s"> needed</span><span class="tk-s">"</span>     <span class="tk-c"># the run stops here and is saved (lesson 5.5)</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">decide</span>(approval_id, approve, person, at):
+    run, action, status, expires = db.execute(<span class="tk-s">"SELECT run, action, status, expires FROM approvals WHERE id = ?"</span>, (approval_id,)).fetchone()
+    <span class="tk-k">if</span> at &gt; datetime.fromisoformat(expires):
+        db.execute(<span class="tk-s">"UPDATE approvals SET status = 'expired' WHERE id = ?"</span>, (approval_id,))
+        log(run, <span class="tk-s">f"</span><span class="tk-s">approval #</span>{approval_id}<span class="tk-s"> expired</span><span class="tk-s">"</span>, at)
+        <span class="tk-k">return</span> <span class="tk-s">"expired: nothing done"</span>
+    db.execute(<span class="tk-s">"UPDATE approvals SET status = ?, decided_by = ? WHERE id = ?"</span>, (<span class="tk-s">"approved"</span> <span class="tk-k">if</span> approve <span class="tk-k">else</span> <span class="tk-s">"rejected"</span>, person, approval_id))
+    log(run, <span class="tk-s">f"</span><span class="tk-s">#</span>{approval_id}<span class="tk-s"> </span>{<span class="tk-s">'approved'</span> <span class="tk-k">if</span> approve <span class="tk-k">else</span> <span class="tk-s">'rejected'</span>}<span class="tk-s"> by </span>{person}<span class="tk-s">"</span>, at)
+    <span class="tk-k">if</span> approve:                                      <span class="tk-c"># resume the run: perform exactly the approved action</span>
+        refunds.append(json.loads(action))
+        log(run, <span class="tk-s">f"</span><span class="tk-s">done after approval </span>{action}<span class="tk-s">"</span>, at)
+        <span class="tk-k">return</span> <span class="tk-s">"approved and done"</span>
+    <span class="tk-k">return</span> <span class="tk-s">"rejected: nothing done"</span>
+
+
+<span class="tk-f">print</span>(<span class="tk-s">"refund $20: "</span>, propose(<span class="tk-s">"run-a"</span>, {<span class="tk-s">"tool"</span>: <span class="tk-s">"refund"</span>, <span class="tk-s">"order_id"</span>: <span class="tk-s">"98765"</span>, <span class="tk-s">"amount"</span>: <span class="tk-n">20</span>}))
+<span class="tk-f">print</span>(<span class="tk-s">"refund $120:"</span>, propose(<span class="tk-s">"run-b"</span>, {<span class="tk-s">"tool"</span>: <span class="tk-s">"refund"</span>, <span class="tk-s">"order_id"</span>: <span class="tk-s">"98765"</span>, <span class="tk-s">"amount"</span>: <span class="tk-n">120</span>}))
+<span class="tk-f">print</span>(<span class="tk-s">"refund $300:"</span>, propose(<span class="tk-s">"run-c"</span>, {<span class="tk-s">"tool"</span>: <span class="tk-s">"refund"</span>, <span class="tk-s">"order_id"</span>: <span class="tk-s">"98765"</span>, <span class="tk-s">"amount"</span>: <span class="tk-n">300</span>}))
+<span class="tk-f">print</span>(<span class="tk-s">"refund $90: "</span>, propose(<span class="tk-s">"run-d"</span>, {<span class="tk-s">"tool"</span>: <span class="tk-s">"refund"</span>, <span class="tk-s">"order_id"</span>: <span class="tk-s">"98765"</span>, <span class="tk-s">"amount"</span>: <span class="tk-n">90</span>}))
+<span class="tk-f">print</span>(<span class="tk-s">"decide #1:  "</span>, decide(<span class="tk-n">1</span>, <span class="tk-k">True</span>, <span class="tk-s">"priya (support lead)"</span>, NOW + timedelta(hours=<span class="tk-n">2</span>)))
+<span class="tk-f">print</span>(<span class="tk-s">"decide #2:  "</span>, decide(<span class="tk-n">2</span>, <span class="tk-k">True</span>, <span class="tk-s">"priya (support lead)"</span>, NOW + timedelta(hours=<span class="tk-n">30</span>)))
+<span class="tk-f">print</span>(<span class="tk-s">"refunds actually made:"</span>, [r[<span class="tk-s">"amount"</span>] <span class="tk-k">for</span> r <span class="tk-k">in</span> refunds])
+<span class="tk-f">print</span>(<span class="tk-s">"audit log:"</span>)
+<span class="tk-k">for</span> row <span class="tk-k">in</span> db.execute(<span class="tk-s">"SELECT * FROM audit"</span>):
+    <span class="tk-f">print</span>(<span class="tk-s">"  "</span>, <span class="tk-s">" | "</span>.join(row))</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>refund $20:  done
+refund $120: paused: approval #1 needed
+refund $300: denied by policy
+refund $90:  paused: approval #2 needed
+decide #1:   approved and done
+decide #2:   expired: nothing done
+refunds actually made: [20, 120]
+audit log:
+   2026-12-11T10:00 | run-a | done automatically {"tool": "refund", "order_id": "98765", "amount": 20}
+   2026-12-11T10:00 | run-b | waiting for approval #1
+   2026-12-11T10:00 | run-c | denied {"tool": "refund", "order_id": "98765", "amount": 300}
+   2026-12-11T10:00 | run-d | waiting for approval #2
+   2026-12-11T12:00 | run-b | #1 approved by priya (support lead)
+   2026-12-11T12:00 | run-b | done after approval {"tool": "refund", "order_id": "98765", "amount": 120}
+   2026-12-12T16:00 | run-d | approval #2 expired</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>Two tables</strong>: <code>approvals</code> (each pending decision, with its action, status, expiry and who decided) and <code>audit</code> (an append-only log of everything that happened).</li>
+    <li><strong><code>policy(action)</code></strong> is plain rules: anything that is not a refund runs automatically; a refund above the order's value is denied; up to $50 is automatic; above that needs approval.</li>
+    <li><strong><code>propose(run, action)</code></strong> applies the policy. For "approve" it inserts a pending approval that expires in 24 hours and returns "paused": the run stops here, and with lesson 5.5's checkpoint it can wait for hours without holding anything in memory. <code>cur.lastrowid</code> is the id the database gave the new row.</li>
+    <li><strong><code>decide(approval_id, approve, person, at)</code></strong> is what the person's button calls. It refuses expired approvals, records the decision and the person, and only on approval performs <em>exactly the stored action</em>, not a new one the model might produce.</li>
+    <li><strong><code>log(...)</code></strong> writes every event with a time, so the audit trail can answer who did what and when.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>$20 is done automatically</strong> and logged.</li>
+    <li><strong>$120 pauses for approval #1</strong>; two hours later the support lead approves, and the refund happens then, with both events in the log.</li>
+    <li><strong>$300 is denied outright</strong>: it is more than the $150 order, so no approval could make it valid.</li>
+    <li><strong>$90 pauses for approval #2, and nobody decides in time.</strong> 30 hours later the approval has expired: nothing is done, and the expiry is logged. A forgotten approval must never turn into a silent "yes".</li>
+    <li><strong>A gap the output reveals:</strong> refunds of $20 and $120 were both allowed on the same $150 order, $140 in total. The policy looks at each action alone; a real policy also checks totals so far (refunded plus requested must stay within the order value). Testing policies with combined scenarios finds such gaps.</li>
+  </ul>
+</section>
+
+<section class="sec" id="practice">
+  <h2><span class="n">3</span>Designing approvals people can actually make</h2>
+  <ul>
+    <li><strong>Show the exact action and its evidence:</strong> amount, customer, order, the facts the agent used and their sources. "Approve agent action?" with no detail gets approved blindly.</li>
+    <li><strong>Make "approve" mean this action only.</strong> Store the proposed action and execute that, so the model cannot change it after approval.</li>
+    <li><strong>Set expiry and escalation:</strong> unanswered approvals expire or move to someone else; the customer is told what is happening.</li>
+    <li><strong>Tune the thresholds with data:</strong> if 99% of approvals of a type are approved unchanged, lower the bar; if people often change or reject them, raise it.</li>
+    <li><strong>Keep the audit log append-only</strong> and separate from what the agent can modify.</li>
+  </ul>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Pick a proposed refund and see which lane the policy sends it down.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 130" role="img" aria-label="What the policy does with each proposed refund">
+      <rect data-k="l0" rx="5" class="box g" style="opacity:1;x:0px;y:20px;width:150px;height:44px"/>
+      <text data-k="t0" x="0" y="0" class="w" style="opacity:1;transform:translate(75px,47px);text-anchor:middle;font-size:13px">auto</text>
+      <rect data-k="l1" rx="5" class="box" style="opacity:0.35;x:160px;y:20px;width:150px;height:44px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(235px,47px);text-anchor:middle;font-size:13px">approved</text>
+      <rect data-k="l2" rx="5" class="box" style="opacity:0.35;x:320px;y:20px;width:150px;height:44px"/>
+      <text data-k="t2" x="0" y="0" style="opacity:1;transform:translate(395px,47px);text-anchor:middle;font-size:13px">denied</text>
+      <rect data-k="l3" rx="5" class="box" style="opacity:0.35;x:480px;y:20px;width:150px;height:44px"/>
+      <text data-k="t3" x="0" y="0" style="opacity:1;transform:translate(555px,47px);text-anchor:middle;font-size:13px">expired</text>
+      <text data-k="r" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,104px);text-anchor:start;font-size:13px">refunded: $20</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The four refunds of approvals.py and their real outcomes.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["refund $20","refund $120","refund $300","refund $90"],"interval":1300,"start":0,"notes":["<b>refund $20<\/b>: done automatically and logged: small refunds need no person.","<b>refund $120<\/b>: paused for approval #1; approved by the support lead two hours later, then done.","<b>refund $300<\/b>: denied by policy: more than the order is worth, whatever anyone approves.","<b>refund $90<\/b>: paused for approval #2; nobody decided within 24 hours, so it expired and nothing happened."],"frames":[{"l0":{"x":0,"y":20,"w":150,"h":44,"o":1,"c":"box g"},"t0":{"tx":75,"ty":47,"t":"auto","o":1,"c":"w"},"l1":{"x":160,"y":20,"w":150,"h":44,"o":0.35,"c":"box"},"t1":{"tx":235,"ty":47,"t":"approved","o":1,"c":""},"l2":{"x":320,"y":20,"w":150,"h":44,"o":0.35,"c":"box"},"t2":{"tx":395,"ty":47,"t":"denied","o":1,"c":""},"l3":{"x":480,"y":20,"w":150,"h":44,"o":0.35,"c":"box"},"t3":{"tx":555,"ty":47,"t":"expired","o":1,"c":""},"r":{"tx":0,"ty":104,"t":"refunded: $20","o":1,"c":"v"}},{"l0":{"x":0,"y":20,"w":150,"h":44,"o":0.35,"c":"box"},"t0":{"tx":75,"ty":47,"t":"auto","o":1,"c":""},"l1":{"x":160,"y":20,"w":150,"h":44,"o":1,"c":"box o"},"t1":{"tx":235,"ty":47,"t":"approved","o":1,"c":"w"},"l2":{"x":320,"y":20,"w":150,"h":44,"o":0.35,"c":"box"},"t2":{"tx":395,"ty":47,"t":"denied","o":1,"c":""},"l3":{"x":480,"y":20,"w":150,"h":44,"o":0.35,"c":"box"},"t3":{"tx":555,"ty":47,"t":"expired","o":1,"c":""},"r":{"tx":0,"ty":104,"t":"refunded: $120","o":1,"c":"v"}},{"l0":{"x":0,"y":20,"w":150,"h":44,"o":0.35,"c":"box"},"t0":{"tx":75,"ty":47,"t":"auto","o":1,"c":""},"l1":{"x":160,"y":20,"w":150,"h":44,"o":0.35,"c":"box"},"t1":{"tx":235,"ty":47,"t":"approved","o":1,"c":""},"l2":{"x":320,"y":20,"w":150,"h":44,"o":1,"c":"box r"},"t2":{"tx":395,"ty":47,"t":"denied","o":1,"c":"w"},"l3":{"x":480,"y":20,"w":150,"h":44,"o":0.35,"c":"box"},"t3":{"tx":555,"ty":47,"t":"expired","o":1,"c":""},"r":{"tx":0,"ty":104,"t":"refunded: nothing","o":1,"c":"v"}},{"l0":{"x":0,"y":20,"w":150,"h":44,"o":0.35,"c":"box"},"t0":{"tx":75,"ty":47,"t":"auto","o":1,"c":""},"l1":{"x":160,"y":20,"w":150,"h":44,"o":0.35,"c":"box"},"t1":{"tx":235,"ty":47,"t":"approved","o":1,"c":""},"l2":{"x":320,"y":20,"w":150,"h":44,"o":0.35,"c":"box"},"t2":{"tx":395,"ty":47,"t":"denied","o":1,"c":""},"l3":{"x":480,"y":20,"w":150,"h":44,"o":1,"c":"box r"},"t3":{"tx":555,"ty":47,"t":"expired","o":1,"c":"w"},"r":{"tx":0,"ty":104,"t":"refunded: nothing","o":1,"c":"v"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>The amount and the order value decide the lane, by rules in code; the model cannot talk its way past them.</li>
+    <li>An approval that nobody answers expires instead of silently going ahead.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why is the lane decided by code rules rather than by asking the model how risky the action is?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The model can be wrong or manipulated by injected text into calling a large refund "low risk". Rules on the action's actual details (amount, target, type) cannot be argued with.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">What should happen when nobody answers an approval?</span><span class="chev"></span></summary>
+    <div class="ans"><p>It expires (or escalates) after a set time, nothing is done, the expiry is logged and the user is informed. It must never default to approval.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">The run allowed $20 and $120 refunds on a $150 order. How would you fix the policy?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Check cumulative effects: the total already refunded plus the new amount must not exceed the order value, and the threshold for automatic refunds should consider the total too. Add that combination as a test case.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Interview question: "How do you keep a human in control of an agent that can take real actions?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Classify every action with code rules into auto, approval and deny; pause runs for approval with the exact action and evidence shown; execute only the approved action; expire and escalate unanswered approvals; persist the run while waiting; keep an append-only audit log; and tune thresholds from the approval data.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>The model proposes; rules decide the lane; people decide the risky ones; everything is logged.</p>
+  <ul>
+    <li>Three lanes: auto (logged), approve (pause for a person), deny (never).</li>
+    <li>Approval pauses the persisted run and resumes it with exactly the approved action.</li>
+    <li>Approvals expire instead of defaulting to yes.</li>
+    <li>Policies must consider combined effects, and the audit log records who decided what and when.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>the Stage 5 milestone</strong>. A bounded assistant that completes a multi-step task with all of these controls.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>
