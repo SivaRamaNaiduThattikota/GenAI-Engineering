@@ -497,6 +497,37 @@ step_probs = [<span class="tk-n">0.9</span>, <span class="tk-n">0.7</span>, <spa
     </tbody></table></div>
 </section>
 
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Step through generation: one prediction, one appended token, repeat.</p>
+  <figure class="fig viz" data-mode="steps">
+    <div class="sv"><svg viewBox="0 0 640 220" role="img" aria-label="Generating a sentence one predicted token at a time">
+      <text data-k="ctx" x="0" y="0" class="h" style="opacity:1;transform:translate(0px,24px);text-anchor:start;font-size:16px">she likes …</text>
+      <text data-k="w0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,63px);text-anchor:start;font-size:12.5px">hot</text>
+      <rect data-k="b0" rx="5" class="box a" style="opacity:1;x:90px;y:44px;width:419.0px;height:28px"/>
+      <text data-k="v0" x="0" y="0" style="opacity:1;transform:translate(515.0px,63px);text-anchor:start;font-size:11.5px">1.00</text>
+      <text data-k="w1" x="0" y="0" style="opacity:1;transform:translate(0px,101px);text-anchor:start;font-size:12.5px">me</text>
+      <rect data-k="b1" rx="5" class="box" style="opacity:1;x:90px;y:82px;width:0.3px;height:28px"/>
+      <text data-k="v1" x="0" y="0" style="opacity:1;transform:translate(96.3px,101px);text-anchor:start;font-size:11.5px">0.00</text>
+      <text data-k="w2" x="0" y="0" style="opacity:1;transform:translate(0px,139px);text-anchor:start;font-size:12.5px">more</text>
+      <rect data-k="b2" rx="5" class="box" style="opacity:1;x:90px;y:120px;width:0.1px;height:28px"/>
+      <text data-k="v2" x="0" y="0" style="opacity:1;transform:translate(96.1px,139px);text-anchor:start;font-size:11.5px">0.00</text>
+      <text data-k="w3" x="0" y="0" style="opacity:1;transform:translate(0px,177px);text-anchor:start;font-size:12.5px">tea</text>
+      <rect data-k="b3" rx="5" class="box" style="opacity:1;x:90px;y:158px;width:0.1px;height:28px"/>
+      <text data-k="v3" x="0" y="0" style="opacity:1;transform:translate(96.1px,177px);text-anchor:start;font-size:11.5px">0.00</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>A real small next-word model (trained in lesson 2.2) writing from "she likes", greedily.</figcaption>
+    <script type="application/json">{"mode":"steps","name":"","labels":null,"interval":1500,"start":0,"notes":["Step 1: the model reads \"<b>she likes<\/b>\", gives every word a probability, and the most likely one, <b>\"hot\"<\/b>, is appended. ","Step 2: the model reads \"<b>she likes hot<\/b>\", gives every word a probability, and the most likely one, <b>\"coffee\"<\/b>, is appended. ","Step 3: the model reads \"<b>she likes hot coffee<\/b>\", gives every word a probability, and the most likely one, <b>\"every\"<\/b>, is appended. ","Step 4: the model reads \"<b>she likes hot coffee every<\/b>\", gives every word a probability, and the most likely one, <b>\"morning\"<\/b>, is appended. ","Step 5: the model reads \"<b>she likes hot coffee every morning<\/b>\", gives every word a probability, and the most likely one, <b>\"<end>\"<\/b>, is appended. &lt;end&gt; means the model thinks the text is finished."],"frames":[{"ctx":{"tx":0,"ty":24,"t":"she likes …","o":1,"c":"h"},"w0":{"tx":0,"ty":63,"t":"hot","o":1,"c":"v"},"b0":{"x":90,"y":44,"w":419.0,"h":28,"o":1,"c":"box a"},"v0":{"tx":515.0,"ty":63,"t":"1.00","o":1,"c":""},"w1":{"tx":0,"ty":101,"t":"me","o":1,"c":""},"b1":{"x":90,"y":82,"w":0.3,"h":28,"o":1,"c":"box"},"v1":{"tx":96.3,"ty":101,"t":"0.00","o":1,"c":""},"w2":{"tx":0,"ty":139,"t":"more","o":1,"c":""},"b2":{"x":90,"y":120,"w":0.1,"h":28,"o":1,"c":"box"},"v2":{"tx":96.1,"ty":139,"t":"0.00","o":1,"c":""},"w3":{"tx":0,"ty":177,"t":"tea","o":1,"c":""},"b3":{"x":90,"y":158,"w":0.1,"h":28,"o":1,"c":"box"},"v3":{"tx":96.1,"ty":177,"t":"0.00","o":1,"c":""}},{"ctx":{"tx":0,"ty":24,"t":"she likes hot …","o":1,"c":"h"},"w0":{"tx":0,"ty":63,"t":"coffee","o":1,"c":"v"},"b0":{"x":90,"y":44,"w":209.7,"h":28,"o":1,"c":"box a"},"v0":{"tx":305.7,"ty":63,"t":"0.50","o":1,"c":""},"w1":{"tx":0,"ty":101,"t":"tea","o":1,"c":""},"b1":{"x":90,"y":82,"w":209.7,"h":28,"o":1,"c":"box"},"v1":{"tx":305.7,"ty":101,"t":"0.50","o":1,"c":""},"w2":{"tx":0,"ty":139,"t":"fuel","o":1,"c":""},"b2":{"x":90,"y":120,"w":0.1,"h":28,"o":1,"c":"box"},"v2":{"tx":96.1,"ty":139,"t":"0.00","o":1,"c":""},"w3":{"tx":0,"ty":177,"t":"drink","o":1,"c":""},"b3":{"x":90,"y":158,"w":0.1,"h":28,"o":1,"c":"box"},"v3":{"tx":96.1,"ty":177,"t":"0.00","o":1,"c":""}},{"ctx":{"tx":0,"ty":24,"t":"she likes hot coffee …","o":1,"c":"h"},"w0":{"tx":0,"ty":63,"t":"every","o":1,"c":"v"},"b0":{"x":90,"y":44,"w":105.0,"h":28,"o":1,"c":"box a"},"v0":{"tx":201.0,"ty":63,"t":"0.25","o":1,"c":""},"w1":{"tx":0,"ty":101,"t":"with","o":1,"c":""},"b1":{"x":90,"y":82,"w":105.0,"h":28,"o":1,"c":"box"},"v1":{"tx":201.0,"ty":101,"t":"0.25","o":1,"c":""},"w2":{"tx":0,"ty":139,"t":"please","o":1,"c":""},"b2":{"x":90,"y":120,"w":104.9,"h":28,"o":1,"c":"box"},"v2":{"tx":200.9,"ty":139,"t":"0.25","o":1,"c":""},"w3":{"tx":0,"ty":177,"t":"keeps","o":1,"c":""},"b3":{"x":90,"y":158,"w":104.1,"h":28,"o":1,"c":"box"},"v3":{"tx":200.1,"ty":177,"t":"0.25","o":1,"c":""}},{"ctx":{"tx":0,"ty":24,"t":"she likes hot coffee every …","o":1,"c":"h"},"w0":{"tx":0,"ty":63,"t":"morning","o":1,"c":"v"},"b0":{"x":90,"y":44,"w":419.0,"h":28,"o":1,"c":"box a"},"v0":{"tx":515.0,"ty":63,"t":"1.00","o":1,"c":""},"w1":{"tx":0,"ty":101,"t":"green","o":1,"c":""},"b1":{"x":90,"y":82,"w":0.2,"h":28,"o":1,"c":"box"},"v1":{"tx":96.2,"ty":101,"t":"0.00","o":1,"c":""},"w2":{"tx":0,"ty":139,"t":"night","o":1,"c":""},"b2":{"x":90,"y":120,"w":0.1,"h":28,"o":1,"c":"box"},"v2":{"tx":96.1,"ty":139,"t":"0.00","o":1,"c":""},"w3":{"tx":0,"ty":177,"t":"tea","o":1,"c":""},"b3":{"x":90,"y":158,"w":0.1,"h":28,"o":1,"c":"box"},"v3":{"tx":96.1,"ty":177,"t":"0.00","o":1,"c":""}},{"ctx":{"tx":0,"ty":24,"t":"she likes hot coffee every morning …","o":1,"c":"h"},"w0":{"tx":0,"ty":63,"t":"<end>","o":1,"c":"v"},"b0":{"x":90,"y":44,"w":419.9,"h":28,"o":1,"c":"box a"},"v0":{"tx":515.9,"ty":63,"t":"1.00","o":1,"c":""},"w1":{"tx":0,"ty":101,"t":"again","o":1,"c":""},"b1":{"x":90,"y":82,"w":0.0,"h":28,"o":1,"c":"box"},"v1":{"tx":96.0,"ty":101,"t":"0.00","o":1,"c":""},"w2":{"tx":0,"ty":139,"t":"was","o":1,"c":""},"b2":{"x":90,"y":120,"w":0.0,"h":28,"o":1,"c":"box"},"v2":{"tx":96.0,"ty":139,"t":"0.00","o":1,"c":""},"w3":{"tx":0,"ty":177,"t":"milk","o":1,"c":""},"b3":{"x":90,"y":158,"w":0.0,"h":28,"o":1,"c":"box"},"v3":{"tx":96.0,"ty":177,"t":"0.00","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Each step is the same task as a classifier: pick one label (token) from a fixed set.</li>
+    <li>The new token becomes part of the input for the next step; that loop is what makes it "generative".</li>
+  </ul>
+</section>
+
 <section class="sec" id="check">
   <h2><span class="n">?</span>Check yourself</h2>
   <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why can't an LLM on its own reliably answer "What is the balance on INV-204?"</span><span class="chev"></span></summary>

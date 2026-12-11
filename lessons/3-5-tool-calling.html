@@ -288,6 +288,40 @@ refunds actually issued: []</pre></div></div>
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Rules that hold up in production: offer each request only the tools it needs; run tools with the current user's permissions, never an admin account; validate every argument as untrusted input; require confirmation for anything that spends money, sends messages or changes data; return errors as text instead of crashing; cap the number of rounds; and log every call with its arguments and result. Stage 5 builds agents on top of exactly this loop.</p></div></div>
 </section>
 
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Step through one tool-calling round and watch the message list grow.</p>
+  <figure class="fig viz" data-mode="steps">
+    <div class="sv"><svg viewBox="0 0 640 190" role="img" aria-label="The tool-calling conversation, message by message">
+      <rect data-k="r0" rx="5" class="box o" style="opacity:1;x:0px;y:10px;width:96px;height:34px"/>
+      <text data-k="rt0" x="0" y="0" class="w" style="opacity:1;transform:translate(48px,32px);text-anchor:middle;font-size:12px">user</text>
+      <rect data-k="m0" rx="5" class="box" style="opacity:1;x:104px;y:10px;width:536px;height:34px"/>
+      <text data-k="mt0" x="0" y="0" class="tk" style="opacity:1;transform:translate(116px,32px);text-anchor:start;font-size:11.5px">What is the weather in Paris?</text>
+      <rect data-k="r1" rx="5" class="box a" style="opacity:0;x:0px;y:54px;width:96px;height:34px"/>
+      <text data-k="rt1" x="0" y="0" class="w" style="opacity:0;transform:translate(48px,76px);text-anchor:middle;font-size:12px">assistant</text>
+      <rect data-k="m1" rx="5" class="box" style="opacity:0;x:104px;y:54px;width:536px;height:34px"/>
+      <text data-k="mt1" x="0" y="0" class="tk" style="opacity:0;transform:translate(116px,76px);text-anchor:start;font-size:11.5px">tool_calls: get_weather({"city": "Paris"})</text>
+      <rect data-k="r2" rx="5" class="box g" style="opacity:0;x:0px;y:98px;width:96px;height:34px"/>
+      <text data-k="rt2" x="0" y="0" class="w" style="opacity:0;transform:translate(48px,120px);text-anchor:middle;font-size:12px">tool</text>
+      <rect data-k="m2" rx="5" class="box" style="opacity:0;x:104px;y:98px;width:536px;height:34px"/>
+      <text data-k="mt2" x="0" y="0" class="tk" style="opacity:0;transform:translate(116px,120px);text-anchor:start;font-size:11.5px">tool_call_id: call_1 → "12°C and cloudy"</text>
+      <rect data-k="r3" rx="5" class="box a" style="opacity:0;x:0px;y:142px;width:96px;height:34px"/>
+      <text data-k="rt3" x="0" y="0" class="w" style="opacity:0;transform:translate(48px,164px);text-anchor:middle;font-size:12px">assistant</text>
+      <rect data-k="m3" rx="5" class="box" style="opacity:0;x:104px;y:142px;width:536px;height:34px"/>
+      <text data-k="mt3" x="0" y="0" class="tk" style="opacity:0;transform:translate(116px,164px);text-anchor:start;font-size:11.5px">According to the tool: 12°C and cloudy</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The messages of tool_loop.py for the Paris question. Press Play or step through.</figcaption>
+    <script type="application/json">{"mode":"steps","name":"","labels":null,"interval":1800,"start":0,"notes":["Step 1: Your code sends the question with the list of tools.","Step 2: The model does not answer: it asks for a tool, finish_reason \"tool_calls\".","Step 3: Your code validates the arguments, runs get_weather and adds the result.","Step 4: Second call: the model now answers from the tool result."],"frames":[{"r0":{"x":0,"y":10,"w":96,"h":34,"o":1,"c":"box o"},"rt0":{"tx":48,"ty":32,"t":"user","o":1,"c":"w"},"m0":{"x":104,"y":10,"w":536,"h":34,"o":1,"c":"box"},"mt0":{"tx":116,"ty":32,"t":"What is the weather in Paris?","o":1,"c":"tk"},"r1":{"x":0,"y":54,"w":96,"h":34,"o":0,"c":"box a"},"rt1":{"tx":48,"ty":76,"t":"assistant","o":0,"c":"w"},"m1":{"x":104,"y":54,"w":536,"h":34,"o":0,"c":"box"},"mt1":{"tx":116,"ty":76,"t":"tool_calls: get_weather({\"city\": \"Paris\"})","o":0,"c":"tk"},"r2":{"x":0,"y":98,"w":96,"h":34,"o":0,"c":"box g"},"rt2":{"tx":48,"ty":120,"t":"tool","o":0,"c":"w"},"m2":{"x":104,"y":98,"w":536,"h":34,"o":0,"c":"box"},"mt2":{"tx":116,"ty":120,"t":"tool_call_id: call_1 → \"12°C and cloudy\"","o":0,"c":"tk"},"r3":{"x":0,"y":142,"w":96,"h":34,"o":0,"c":"box a"},"rt3":{"tx":48,"ty":164,"t":"assistant","o":0,"c":"w"},"m3":{"x":104,"y":142,"w":536,"h":34,"o":0,"c":"box"},"mt3":{"tx":116,"ty":164,"t":"According to the tool: 12°C and cloudy","o":0,"c":"tk"}},{"r0":{"x":0,"y":10,"w":96,"h":34,"o":1,"c":"box o"},"rt0":{"tx":48,"ty":32,"t":"user","o":1,"c":"w"},"m0":{"x":104,"y":10,"w":536,"h":34,"o":1,"c":"box"},"mt0":{"tx":116,"ty":32,"t":"What is the weather in Paris?","o":1,"c":"tk"},"r1":{"x":0,"y":54,"w":96,"h":34,"o":1,"c":"box a"},"rt1":{"tx":48,"ty":76,"t":"assistant","o":1,"c":"w"},"m1":{"x":104,"y":54,"w":536,"h":34,"o":1,"c":"box"},"mt1":{"tx":116,"ty":76,"t":"tool_calls: get_weather({\"city\": \"Paris\"})","o":1,"c":"tk"},"r2":{"x":0,"y":98,"w":96,"h":34,"o":0,"c":"box g"},"rt2":{"tx":48,"ty":120,"t":"tool","o":0,"c":"w"},"m2":{"x":104,"y":98,"w":536,"h":34,"o":0,"c":"box"},"mt2":{"tx":116,"ty":120,"t":"tool_call_id: call_1 → \"12°C and cloudy\"","o":0,"c":"tk"},"r3":{"x":0,"y":142,"w":96,"h":34,"o":0,"c":"box a"},"rt3":{"tx":48,"ty":164,"t":"assistant","o":0,"c":"w"},"m3":{"x":104,"y":142,"w":536,"h":34,"o":0,"c":"box"},"mt3":{"tx":116,"ty":164,"t":"According to the tool: 12°C and cloudy","o":0,"c":"tk"}},{"r0":{"x":0,"y":10,"w":96,"h":34,"o":1,"c":"box o"},"rt0":{"tx":48,"ty":32,"t":"user","o":1,"c":"w"},"m0":{"x":104,"y":10,"w":536,"h":34,"o":1,"c":"box"},"mt0":{"tx":116,"ty":32,"t":"What is the weather in Paris?","o":1,"c":"tk"},"r1":{"x":0,"y":54,"w":96,"h":34,"o":1,"c":"box a"},"rt1":{"tx":48,"ty":76,"t":"assistant","o":1,"c":"w"},"m1":{"x":104,"y":54,"w":536,"h":34,"o":1,"c":"box"},"mt1":{"tx":116,"ty":76,"t":"tool_calls: get_weather({\"city\": \"Paris\"})","o":1,"c":"tk"},"r2":{"x":0,"y":98,"w":96,"h":34,"o":1,"c":"box g"},"rt2":{"tx":48,"ty":120,"t":"tool","o":1,"c":"w"},"m2":{"x":104,"y":98,"w":536,"h":34,"o":1,"c":"box"},"mt2":{"tx":116,"ty":120,"t":"tool_call_id: call_1 → \"12°C and cloudy\"","o":1,"c":"tk"},"r3":{"x":0,"y":142,"w":96,"h":34,"o":0,"c":"box a"},"rt3":{"tx":48,"ty":164,"t":"assistant","o":0,"c":"w"},"m3":{"x":104,"y":142,"w":536,"h":34,"o":0,"c":"box"},"mt3":{"tx":116,"ty":164,"t":"According to the tool: 12°C and cloudy","o":0,"c":"tk"}},{"r0":{"x":0,"y":10,"w":96,"h":34,"o":1,"c":"box o"},"rt0":{"tx":48,"ty":32,"t":"user","o":1,"c":"w"},"m0":{"x":104,"y":10,"w":536,"h":34,"o":1,"c":"box"},"mt0":{"tx":116,"ty":32,"t":"What is the weather in Paris?","o":1,"c":"tk"},"r1":{"x":0,"y":54,"w":96,"h":34,"o":1,"c":"box a"},"rt1":{"tx":48,"ty":76,"t":"assistant","o":1,"c":"w"},"m1":{"x":104,"y":54,"w":536,"h":34,"o":1,"c":"box"},"mt1":{"tx":116,"ty":76,"t":"tool_calls: get_weather({\"city\": \"Paris\"})","o":1,"c":"tk"},"r2":{"x":0,"y":98,"w":96,"h":34,"o":1,"c":"box g"},"rt2":{"tx":48,"ty":120,"t":"tool","o":1,"c":"w"},"m2":{"x":104,"y":98,"w":536,"h":34,"o":1,"c":"box"},"mt2":{"tx":116,"ty":120,"t":"tool_call_id: call_1 → \"12°C and cloudy\"","o":1,"c":"tk"},"r3":{"x":0,"y":142,"w":96,"h":34,"o":1,"c":"box a"},"rt3":{"tx":48,"ty":164,"t":"assistant","o":1,"c":"w"},"m3":{"x":104,"y":142,"w":536,"h":34,"o":1,"c":"box"},"mt3":{"tx":116,"ty":164,"t":"According to the tool: 12°C and cloudy","o":1,"c":"tk"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Two API calls for one question: one to choose the tool, one to answer with its result.</li>
+    <li>Both the model's request and the tool result stay in the history; the model is stateless.</li>
+  </ul>
+</section>
+
 <section class="sec" id="check">
   <h2><span class="n">?</span>Check yourself</h2>
   <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Does the model execute the tool?</span><span class="chev"></span></summary>

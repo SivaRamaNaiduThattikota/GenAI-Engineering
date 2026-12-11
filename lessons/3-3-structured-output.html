@@ -318,6 +318,36 @@ accepted on attempt 2: category='billing' priority=5 summary='Charged twice' nee
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Use this order: a Pydantic model as the single definition of the shape; schema-constrained output where the provider supports it; validation of every reply in your code; a bounded repair loop; and logging of every validation failure with the prompt version, so you can see which fields the model struggles with and improve the prompt or the schema.</p></div></div>
 </section>
 
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Step through one repair: an invalid reply, the feedback, and the corrected reply.</p>
+  <figure class="fig viz" data-mode="steps">
+    <div class="sv"><svg viewBox="0 0 640 170" role="img" aria-label="The validate and repair loop, step by step">
+      <rect data-k="r0" rx="5" class="box r" style="opacity:1;x:0px;y:10px;width:120px;height:42px"/>
+      <text data-k="l0" x="0" y="0" class="w" style="opacity:1;transform:translate(60px,36px);text-anchor:middle;font-size:12px">model reply 1</text>
+      <text data-k="b0_0" x="0" y="0" class="tk" style="opacity:1;transform:translate(132px,27px);text-anchor:start;font-size:10.5px">{"category": "Billing", "priority": 7, "summary": "Charged twice",</text>
+      <text data-k="b0_1" x="0" y="0" class="tk" style="opacity:1;transform:translate(132px,43px);text-anchor:start;font-size:10.5px">"needs_human": false}</text>
+      <rect data-k="r1" rx="5" class="box o" style="opacity:0;x:0px;y:62px;width:120px;height:42px"/>
+      <text data-k="l1" x="0" y="0" class="w" style="opacity:0;transform:translate(60px,88px);text-anchor:middle;font-size:12px">sent back</text>
+      <text data-k="b1_0" x="0" y="0" class="tk" style="opacity:0;transform:translate(132px,79px);text-anchor:start;font-size:10.5px">That JSON is invalid (category: Input should be billing, outage, how-to or</text>
+      <text data-k="b1_1" x="0" y="0" class="tk" style="opacity:0;transform:translate(132px,95px);text-anchor:start;font-size:10.5px">other; priority: Input should be less than or equal to 5). Send corrected JSON</text>
+      <rect data-k="r2" rx="5" class="box g" style="opacity:0;x:0px;y:114px;width:120px;height:42px"/>
+      <text data-k="l2" x="0" y="0" class="w" style="opacity:0;transform:translate(60px,140px);text-anchor:middle;font-size:12px">model reply 2</text>
+      <text data-k="b2_0" x="0" y="0" class="tk" style="opacity:0;transform:translate(132px,131px);text-anchor:start;font-size:10.5px">{"category": "billing", "priority": 5, "summary": "Charged twice",</text>
+      <text data-k="b2_1" x="0" y="0" class="tk" style="opacity:0;transform:translate(132px,147px);text-anchor:start;font-size:10.5px">"needs_human": false}</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The exact messages of repair.py. Step through or press Play.</figcaption>
+    <script type="application/json">{"mode":"steps","name":"","labels":null,"interval":2200,"start":0,"notes":["<b>model reply 1<\/b>: Pydantic finds two problems: \"Billing\" is not an allowed value (case matters) and 7 is above the maximum of 5.","<b>sent back<\/b>: The model's own answer and the exact errors go back as two new messages.","<b>model reply 2<\/b>: Valid: the reply becomes a typed Ticket object. Two attempts, then success."],"frames":[{"r0":{"x":0,"y":10,"w":120,"h":42,"o":1,"c":"box r"},"l0":{"tx":60,"ty":36,"t":"model reply 1","o":1,"c":"w"},"b0_0":{"tx":132,"ty":27,"t":"{\"category\": \"Billing\", \"priority\": 7, \"summary\": \"Charged twice\",","o":1,"c":"tk"},"b0_1":{"tx":132,"ty":43,"t":"\"needs_human\": false}","o":1,"c":"tk"},"r1":{"x":0,"y":62,"w":120,"h":42,"o":0,"c":"box o"},"l1":{"tx":60,"ty":88,"t":"sent back","o":0,"c":"w"},"b1_0":{"tx":132,"ty":79,"t":"That JSON is invalid (category: Input should be billing, outage, how-to or","o":0,"c":"tk"},"b1_1":{"tx":132,"ty":95,"t":"other; priority: Input should be less than or equal to 5). Send corrected JSON","o":0,"c":"tk"},"r2":{"x":0,"y":114,"w":120,"h":42,"o":0,"c":"box g"},"l2":{"tx":60,"ty":140,"t":"model reply 2","o":0,"c":"w"},"b2_0":{"tx":132,"ty":131,"t":"{\"category\": \"billing\", \"priority\": 5, \"summary\": \"Charged twice\",","o":0,"c":"tk"},"b2_1":{"tx":132,"ty":147,"t":"\"needs_human\": false}","o":0,"c":"tk"}},{"r0":{"x":0,"y":10,"w":120,"h":42,"o":1,"c":"box r"},"l0":{"tx":60,"ty":36,"t":"model reply 1","o":1,"c":"w"},"b0_0":{"tx":132,"ty":27,"t":"{\"category\": \"Billing\", \"priority\": 7, \"summary\": \"Charged twice\",","o":1,"c":"tk"},"b0_1":{"tx":132,"ty":43,"t":"\"needs_human\": false}","o":1,"c":"tk"},"r1":{"x":0,"y":62,"w":120,"h":42,"o":1,"c":"box o"},"l1":{"tx":60,"ty":88,"t":"sent back","o":1,"c":"w"},"b1_0":{"tx":132,"ty":79,"t":"That JSON is invalid (category: Input should be billing, outage, how-to or","o":1,"c":"tk"},"b1_1":{"tx":132,"ty":95,"t":"other; priority: Input should be less than or equal to 5). Send corrected JSON","o":1,"c":"tk"},"r2":{"x":0,"y":114,"w":120,"h":42,"o":0,"c":"box g"},"l2":{"tx":60,"ty":140,"t":"model reply 2","o":0,"c":"w"},"b2_0":{"tx":132,"ty":131,"t":"{\"category\": \"billing\", \"priority\": 5, \"summary\": \"Charged twice\",","o":0,"c":"tk"},"b2_1":{"tx":132,"ty":147,"t":"\"needs_human\": false}","o":0,"c":"tk"}},{"r0":{"x":0,"y":10,"w":120,"h":42,"o":1,"c":"box r"},"l0":{"tx":60,"ty":36,"t":"model reply 1","o":1,"c":"w"},"b0_0":{"tx":132,"ty":27,"t":"{\"category\": \"Billing\", \"priority\": 7, \"summary\": \"Charged twice\",","o":1,"c":"tk"},"b0_1":{"tx":132,"ty":43,"t":"\"needs_human\": false}","o":1,"c":"tk"},"r1":{"x":0,"y":62,"w":120,"h":42,"o":1,"c":"box o"},"l1":{"tx":60,"ty":88,"t":"sent back","o":1,"c":"w"},"b1_0":{"tx":132,"ty":79,"t":"That JSON is invalid (category: Input should be billing, outage, how-to or","o":1,"c":"tk"},"b1_1":{"tx":132,"ty":95,"t":"other; priority: Input should be less than or equal to 5). Send corrected JSON","o":1,"c":"tk"},"r2":{"x":0,"y":114,"w":120,"h":42,"o":1,"c":"box g"},"l2":{"tx":60,"ty":140,"t":"model reply 2","o":1,"c":"w"},"b2_0":{"tx":132,"ty":131,"t":"{\"category\": \"billing\", \"priority\": 5, \"summary\": \"Charged twice\",","o":1,"c":"tk"},"b2_1":{"tx":132,"ty":147,"t":"\"needs_human\": false}","o":1,"c":"tk"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>The feedback quotes the validator's messages word for word, so the model knows exactly what to change.</li>
+    <li>The loop is bounded: after the last attempt the code raises an error instead of passing bad data on.</li>
+  </ul>
+</section>
+
 <section class="sec" id="check">
   <h2><span class="n">?</span>Check yourself</h2>
   <details class="disc"><summary><span class="tag q">Q1</span><span class="q">What is the difference between JSON mode and schema-constrained output?</span><span class="chev"></span></summary>

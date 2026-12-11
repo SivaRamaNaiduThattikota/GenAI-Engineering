@@ -330,6 +330,30 @@ IVF, 64 of 256 lists: 23.13 ms per query, recall@10 98%</pre></div></div>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>With pgvector a retrieval query is literally SQL: <code>SELECT id, text FROM chunks WHERE updated &gt;= '2026-01-01' AND 'everyone' = ANY(groups) ORDER BY embedding &lt;=&gt; :query_vector LIMIT 5;</code> where <code>&lt;=&gt;</code> is the cosine-distance operator. The ANN index plays the role a B-tree index plays for <code>ORDER BY</code> on a normal column.</p></div></div>
 </section>
 
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Drag the number of lists searched and watch recall rise with the work done.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 170" role="img" aria-label="Recall and work for approximate search">
+      <text data-k="r" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,40px);text-anchor:start;font-size:12px">recall@10</text>
+      <rect data-k="rb" rx="5" class="box g" style="opacity:1;x:110px;y:24px;width:413.8px;height:26px"/>
+      <text data-k="rt" x="0" y="0" style="opacity:1;transform:translate(529.8px,42px);text-anchor:start;font-size:11.5px">86%</text>
+      <text data-k="w" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,100px);text-anchor:start;font-size:12px">vectors compared</text>
+      <rect data-k="wb" rx="5" class="box o" style="opacity:1;x:110px;y:84px;width:30.2px;height:26px"/>
+      <text data-k="wt" x="0" y="0" style="opacity:1;transform:translate(146.2px,102px);text-anchor:start;font-size:11.5px">6.3%</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>A real IVF index over 20,000 clustered vectors (a smaller version of ann.py, so it builds quickly).</figcaption>
+    <script type="application/json">{"mode":"slider","name":"lists searched","labels":["1","2","4","8","16","32","64","128"],"interval":1300,"start":3,"notes":["Searching <b>1<\/b> of 128 lists compares about <b>0.8%<\/b> of the vectors and finds <b>49%<\/b> of the true top 10.","Searching <b>2<\/b> of 128 lists compares about <b>1.6%<\/b> of the vectors and finds <b>64%<\/b> of the true top 10.","Searching <b>4<\/b> of 128 lists compares about <b>3.3%<\/b> of the vectors and finds <b>78%<\/b> of the true top 10.","Searching <b>8<\/b> of 128 lists compares about <b>6.3%<\/b> of the vectors and finds <b>86%<\/b> of the true top 10.","Searching <b>16<\/b> of 128 lists compares about <b>12.6%<\/b> of the vectors and finds <b>95%<\/b> of the true top 10.","Searching <b>32<\/b> of 128 lists compares about <b>25.0%<\/b> of the vectors and finds <b>98%<\/b> of the true top 10.","Searching <b>64<\/b> of 128 lists compares about <b>49.9%<\/b> of the vectors and finds <b>100%<\/b> of the true top 10.","Searching <b>128<\/b> of 128 lists compares about <b>100.0%<\/b> of the vectors and finds <b>100%<\/b> of the true top 10."],"frames":[{"r":{"tx":0,"ty":40,"t":"recall@10","o":1,"c":"v"},"rb":{"x":110,"y":24,"w":235.7,"h":26,"o":1,"c":"box g"},"rt":{"tx":351.7,"ty":42,"t":"49%","o":1,"c":""},"w":{"tx":0,"ty":100,"t":"vectors compared","o":1,"c":"v"},"wb":{"x":110,"y":84,"w":3.9,"h":26,"o":1,"c":"box o"},"wt":{"tx":119.9,"ty":102,"t":"0.8%","o":1,"c":""}},{"r":{"tx":0,"ty":40,"t":"recall@10","o":1,"c":"v"},"rb":{"x":110,"y":24,"w":305.8,"h":26,"o":1,"c":"box g"},"rt":{"tx":421.8,"ty":42,"t":"64%","o":1,"c":""},"w":{"tx":0,"ty":100,"t":"vectors compared","o":1,"c":"v"},"wb":{"x":110,"y":84,"w":7.8,"h":26,"o":1,"c":"box o"},"wt":{"tx":123.8,"ty":102,"t":"1.6%","o":1,"c":""}},{"r":{"tx":0,"ty":40,"t":"recall@10","o":1,"c":"v"},"rb":{"x":110,"y":24,"w":373.9,"h":26,"o":1,"c":"box g"},"rt":{"tx":489.9,"ty":42,"t":"78%","o":1,"c":""},"w":{"tx":0,"ty":100,"t":"vectors compared","o":1,"c":"v"},"wb":{"x":110,"y":84,"w":15.6,"h":26,"o":1,"c":"box o"},"wt":{"tx":131.6,"ty":102,"t":"3.3%","o":1,"c":""}},{"r":{"tx":0,"ty":40,"t":"recall@10","o":1,"c":"v"},"rb":{"x":110,"y":24,"w":413.8,"h":26,"o":1,"c":"box g"},"rt":{"tx":529.8,"ty":42,"t":"86%","o":1,"c":""},"w":{"tx":0,"ty":100,"t":"vectors compared","o":1,"c":"v"},"wb":{"x":110,"y":84,"w":30.2,"h":26,"o":1,"c":"box o"},"wt":{"tx":146.2,"ty":102,"t":"6.3%","o":1,"c":""}},{"r":{"tx":0,"ty":40,"t":"recall@10","o":1,"c":"v"},"rb":{"x":110,"y":24,"w":454.1,"h":26,"o":1,"c":"box g"},"rt":{"tx":570.1,"ty":42,"t":"95%","o":1,"c":""},"w":{"tx":0,"ty":100,"t":"vectors compared","o":1,"c":"v"},"wb":{"x":110,"y":84,"w":60.4,"h":26,"o":1,"c":"box o"},"wt":{"tx":176.4,"ty":102,"t":"12.6%","o":1,"c":""}},{"r":{"tx":0,"ty":40,"t":"recall@10","o":1,"c":"v"},"rb":{"x":110,"y":24,"w":471.8,"h":26,"o":1,"c":"box g"},"rt":{"tx":587.8,"ty":42,"t":"98%","o":1,"c":""},"w":{"tx":0,"ty":100,"t":"vectors compared","o":1,"c":"v"},"wb":{"x":110,"y":84,"w":120.1,"h":26,"o":1,"c":"box o"},"wt":{"tx":236.1,"ty":102,"t":"25.0%","o":1,"c":""}},{"r":{"tx":0,"ty":40,"t":"recall@10","o":1,"c":"v"},"rb":{"x":110,"y":24,"w":478.1,"h":26,"o":1,"c":"box g"},"rt":{"tx":594.1,"ty":42,"t":"100%","o":1,"c":""},"w":{"tx":0,"ty":100,"t":"vectors compared","o":1,"c":"v"},"wb":{"x":110,"y":84,"w":239.4,"h":26,"o":1,"c":"box o"},"wt":{"tx":355.4,"ty":102,"t":"49.9%","o":1,"c":""}},{"r":{"tx":0,"ty":40,"t":"recall@10","o":1,"c":"v"},"rb":{"x":110,"y":24,"w":480.0,"h":26,"o":1,"c":"box g"},"rt":{"tx":596.0,"ty":42,"t":"100%","o":1,"c":""},"w":{"tx":0,"ty":100,"t":"vectors compared","o":1,"c":"v"},"wb":{"x":110,"y":84,"w":480.0,"h":26,"o":1,"c":"box o"},"wt":{"tx":596.0,"ty":102,"t":"100.0%","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>A small fraction of the work already finds most true neighbours.</li>
+    <li>The last few percent of recall cost the most work: the speed/recall dial of every vector database.</li>
+  </ul>
+</section>
+
 <section class="sec" id="check">
   <h2><span class="n">?</span>Check yourself</h2>
   <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why store metadata next to each vector?</span><span class="chev"></span></summary>

@@ -546,6 +546,34 @@ faq.html           page -  'Where is my data stored?'         89 chars
     <p>Keep the original files and record a hash of each (lesson 2.6) so only changed files are reprocessed; store the extracted text so you can inspect and diff it; record the extractor and its version in the metadata; and remove or mask personal data here, before it is copied into indexes and prompts. When answers are wrong, look at the extracted text first: it is the most common cause.</p></div></div>
 </section>
 
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Switch between the two extractions of the same PDF page.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 230" role="img" aria-label="Page 2 of the PDF extracted two ways">
+      <text data-k="l0" x="0" y="0" class="tk" style="opacity:1;transform:translate(0px,18px);text-anchor:start;font-size:11px">Acme Cloud - Customer documentation - Version 3</text>
+      <text data-k="l1" x="0" y="0" class="tk" style="opacity:1;transform:translate(0px,39px);text-anchor:start;font-size:11px">Moving backups</text>
+      <text data-k="l2" x="0" y="0" class="tk" style="opacity:1;transform:translate(0px,60px);text-anchor:start;font-size:11px">Customers can move backups to another region from Settings &gt; Storage. Moving ta…</text>
+      <text data-k="l3" x="0" y="0" class="tk" style="opacity:1;transform:translate(0px,81px);text-anchor:start;font-size:11px">the project stays available while it runs.</text>
+      <text data-k="l4" x="0" y="0" class="tk" style="opacity:1;transform:translate(0px,102px);text-anchor:start;font-size:11px">Plan limits</text>
+      <text data-k="l5" x="0" y="0" class="tk" style="opacity:1;transform:translate(0px,123px);text-anchor:start;font-size:11px">Plan Backup days Max restore</text>
+      <text data-k="l6" x="0" y="0" class="tk" style="opacity:1;transform:translate(0px,144px);text-anchor:start;font-size:11px">Starter 7 50 GB</text>
+      <text data-k="l7" x="0" y="0" class="tk" style="opacity:1;transform:translate(0px,165px);text-anchor:start;font-size:11px">Team 30 500 GB</text>
+      <text data-k="l8" x="0" y="0" class="tk" style="opacity:1;transform:translate(0px,186px);text-anchor:start;font-size:11px">Enterprise 90 no limit</text>
+      <text data-k="l9" x="0" y="0" class="tk" style="opacity:1;transform:translate(0px,207px);text-anchor:start;font-size:11px">Page 2 of 2</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The real output of read_pdf.py and pdf_layout.py for the same page.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["raw text","layout-aware"],"interval":1300,"start":0,"notes":["Plain extraction: the running header is mixed in, lines end where the page did, and the table is a run of words and numbers.","Using font size and position: the header and page number are gone, headings are marked with #, and the table keeps its rows and columns."],"frames":[{"l0":{"tx":0,"ty":18,"t":"Acme Cloud - Customer documentation - Version 3","o":1,"c":"tk"},"l1":{"tx":0,"ty":39,"t":"Moving backups","o":1,"c":"tk"},"l2":{"tx":0,"ty":60,"t":"Customers can move backups to another region from Settings > Storage. Moving ta…","o":1,"c":"tk"},"l3":{"tx":0,"ty":81,"t":"the project stays available while it runs.","o":1,"c":"tk"},"l4":{"tx":0,"ty":102,"t":"Plan limits","o":1,"c":"tk"},"l5":{"tx":0,"ty":123,"t":"Plan Backup days Max restore","o":1,"c":"tk"},"l6":{"tx":0,"ty":144,"t":"Starter 7 50 GB","o":1,"c":"tk"},"l7":{"tx":0,"ty":165,"t":"Team 30 500 GB","o":1,"c":"tk"},"l8":{"tx":0,"ty":186,"t":"Enterprise 90 no limit","o":1,"c":"tk"},"l9":{"tx":0,"ty":207,"t":"Page 2 of 2","o":1,"c":"tk"}},{"l0":{"tx":0,"ty":18,"t":"# Moving backups","o":1,"c":"tk v"},"l1":{"tx":0,"ty":39,"t":"Customers can move backups to another region from Settings > Storage. Moving ta…","o":1,"c":"tk"},"l2":{"tx":0,"ty":60,"t":"the project stays available while it runs.","o":1,"c":"tk"},"l3":{"tx":0,"ty":81,"t":"## Plan limits","o":1,"c":"tk v"},"l4":{"tx":0,"ty":102,"t":"| Plan | Backup days | Max restore |","o":1,"c":"tk v"},"l5":{"tx":0,"ty":123,"t":"| Starter | 7 | 50 GB |","o":1,"c":"tk v"},"l6":{"tx":0,"ty":144,"t":"| Team | 30 | 500 GB |","o":1,"c":"tk v"},"l7":{"tx":0,"ty":165,"t":"| Enterprise | 90 | no limit |","o":1,"c":"tk v"},"l8":{"tx":0,"ty":186,"t":"","o":1,"c":"tk"},"l9":{"tx":0,"ty":207,"t":"","o":1,"c":"tk"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Same characters, different usefulness: only the layout-aware version says which number belongs to which plan.</li>
+    <li>Look at extracted text before indexing it; extraction errors are silent.</li>
+  </ul>
+</section>
+
 <section class="sec" id="check">
   <h2><span class="n">?</span>Check yourself</h2>
   <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why can't a better embedding model fix bad extraction?</span><span class="chev"></span></summary>

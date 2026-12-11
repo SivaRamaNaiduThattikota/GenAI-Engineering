@@ -661,3 +661,18 @@ details.fold[open]>summary .fo{display:inline}
 details.fold>summary .chev{width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);transition:transform .6s var(--spring);margin-left:2px}
 details.fold[open]>summary .chev{transform:rotate(-135deg) translate(-2px,-2px)}
 .out details.fold>summary{padding:6px 16px 10px}
+
+/* interactive figures (assets/viz.js) */
+.viz svg [data-k]{transition:x .75s var(--spring),y .75s var(--spring),width .75s var(--spring),height .75s var(--spring),cx .75s var(--spring),cy .75s var(--spring),r .75s var(--spring),transform .75s var(--spring),opacity .4s ease,fill .45s ease}
+.viz.noanim svg [data-k]{transition:none}
+.viz-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0 4px}
+.viz-ctl button{font:inherit;font-size:0.8438rem;font-weight:600;padding:6px 14px;border-radius:999px;border:.5px solid var(--sep);background:var(--fill2);color:var(--label);cursor:pointer;transition:background .25s,scale .45s var(--spring)}
+.viz-ctl button:hover{background:color-mix(in srgb,var(--accent) 10%,var(--fill2))}
+.viz-ctl button:active{scale:.94}
+.viz-ctl button.on{background:var(--accent);color:#fff;border-color:transparent}
+.viz-ctl button:disabled{opacity:.4;cursor:default}
+.viz-ctl input[type=range]{flex:1;min-width:160px;accent-color:var(--accent)}
+.viz-ctl output,.viz-step{font-size:0.8438rem;font-weight:600;color:var(--ink);min-width:7em}
+.viz-name{font-size:0.8438rem;color:var(--label2)}
+.viz-note{min-height:2.9em;margin:6px 0 0;font-size:0.9062rem;color:var(--label);line-height:1.45}
+.viz-note b{color:var(--ink)}

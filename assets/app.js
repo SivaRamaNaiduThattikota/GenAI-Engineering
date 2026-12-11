@@ -543,6 +543,13 @@ const COURSE = [
 
   watch('.sec, .recap, .done-bar, .pager, .tile, .lcard, .content > .list, .term');
 
+  // interactive figures load their own script only where a page has them
+  if (document.querySelector('.viz')) {
+    const v = document.createElement('script');
+    v.src = root + 'assets/viz.js';
+    document.body.appendChild(v);
+  }
+
   // ---------- springs: panels open with a slow, soft bounce ----------
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const BOUNCE = 'linear(0,.04,.143,.285,.445,.606,.756,.886,.991,1.069,1.122,1.152,1.163,1.158,1.143,1.12,1.095,1.068,1.043,1.022,1.004,.99,.981,.976,.974,.974,.976,.98,.984,.988,.992,.996,.999,1.001,1.003,1.004,1.004,1.003,1.002,1.001,1)';

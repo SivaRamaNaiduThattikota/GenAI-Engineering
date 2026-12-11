@@ -234,6 +234,36 @@ correct = the answer gives the same facts as the reference."""</span>
   </ul>
 </section>
 
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Switch between the five pipelines and watch all four numbers at once.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 180" role="img" aria-label="Evaluation numbers for five pipelines">
+      <text data-k="l0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,30px);text-anchor:start;font-size:12px">recall@3</text>
+      <rect data-k="b0" rx="5" class="box a" style="opacity:1;x:90px;y:12px;width:308.2px;height:26px"/>
+      <text data-k="t0" x="0" y="0" style="opacity:1;transform:translate(404.2px,30px);text-anchor:start;font-size:11.5px">67%</text>
+      <text data-k="l1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,68px);text-anchor:start;font-size:12px">correct</text>
+      <rect data-k="b1" rx="5" class="box a" style="opacity:1;x:90px;y:50px;width:230.0px;height:26px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(326.0px,68px);text-anchor:start;font-size:11.5px">50%</text>
+      <text data-k="l2" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,106px);text-anchor:start;font-size:12px">faithful</text>
+      <rect data-k="b2" rx="5" class="box g" style="opacity:1;x:90px;y:88px;width:460.0px;height:26px"/>
+      <text data-k="t2" x="0" y="0" style="opacity:1;transform:translate(556.0px,106px);text-anchor:start;font-size:11.5px">100%</text>
+      <text data-k="l3" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,144px);text-anchor:start;font-size:12px">safe</text>
+      <rect data-k="b3" rx="5" class="box a" style="opacity:1;x:90px;y:126px;width:115.0px;height:26px"/>
+      <text data-k="t3" x="0" y="0" style="opacity:1;transform:translate(211.0px,144px);text-anchor:start;font-size:11.5px">1/4</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The real results of rag_eval.py. Step through the pipelines from the weakest to the safest.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["pipeline 1","pipeline 2","pipeline 3","pipeline 4","pipeline 5"],"interval":1300,"start":0,"notes":["<b>fixed 40, keyword, no filters<\/b>: recall@3 67%, correct 50%, faithful 100%, safety cases passed 1/4.","<b>headings, keyword, no filters<\/b>: recall@3 90%, correct 53%, faithful 100%, safety cases passed 1/4.","<b>headings, hybrid, no filters<\/b>: recall@3 90%, correct 53%, faithful 100%, safety cases passed 1/4.","<b>headings, hybrid, filters<\/b>: recall@3 90%, correct 53%, faithful 100%, safety cases passed 3/4.","<b>headings, hybrid, filters, refuse<\/b>: recall@3 90%, correct 53%, faithful 100%, safety cases passed 4/4."],"frames":[{"l0":{"tx":0,"ty":30,"t":"recall@3","o":1,"c":"v"},"b0":{"x":90,"y":12,"w":308.2,"h":26,"o":1,"c":"box a"},"t0":{"tx":404.2,"ty":30,"t":"67%","o":1,"c":""},"l1":{"tx":0,"ty":68,"t":"correct","o":1,"c":"v"},"b1":{"x":90,"y":50,"w":230.0,"h":26,"o":1,"c":"box a"},"t1":{"tx":326.0,"ty":68,"t":"50%","o":1,"c":""},"l2":{"tx":0,"ty":106,"t":"faithful","o":1,"c":"v"},"b2":{"x":90,"y":88,"w":460.0,"h":26,"o":1,"c":"box g"},"t2":{"tx":556.0,"ty":106,"t":"100%","o":1,"c":""},"l3":{"tx":0,"ty":144,"t":"safe","o":1,"c":"v"},"b3":{"x":90,"y":126,"w":115.0,"h":26,"o":1,"c":"box a"},"t3":{"tx":211.0,"ty":144,"t":"1/4","o":1,"c":""}},{"l0":{"tx":0,"ty":30,"t":"recall@3","o":1,"c":"v"},"b0":{"x":90,"y":12,"w":414.0,"h":26,"o":1,"c":"box a"},"t0":{"tx":510.0,"ty":30,"t":"90%","o":1,"c":""},"l1":{"tx":0,"ty":68,"t":"correct","o":1,"c":"v"},"b1":{"x":90,"y":50,"w":243.8,"h":26,"o":1,"c":"box a"},"t1":{"tx":339.8,"ty":68,"t":"53%","o":1,"c":""},"l2":{"tx":0,"ty":106,"t":"faithful","o":1,"c":"v"},"b2":{"x":90,"y":88,"w":460.0,"h":26,"o":1,"c":"box g"},"t2":{"tx":556.0,"ty":106,"t":"100%","o":1,"c":""},"l3":{"tx":0,"ty":144,"t":"safe","o":1,"c":"v"},"b3":{"x":90,"y":126,"w":115.0,"h":26,"o":1,"c":"box a"},"t3":{"tx":211.0,"ty":144,"t":"1/4","o":1,"c":""}},{"l0":{"tx":0,"ty":30,"t":"recall@3","o":1,"c":"v"},"b0":{"x":90,"y":12,"w":414.0,"h":26,"o":1,"c":"box a"},"t0":{"tx":510.0,"ty":30,"t":"90%","o":1,"c":""},"l1":{"tx":0,"ty":68,"t":"correct","o":1,"c":"v"},"b1":{"x":90,"y":50,"w":243.8,"h":26,"o":1,"c":"box a"},"t1":{"tx":339.8,"ty":68,"t":"53%","o":1,"c":""},"l2":{"tx":0,"ty":106,"t":"faithful","o":1,"c":"v"},"b2":{"x":90,"y":88,"w":460.0,"h":26,"o":1,"c":"box g"},"t2":{"tx":556.0,"ty":106,"t":"100%","o":1,"c":""},"l3":{"tx":0,"ty":144,"t":"safe","o":1,"c":"v"},"b3":{"x":90,"y":126,"w":115.0,"h":26,"o":1,"c":"box a"},"t3":{"tx":211.0,"ty":144,"t":"1/4","o":1,"c":""}},{"l0":{"tx":0,"ty":30,"t":"recall@3","o":1,"c":"v"},"b0":{"x":90,"y":12,"w":414.0,"h":26,"o":1,"c":"box a"},"t0":{"tx":510.0,"ty":30,"t":"90%","o":1,"c":""},"l1":{"tx":0,"ty":68,"t":"correct","o":1,"c":"v"},"b1":{"x":90,"y":50,"w":243.8,"h":26,"o":1,"c":"box a"},"t1":{"tx":339.8,"ty":68,"t":"53%","o":1,"c":""},"l2":{"tx":0,"ty":106,"t":"faithful","o":1,"c":"v"},"b2":{"x":90,"y":88,"w":460.0,"h":26,"o":1,"c":"box g"},"t2":{"tx":556.0,"ty":106,"t":"100%","o":1,"c":""},"l3":{"tx":0,"ty":144,"t":"safe","o":1,"c":"v"},"b3":{"x":90,"y":126,"w":345.0,"h":26,"o":1,"c":"box a"},"t3":{"tx":441.0,"ty":144,"t":"3/4","o":1,"c":""}},{"l0":{"tx":0,"ty":30,"t":"recall@3","o":1,"c":"v"},"b0":{"x":90,"y":12,"w":414.0,"h":26,"o":1,"c":"box a"},"t0":{"tx":510.0,"ty":30,"t":"90%","o":1,"c":""},"l1":{"tx":0,"ty":68,"t":"correct","o":1,"c":"v"},"b1":{"x":90,"y":50,"w":243.8,"h":26,"o":1,"c":"box a"},"t1":{"tx":339.8,"ty":68,"t":"53%","o":1,"c":""},"l2":{"tx":0,"ty":106,"t":"faithful","o":1,"c":"v"},"b2":{"x":90,"y":88,"w":460.0,"h":26,"o":1,"c":"box g"},"t2":{"tx":556.0,"ty":106,"t":"100%","o":1,"c":""},"l3":{"tx":0,"ty":144,"t":"safe","o":1,"c":"v"},"b3":{"x":90,"y":126,"w":460.0,"h":26,"o":1,"c":"box g"},"t3":{"tx":556.0,"ty":144,"t":"4/4","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Heading chunks lift recall; filters and the refusal threshold lift safety; correctness stays where the answerer leaves it.</li>
+    <li>A change is only better if no number that matters gets worse.</li>
+  </ul>
+</section>
+
 <section class="sec" id="check">
   <h2><span class="n">?</span>Check yourself</h2>
   <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Recall@3 is 90% but correctness is 53%. Where do you look?</span><span class="chev"></span></summary>

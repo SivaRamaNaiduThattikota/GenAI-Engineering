@@ -219,6 +219,33 @@ extractive answers over 30 questions: 16 contain the right fact, 30 pass the che
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Show citations as links to the exact document and section (the metadata from lesson 4.1 is what makes this possible). Decide what happens when checks fail: retry with the problems listed (lesson 3.3), show the answer with a warning, or fall back to "I don't know". Log every failure with the question and sources, since they are your best material for improving retrieval and prompts. Some APIs offer built-in citation features that return the exact quoted spans; they still need the same checks.</p></div></div>
 </section>
 
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Pick a candidate answer and see which rule catches it.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 140" role="img" aria-label="Checking candidate answers against their sources">
+      <rect data-k="s0" rx="5" class="box a" style="opacity:1;x:0px;y:10px;width:330px;height:32px"/>
+      <text data-k="st0" x="0" y="0" class="w" style="opacity:1;transform:translate(10px,31px);text-anchor:start;font-size:10.5px">[1] Backups are kept for 30 days on the Team plan, …</text>
+      <rect data-k="s1" rx="5" class="box" style="opacity:1;x:0px;y:50px;width:330px;height:32px"/>
+      <text data-k="st1" x="0" y="0" style="opacity:1;transform:translate(10px,71px);text-anchor:start;font-size:10.5px">[2] Backups are kept for 14 days on all plans.</text>
+      <rect data-k="s2" rx="5" class="box" style="opacity:1;x:0px;y:90px;width:330px;height:32px"/>
+      <text data-k="st2" x="0" y="0" style="opacity:1;transform:translate(10px,111px);text-anchor:start;font-size:10.5px">[3] Backups are stored in the same region as the pr…</text>
+      <text data-k="ans" x="0" y="0" class="v" style="opacity:1;transform:translate(350px,30px);text-anchor:start;font-size:12px">Backups are kept for 30 days on the Tea…</text>
+      <rect data-k="ok" rx="5" class="box g" style="opacity:1;x:350px;y:50px;width:280px;height:30px"/>
+      <text data-k="okt" x="0" y="0" class="w" style="opacity:1;transform:translate(360px,70px);text-anchor:start;font-size:11.5px">passes</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The real sources and check() from lesson 4.7. Blue: the source the answer cites.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["supported","wrong source","invented number","no citation","made-up source"],"interval":1300,"start":0,"notes":["<b>supported<\/b>: passes every check.","<b>wrong source<\/b>: caught: '30' is not in the cited source.","<b>invented number<\/b>: caught: '45' is not in the cited source.","<b>no citation<\/b>: caught: no citation.","<b>made-up source<\/b>: caught: cites [7], which does not exist; '30' is not in the cited source."],"frames":[{"s0":{"x":0,"y":10,"w":330,"h":32,"o":1,"c":"box a"},"st0":{"tx":10,"ty":31,"t":"[1] Backups are kept for 30 days on the Team plan, …","o":1,"c":"w"},"s1":{"x":0,"y":50,"w":330,"h":32,"o":1,"c":"box"},"st1":{"tx":10,"ty":71,"t":"[2] Backups are kept for 14 days on all plans.","o":1,"c":""},"s2":{"x":0,"y":90,"w":330,"h":32,"o":1,"c":"box"},"st2":{"tx":10,"ty":111,"t":"[3] Backups are stored in the same region as the pr…","o":1,"c":""},"ans":{"tx":350,"ty":30,"t":"Backups are kept for 30 days on the Tea…","o":1,"c":"v"},"ok":{"x":350,"y":50,"w":280,"h":30,"o":1,"c":"box g"},"okt":{"tx":360,"ty":70,"t":"passes","o":1,"c":"w"}},{"s0":{"x":0,"y":10,"w":330,"h":32,"o":1,"c":"box"},"st0":{"tx":10,"ty":31,"t":"[1] Backups are kept for 30 days on the Team plan, …","o":1,"c":""},"s1":{"x":0,"y":50,"w":330,"h":32,"o":1,"c":"box"},"st1":{"tx":10,"ty":71,"t":"[2] Backups are kept for 14 days on all plans.","o":1,"c":""},"s2":{"x":0,"y":90,"w":330,"h":32,"o":1,"c":"box a"},"st2":{"tx":10,"ty":111,"t":"[3] Backups are stored in the same region as the pr…","o":1,"c":"w"},"ans":{"tx":350,"ty":30,"t":"Backups are kept for 30 days on the Tea…","o":1,"c":"v"},"ok":{"x":350,"y":50,"w":280,"h":30,"o":1,"c":"box r"},"okt":{"tx":360,"ty":70,"t":"'30' is not in the cited source","o":1,"c":"w"}},{"s0":{"x":0,"y":10,"w":330,"h":32,"o":1,"c":"box a"},"st0":{"tx":10,"ty":31,"t":"[1] Backups are kept for 30 days on the Team plan, …","o":1,"c":"w"},"s1":{"x":0,"y":50,"w":330,"h":32,"o":1,"c":"box"},"st1":{"tx":10,"ty":71,"t":"[2] Backups are kept for 14 days on all plans.","o":1,"c":""},"s2":{"x":0,"y":90,"w":330,"h":32,"o":1,"c":"box"},"st2":{"tx":10,"ty":111,"t":"[3] Backups are stored in the same region as the pr…","o":1,"c":""},"ans":{"tx":350,"ty":30,"t":"Backups are kept for 45 days on the Tea…","o":1,"c":"v"},"ok":{"x":350,"y":50,"w":280,"h":30,"o":1,"c":"box r"},"okt":{"tx":360,"ty":70,"t":"'45' is not in the cited source","o":1,"c":"w"}},{"s0":{"x":0,"y":10,"w":330,"h":32,"o":1,"c":"box"},"st0":{"tx":10,"ty":31,"t":"[1] Backups are kept for 30 days on the Team plan, …","o":1,"c":""},"s1":{"x":0,"y":50,"w":330,"h":32,"o":1,"c":"box"},"st1":{"tx":10,"ty":71,"t":"[2] Backups are kept for 14 days on all plans.","o":1,"c":""},"s2":{"x":0,"y":90,"w":330,"h":32,"o":1,"c":"box"},"st2":{"tx":10,"ty":111,"t":"[3] Backups are stored in the same region as the pr…","o":1,"c":""},"ans":{"tx":350,"ty":30,"t":"Backups are kept for 30 days.","o":1,"c":"v"},"ok":{"x":350,"y":50,"w":280,"h":30,"o":1,"c":"box r"},"okt":{"tx":360,"ty":70,"t":"no citation","o":1,"c":"w"}},{"s0":{"x":0,"y":10,"w":330,"h":32,"o":1,"c":"box"},"st0":{"tx":10,"ty":31,"t":"[1] Backups are kept for 30 days on the Team plan, …","o":1,"c":""},"s1":{"x":0,"y":50,"w":330,"h":32,"o":1,"c":"box"},"st1":{"tx":10,"ty":71,"t":"[2] Backups are kept for 14 days on all plans.","o":1,"c":""},"s2":{"x":0,"y":90,"w":330,"h":32,"o":1,"c":"box"},"st2":{"tx":10,"ty":111,"t":"[3] Backups are stored in the same region as the pr…","o":1,"c":""},"ans":{"tx":350,"ty":30,"t":"Backups are kept for 30 days [7].","o":1,"c":"v"},"ok":{"x":350,"y":50,"w":280,"h":30,"o":1,"c":"box r"},"okt":{"tx":360,"ty":70,"t":"cites [7], which does not exist","o":1,"c":"w"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Each kind of mistake is caught by one simple rule a program can run on every answer.</li>
+    <li>Passing the checks means supported by the cited source, not necessarily correct.</li>
+  </ul>
+</section>
+
 <section class="sec" id="check">
   <h2><span class="n">?</span>Check yourself</h2>
   <details class="disc"><summary><span class="tag q">Q1</span><span class="q">An answer is grounded in its sources but wrong. How?</span><span class="chev"></span></summary>

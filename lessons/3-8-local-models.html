@@ -239,6 +239,32 @@ data left this computer: no (the server address is 127.0.0.1)</pre></div></div>
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Typical setups: Ollama or LM Studio for development and single users on a laptop; llama.cpp where only a CPU is available; vLLM (with the continuous batching of lesson 2.5) to serve many users from GPUs. In a company, "local" often means a model hosted inside the company's own cloud account, which gives the same data control with professional hardware. Before choosing it for data-protection reasons, confirm with the security or legal team what the hosted provider's contract already guarantees.</p></div></div>
 </section>
 
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Drag the number of bits per weight and watch the size fall and, at some point, the quality break.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 190" role="img" aria-label="Model size and loss at different bit widths">
+      <rect x="274.3" y="78" width="2" height="38" class="box o"/>
+      <text x="278.3" y="134" style="font-size:11px">full precision 0.855</text>
+      <text data-k="a" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,40px);text-anchor:start;font-size:12px">size</text>
+      <rect data-k="s" rx="5" class="box a" style="opacity:1;x:80px;y:24px;width:104.2px;height:26px"/>
+      <text data-k="st" x="0" y="0" style="opacity:1;transform:translate(190.2px,42px);text-anchor:start;font-size:11.5px">1,400 B</text>
+      <text data-k="b" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,100px);text-anchor:start;font-size:12px">loss</text>
+      <rect data-k="l" rx="5" class="box g" style="opacity:1;x:80px;y:84px;width:199.0px;height:26px"/>
+      <text data-k="lt" x="0" y="0" style="opacity:1;transform:translate(285.0px,102px);text-anchor:start;font-size:11.5px">0.876</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real absmax quantisation of the tiny model's weights at every bit width, as in quantize.py.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"bits per weight","labels":["2","3","4","5","6","7","8"],"interval":1300,"start":2,"notes":["<b>2 bits<\/b>: 980 bytes (15% of float32), loss <b>2.104<\/b> against 0.855 at full precision. Broken.","<b>3 bits<\/b>: 1,190 bytes (18% of float32), loss <b>0.928<\/b> against 0.855 at full precision. A small cost.","<b>4 bits<\/b>: 1,400 bytes (21% of float32), loss <b>0.876<\/b> against 0.855 at full precision. A small cost.","<b>5 bits<\/b>: 1,610 bytes (24% of float32), loss <b>0.859<\/b> against 0.855 at full precision. No measurable loss.","<b>6 bits<\/b>: 1,820 bytes (27% of float32), loss <b>0.855<\/b> against 0.855 at full precision. No measurable loss.","<b>7 bits<\/b>: 2,030 bytes (30% of float32), loss <b>0.855<\/b> against 0.855 at full precision. No measurable loss.","<b>8 bits<\/b>: 2,240 bytes (33% of float32), loss <b>0.855<\/b> against 0.855 at full precision. No measurable loss."],"frames":[{"a":{"tx":0,"ty":40,"t":"size","o":1,"c":"v"},"s":{"x":80,"y":24,"w":72.9,"h":26,"o":1,"c":"box a"},"st":{"tx":158.9,"ty":42,"t":"980 B","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"loss","o":1,"c":"v"},"l":{"x":80,"y":84,"w":478.2,"h":26,"o":1,"c":"box r"},"lt":{"tx":564.2,"ty":102,"t":"2.104","o":1,"c":""}},{"a":{"tx":0,"ty":40,"t":"size","o":1,"c":"v"},"s":{"x":80,"y":24,"w":88.5,"h":26,"o":1,"c":"box a"},"st":{"tx":174.5,"ty":42,"t":"1,190 B","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"loss","o":1,"c":"v"},"l":{"x":80,"y":84,"w":210.9,"h":26,"o":1,"c":"box g"},"lt":{"tx":296.9,"ty":102,"t":"0.928","o":1,"c":""}},{"a":{"tx":0,"ty":40,"t":"size","o":1,"c":"v"},"s":{"x":80,"y":24,"w":104.2,"h":26,"o":1,"c":"box a"},"st":{"tx":190.2,"ty":42,"t":"1,400 B","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"loss","o":1,"c":"v"},"l":{"x":80,"y":84,"w":199.0,"h":26,"o":1,"c":"box g"},"lt":{"tx":285.0,"ty":102,"t":"0.876","o":1,"c":""}},{"a":{"tx":0,"ty":40,"t":"size","o":1,"c":"v"},"s":{"x":80,"y":24,"w":119.8,"h":26,"o":1,"c":"box a"},"st":{"tx":205.8,"ty":42,"t":"1,610 B","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"loss","o":1,"c":"v"},"l":{"x":80,"y":84,"w":195.3,"h":26,"o":1,"c":"box g"},"lt":{"tx":281.3,"ty":102,"t":"0.859","o":1,"c":""}},{"a":{"tx":0,"ty":40,"t":"size","o":1,"c":"v"},"s":{"x":80,"y":24,"w":135.4,"h":26,"o":1,"c":"box a"},"st":{"tx":221.4,"ty":42,"t":"1,820 B","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"loss","o":1,"c":"v"},"l":{"x":80,"y":84,"w":194.4,"h":26,"o":1,"c":"box g"},"lt":{"tx":280.4,"ty":102,"t":"0.855","o":1,"c":""}},{"a":{"tx":0,"ty":40,"t":"size","o":1,"c":"v"},"s":{"x":80,"y":24,"w":151.0,"h":26,"o":1,"c":"box a"},"st":{"tx":237.0,"ty":42,"t":"2,030 B","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"loss","o":1,"c":"v"},"l":{"x":80,"y":84,"w":194.4,"h":26,"o":1,"c":"box g"},"lt":{"tx":280.4,"ty":102,"t":"0.855","o":1,"c":""}},{"a":{"tx":0,"ty":40,"t":"size","o":1,"c":"v"},"s":{"x":80,"y":24,"w":166.7,"h":26,"o":1,"c":"box a"},"st":{"tx":252.7,"ty":42,"t":"2,240 B","o":1,"c":""},"b":{"tx":0,"ty":100,"t":"loss","o":1,"c":"v"},"l":{"x":80,"y":84,"w":194.3,"h":26,"o":1,"c":"box g"},"lt":{"tx":280.3,"ty":102,"t":"0.855","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>From 8 down to 4 bits the loss barely moves while the size falls by more than half.</li>
+    <li>Below 4 bits the loss jumps: too few levels to keep the weights' differences.</li>
+  </ul>
+</section>
+
 <section class="sec" id="check">
   <h2><span class="n">?</span>Check yourself</h2>
   <details class="disc"><summary><span class="tag q">Q1</span><span class="q">How much memory do the weights of a 13B model need at 16 bits and at 4 bits?</span><span class="chev"></span></summary>
