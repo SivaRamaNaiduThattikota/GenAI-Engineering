@@ -115,6 +115,14 @@ back = json.loads(text)                              <span class="tk-c"># JSON t
 the cat True
 {"none": null, "yes": true, "tuple": [1, 2]}
 not JSON: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>import json</code></strong>: loads Python's built-in JSON module. Nothing to install.</li>
+    <li><strong><code>request = {...}</code></strong>: an ordinary Python dictionary with the fields a chat request needs. <code>messages</code> is a list of dictionaries, one per message.</li>
+    <li><strong><code>json.dumps(request)</code></strong>: "dump to string": converts the dictionary into JSON text. <code>type(text).__name__</code> confirms it is now a <code>str</code>.</li>
+    <li><strong><code>json.loads(text)</code></strong>: "load from string": parses JSON text back into Python. <code>back["messages"][0]["content"]</code> walks into it like any dictionary: key, list index, key.</li>
+    <li><strong><code>try: ... except json.JSONDecodeError as e:</code></strong>: parsing invalid text raises an exception; catching it lets the script print the reason instead of crashing.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong><code>json.dumps</code> turns the dictionary into one string</strong> of 126 characters. That string is what actually travels over the network; the server cannot receive a Python object, only text (as bytes).</li>
@@ -223,6 +231,15 @@ recent = []
 <span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
     <span class="tk-f">print</span>(<span class="tk-s">"Serving on http://127.0.0.1:8000  (Ctrl+C to stop)"</span>)
     ThreadingHTTPServer((<span class="tk-s">"127.0.0.1"</span>, <span class="tk-n">8000</span>), Handler).serve_forever()</code></pre></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>class Handler(BaseHTTPRequestHandler)</code></strong>: Python's standard library already knows how to receive HTTP. We only write what happens for a POST, in <code>do_POST</code>.</li>
+    <li><strong><code>send_json</code> and <code>error</code></strong>: helpers that write a status code, headers and a JSON body. Every error has the same shape, <code>{"error": {"message": ..., "type": ...}}</code>, as real APIs do.</li>
+    <li><strong>The checks in <code>do_POST</code></strong>: run in order: right path, right key in the <code>Authorization</code> header, under the rate limit (a list of recent request times), valid JSON, a known model, and a request that fits the window. Each failure returns early with its own status code.</li>
+    <li><strong><code>generate(...)</code></strong>: the "model": the lesson 2.5 loop, with greedy or temperature sampling and a stop at <code>&lt;end&gt;</code> or <code>max_tokens</code>.</li>
+    <li><strong>The final <code>send_json(200, {...})</code></strong>: builds the response in the exact chat-completions shape: <code>id</code>, <code>choices</code> with the message and <code>finish_reason</code>, and <code>usage</code>.</li>
+    <li><strong><code>start()</code></strong>: runs the server in a background thread (a second line of work inside the same program), so one script can contain both the server and the client.</li>
+  </ul>
   <p>It checks the key, a rate limit, the JSON, the model name and the context window, in that order, and only then generates. Real servers do the same checks before spending GPU time.</p>
 </section>
 
@@ -262,9 +279,9 @@ req = urllib.request.Request(
     <div class="out"><span class="ol">Output · real run</span><pre>status: 200 OK
 content type: application/json
 {
-  "id": "chatcmpl-456596e8c97b",
+  "id": "chatcmpl-f5dd51ece15e",
   "object": "chat.completion",
-  "created": 1796991052,
+  "created": 1796991750,
   "model": "tiny-1",
   "choices": [
     {
@@ -314,6 +331,14 @@ the answer: is very lazy</pre></div></div>
     </svg></div>
     <figcaption>The response from call_raw.py, with the three fields applications use most. "choices" is a list because you can ask for several answers at once (the n parameter); with one answer it is choices[0].</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>server.start()</code></strong>: starts the stand-in API inside this script, listening on port 8000.</li>
+    <li><strong><code>url</code></strong>: the full address: base URL plus the endpoint path.</li>
+    <li><strong><code>urllib.request.Request(url, data=..., headers=..., method="POST")</code></strong>: describes the request without sending it. <code>data</code> must be bytes, so the JSON text is encoded with <code>.encode("utf-8")</code> (lesson 2.1). The two headers say "the body is JSON" and "this is who I am".</li>
+    <li><strong><code>with urllib.request.urlopen(req) as resp:</code></strong>: sends the request and waits for the response. <code>with</code> closes the connection afterwards. <code>resp.status</code> and <code>resp.headers</code> are the status line and headers.</li>
+    <li><strong><code>json.loads(resp.read())</code></strong>: reads the body bytes and parses the JSON. <code>json.dumps(reply, indent=2)</code> prints it with indentation so the structure is readable.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>Status 200 OK</strong> means the request succeeded. Always check the status before reading the body.</li>
@@ -355,6 +380,13 @@ resp = client.chat.completions.create(
 answer:        tea at the dog chased
 finish reason: length
 usage:         5 in, 5 out</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>from openai import OpenAI</code></strong>: the official SDK. <code>OpenAI(...)</code> creates a <em>client</em>: an object that remembers the base URL and the key for every call.</li>
+    <li><strong><code>os.environ.get("TINY_API_KEY", "sk-local-test")</code></strong>: reads the key from the environment and falls back to the local test key if it is not set (section 7).</li>
+    <li><strong><code>client.chat.completions.create(...)</code></strong>: sends one POST to <code>/v1/chat/completions</code>. Its keyword arguments become the JSON body; the SDK adds the headers.</li>
+    <li><strong><code>resp.choices[0].message.content</code>, <code>resp.usage</code></strong>: the same fields as in section 4, as attributes of Python objects.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>The result is a <code>ChatCompletion</code> object,</strong> not a dictionary, so fields are attributes: <code>resp.choices[0].message.content</code> instead of <code>["choices"][0]["message"]["content"]</code>. Your editor can autocomplete them.</li>
@@ -373,6 +405,11 @@ resp = client.chat.completions.create(
 )
 <span class="tk-f">print</span>(resp.choices[<span class="tk-n">0</span>].message.content)
 <span class="tk-f">print</span>(resp.usage)</code></pre></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>OpenAI()</code> with no arguments</strong>: uses the default base URL (https://api.openai.com/v1) and reads <code>OPENAI_API_KEY</code> from the environment.</li>
+    <li><strong><code>model="gpt-4o-mini"</code></strong>: model names come from the provider's documentation and change over time; this is the only line besides the key that differs from the local version.</li>
+  </ul>
   <div class="point"><div class="point-n">!</div><div>
     <div class="point-t">The request fields you will set most</div>
     <p><code>model</code> (which model; names change as providers release new ones), <code>messages</code> (the conversation as a list of role and content pairs, lesson 1.3), <code>max_tokens</code> (output limit; newer OpenAI models call it <code>max_completion_tokens</code>), <code>temperature</code> and <code>top_p</code> (lesson 2.8), <code>stop</code> (stop sequences, lesson 2.5) and <code>seed</code>. Everything else has defaults.</p></div></div>
@@ -419,6 +456,14 @@ request 3:      200 OK  -&gt; 'chased the dog chased the'
 request 4:      429 RateLimitError: Rate limit reached, try again later
 request 5:      429 RateLimitError: Rate limit reached, try again later
 request 6:      429 RateLimitError: Rate limit reached, try again later</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>max_retries=0</code></strong>: turns off the SDK's automatic retries, so each error shows up immediately.</li>
+    <li><strong><code>def ask(client, **kw):</code></strong>: <code>**kw</code> collects any extra keyword arguments; <code>{..., **kw}</code> merges them into the default request, so <code>ask(good, model="tiny-2")</code> changes only the model.</li>
+    <li><strong><code>except openai.APIStatusError as e:</code></strong>: the SDK raises a subclass of this for every error status: <code>AuthenticationError</code> for 401, <code>NotFoundError</code> for 404, <code>RateLimitError</code> for 429 and so on. <code>e.status_code</code> and <code>e.body</code> hold the details; <code>type(e).__name__</code> prints the class name.</li>
+    <li><strong><code>except openai.APIConnectionError</code></strong>: a different exception for when no response arrived at all.</li>
+    <li><strong>The final loop</strong>: sends six requests in a row to hit the rate limit.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>401: wrong key.</strong> The server could not identify you. Retrying will never help; fix the key.</li>
@@ -453,6 +498,7 @@ $env:OPENAI_API_KEY = "sk-..."
 
 <span class="tk-c"># saved for every new terminal (close and reopen it afterwards)</span>
 setx OPENAI_API_KEY "sk-..."</code></pre></div>
+  <p><code>$env:NAME = "value"</code> sets the variable for the current PowerShell window only; it disappears when the window closes. <code>setx</code> saves it for your user account, but only terminals opened <em>afterwards</em> see it, which is the usual reason a freshly set key "does not work".</p>
   <p>Or keep it in a file named <code>.env</code> in the project folder, load it with the <code>python-dotenv</code> package (<code>from dotenv import load_dotenv; load_dotenv()</code>), and add <code>.env</code> to <code>.gitignore</code> so git never commits it. The code then only knows the variable's <em>name</em>:</p>
     <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">keys.py</span><button class="copy">Copy</button></div>
 <pre><code><span class="tk-k">import</span> os
@@ -491,6 +537,13 @@ missing: TINY_API_KEY is not set. Set it in your terminal or .env file, not in t
     </svg></div>
     <figcaption>Where an API key should travel. Add .env to .gitignore so the file is never committed; anyone who has the key can spend your money.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>os.environ.get(name)</code></strong>: returns the variable's value, or <code>None</code> if it is not set. <code>if not key</code> catches both missing and empty.</li>
+    <li><strong><code>raise SystemExit(...)</code></strong>: stops the program with a clear message. Failing at start-up is better than a 401 in the middle of a job.</li>
+    <li><strong><code>os.environ["TINY_API_KEY"] = ...</code> and <code>os.environ.pop(...)</code></strong>: set and remove the variable inside this demo only, to show both cases. In real use you set it in the terminal, never in code.</li>
+    <li><strong><code>key[:6]</code></strong>: the first six characters: enough to tell keys apart in logs without revealing them.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>The key is read from <code>os.environ</code>,</strong> so the script contains only its name. The script can be shared and committed safely.</li>
@@ -540,6 +593,13 @@ share of the cost from input tokens: 43%</pre></div></div>
     </svg></div>
     <figcaption>From cost.py, with illustrative prices of $2.50 per million input tokens and $10 per million output tokens. Real prices differ by model and change often; the ratio is typical.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>PRICE_IN, PRICE_OUT</code></strong>: prices per million tokens, as providers list them. Dividing by <code>1e6</code> gives the price per token.</li>
+    <li><strong><code>"You are a support assistant. " * 20</code></strong>: repeats the sentence 20 times to imitate a long system prompt.</li>
+    <li><strong><code>u = r.usage</code></strong>: the token counts from the response; cost is input tokens times input price plus output tokens times output price.</li>
+    <li><strong><code>cost * calls_per_day * 30</code></strong>: scales one call to a month of traffic.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>One call costs $0.0007</strong> with these illustrative prices. Single calls are cheap; volume is what adds up: at 2,000 calls a day, $42 a month.</li>
@@ -580,6 +640,12 @@ answer, used = chat([{<span class="tk-s">"role"</span>: <span class="tk-s">"user
     <div class="out"><span class="ol">Output · real run</span><pre>turn 1: 'is very lazy'           prompt tokens 5
 turn 2: 'chased the dog chased the dog chased the' prompt tokens 17
 turn 2 without history: 'chased the dog chased the dog chased the' prompt tokens 6  (the server never saw turn 1)</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>def chat(messages):</code></strong>: sends whatever list it is given and returns the answer and the prompt token count. It has no memory of its own.</li>
+    <li><strong><code>history.append(...)</code></strong>: the application stores the assistant's answer and the next user message in its own list.</li>
+    <li><strong><code>chat(history)</code> vs <code>chat([...])</code></strong>: the second turn is sent once with the full history and once with only the new message, to compare what the server receives.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>Turn 2 sends 17 prompt tokens, against 5 for turn 1:</strong> the first question, the first answer and the new message all go again. Every turn of a chat costs more than the last.</li>

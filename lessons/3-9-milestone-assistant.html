@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3.9 · Milestone: a reliable assistant</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l3-9" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 3 · Working with models</span></div>
+  <h1>3.9 Milestone: a reliable assistant</h1>
+  <p>Stage 3's milestone: one Python program that combines everything from lessons 3.1 to 3.8. A support assistant that builds its prompt in code, trims history to a budget, routes questions, calls tools with validated arguments, streams plain answers, survives a failing server with retries, and logs the cost of every call. Then automated tests that prove each of those parts works.</p>
+  <div class="chips"><span class="chip">~50 min</span><span class="chip">Stage 3</span><span class="chip">2 real runs</span><span class="chip">Python + pytest</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="plan">
+  <h2><span class="n">1</span>What we are building</h2>
+  <p>The requirements, each tied to the lesson that solved it:</p>
+  <ul>
+    <li>Questions about orders and weather use tools; the arguments are validated before anything runs (3.5, 3.3).</li>
+    <li>Other questions get a streamed answer (3.4).</li>
+    <li>The prompt is built by one function with a fixed system message and a version fingerprint (3.2); history is trimmed to a budget (2.9).</li>
+    <li>Transient errors are retried with backoff; calls have a timeout (3.6).</li>
+    <li>Every call is logged with tokens, cost, attempts, time and finish reason, as validated records (3.1, 3.3).</li>
+    <li>All settings live in one configuration object, so the model can be changed in one place (3.7, 3.8).</li>
+  </ul>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 248" role="img" aria-label="Architecture of the milestone assistant: build messages, route, tool loop or streamed answer, API call with retries, logging">
+      <defs><marker id="a39a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="90" width="90" height="46" rx="9" class="box o"/><text x="45.0" y="109.5" class="mid w">user</text><text x="45.0" y="124.5" class="mid w">message</text>
+      <path d="M92 113 L 114 113" class="arr " marker-end="url(#a39a)"/>
+      <rect x="116" y="90" width="104" height="46" rx="9" class="box "/><text x="168.0" y="109.5" class="mid v">build messages</text><text x="168.0" y="124.5" class="mid v">+ trim history</text>
+      <text x="168" y="152" style="text-anchor:middle;font-size:10.5px">3.2 · 2.9</text>
+      <path d="M222 113 L 244 113" class="arr " marker-end="url(#a39a)"/>
+      <rect x="246" y="90" width="70" height="46" rx="9" class="box b"/><text x="281.0" y="117.0" class="mid w">route</text>
+      <text x="281" y="152" style="text-anchor:middle;font-size:10.5px">3.7</text>
+      <path d="M318 100 L 352 52" class="arr " marker-end="url(#a39a)"/>
+      <path d="M318 126 L 352 172" class="arr " marker-end="url(#a39a)"/>
+      <rect x="354" y="24" width="150" height="46" rx="9" class="box a"/><text x="429.0" y="43.5" class="mid w">tool loop</text><text x="429.0" y="58.5" class="mid w">validate · approve · run</text>
+      <text x="429" y="84" style="text-anchor:middle;font-size:10.5px">3.5 · 3.3</text>
+      <rect x="354" y="150" width="150" height="46" rx="9" class="box a"/><text x="429.0" y="177.0" class="mid w">streamed answer</text>
+      <text x="429" y="210" style="text-anchor:middle;font-size:10.5px">3.4</text>
+      <path d="M506 47 L 528 100" class="arr " marker-end="url(#a39a)"/>
+      <path d="M506 173 L 528 126" class="arr " marker-end="url(#a39a)"/>
+      <rect x="530" y="90" width="110" height="46" rx="9" class="box g"/><text x="585.0" y="109.5" class="mid w">API call with</text><text x="585.0" y="124.5" class="mid w">retries + timeout</text>
+      <text x="585" y="152" style="text-anchor:middle;font-size:10.5px">3.1 · 3.6</text>
+      <text x="0" y="236">Every call is logged: model, prompt version, attempts, time, tokens, cost, finish reason.</text>
+    </svg></div>
+    <figcaption>The parts of assistant.py and the lessons they come from. Each box is a few lines of code you have already seen; the milestone is putting them together so that failure in one part is handled by another.</figcaption>
+  </figure>
+  <p>It uses the Stage 3 <code>server.py</code> (lesson 3.2), <code>tiny_model.py</code> (lesson 2.5) and <code>tools_def.py</code> (lesson 3.5), all in one folder.</p>
+</section>
+
+<section class="sec" id="code">
+  <h2><span class="n">2</span>The assistant</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">assistant.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-s">"""Stage 3 milestone: a small support assistant that uses everything from lessons 3.1 to 3.8."""</span>
+<span class="tk-k">import</span> hashlib
+<span class="tk-k">import</span> random
+<span class="tk-k">import</span> time
+<span class="tk-k">from</span> dataclasses <span class="tk-k">import</span> dataclass, field
+
+<span class="tk-k">import</span> openai
+<span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+<span class="tk-k">from</span> pydantic <span class="tk-k">import</span> BaseModel
+
+<span class="tk-k">from</span> tools_def <span class="tk-k">import</span> run_tool, tool_schemas
+
+SYSTEM = (<span class="tk-s">"You are the support assistant for Acme Cloud. Use the tools for orders and weather. "</span>
+          <span class="tk-s">"Be brief. Never invent order details."</span>)
+PROMPT_VERSION = hashlib.sha256(SYSTEM.encode()).hexdigest()[:<span class="tk-n">8</span>]                 <span class="tk-c"># lesson 3.2</span>
+RETRYABLE = (openai.RateLimitError, openai.InternalServerError, openai.APIConnectionError, openai.APITimeoutError)
+TOOL_WORDS = {<span class="tk-s">"order"</span>, <span class="tk-s">"weather"</span>}                                                <span class="tk-c"># simple routing (lesson 3.7)</span>
+
+
+@dataclass
+<span class="tk-k">class</span> <span class="tk-f">Config</span>:                                        <span class="tk-c"># every setting in one place (lesson 3.7)</span>
+    base_url: str = <span class="tk-s">"http://127.0.0.1:8000/v1"</span>
+    api_key: str = <span class="tk-s">"sk-local-test"</span>
+    model: str = <span class="tk-s">"tiny-1"</span>
+    timeout: float = <span class="tk-n">10.0</span>
+    max_attempts: int = <span class="tk-n">4</span>
+    max_history_words: int = <span class="tk-n">60</span>
+    price_in: float = <span class="tk-n">2.50</span>
+    price_out: float = <span class="tk-n">10.00</span>
+
+
+<span class="tk-k">class</span> <span class="tk-f">CallLog</span>(BaseModel):                            <span class="tk-c"># one validated record per API call (lessons 3.1, 3.3)</span>
+    model: str
+    prompt_version: str
+    attempts: int
+    seconds: float
+    prompt_tokens: int
+    completion_tokens: int
+    cost_usd: float
+    finish_reason: str
+
+
+@dataclass
+<span class="tk-k">class</span> <span class="tk-f">Assistant</span>:
+    cfg: Config = field(default_factory=Config)
+    history: list = field(default_factory=list)
+    logs: list = field(default_factory=list)
+
+    <span class="tk-k">def</span> <span class="tk-f">__post_init__</span>(self):
+        self.client = OpenAI(base_url=self.cfg.base_url, api_key=self.cfg.api_key, max_retries=<span class="tk-n">0</span>, timeout=self.cfg.timeout)
+
+    <span class="tk-k">def</span> <span class="tk-f">_call</span>(self, **request):
+        <span class="tk-s">"""One API call with retries and backoff (lesson 3.6). Returns the response, attempts used and start time."""</span>
+        t0 = time.perf_counter()
+        <span class="tk-k">for</span> attempt <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">1</span>, self.cfg.max_attempts + <span class="tk-n">1</span>):
+            <span class="tk-k">try</span>:
+                <span class="tk-k">return</span> self.client.chat.completions.create(model=self.cfg.model, temperature=<span class="tk-n">0</span>, **request), attempt, t0
+            <span class="tk-k">except</span> RETRYABLE:
+                <span class="tk-k">if</span> attempt == self.cfg.max_attempts:
+                    <span class="tk-k">raise</span>
+                time.sleep(random.uniform(<span class="tk-n">0</span>, <span class="tk-f">min</span>(<span class="tk-n">2.0</span>, <span class="tk-n">0.05</span> * <span class="tk-n">2</span> ** attempt)))
+
+    <span class="tk-k">def</span> <span class="tk-f">_log</span>(self, usage, finish_reason, attempts, t0):
+        <span class="tk-s">"""Record tokens, cost and timing of one call (lessons 3.1, 3.3)."""</span>
+        self.logs.append(CallLog(model=self.cfg.model, prompt_version=PROMPT_VERSION, attempts=attempts,
+                                 seconds=<span class="tk-f">round</span>(time.perf_counter() - t0, <span class="tk-n">3</span>), prompt_tokens=usage.prompt_tokens,
+                                 completion_tokens=usage.completion_tokens, finish_reason=finish_reason,
+                                 cost_usd=(usage.prompt_tokens * self.cfg.price_in + usage.completion_tokens * self.cfg.price_out) / <span class="tk-n">1e6</span>))
+
+    <span class="tk-k">def</span> <span class="tk-f">_messages</span>(self, user_text):
+        <span class="tk-s">"""System prompt, then as much recent history as fits the budget, then the new message (lessons 2.9, 3.2)."""</span>
+        kept, words = [], <span class="tk-n">0</span>
+        <span class="tk-k">for</span> m <span class="tk-k">in</span> <span class="tk-f">reversed</span>(self.history):
+            words += <span class="tk-f">len</span>(<span class="tk-f">str</span>(m.get(<span class="tk-s">"content"</span>) <span class="tk-k">or</span> <span class="tk-s">""</span>).split())
+            <span class="tk-k">if</span> words &gt; self.cfg.max_history_words:
+                <span class="tk-k">break</span>
+            kept.insert(<span class="tk-n">0</span>, m)
+        <span class="tk-k">return</span> [{<span class="tk-s">"role"</span>: <span class="tk-s">"system"</span>, <span class="tk-s">"content"</span>: SYSTEM}, *kept, {<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: user_text}]
+
+    <span class="tk-k">def</span> <span class="tk-f">ask</span>(self, user_text, show=print):
+        messages = self._messages(user_text)
+        <span class="tk-k">if</span> TOOL_WORDS &amp; <span class="tk-f">set</span>(user_text.lower().split()):          <span class="tk-c"># route: tools needed</span>
+            r, n, t0 = self._call(messages=messages, tools=tool_schemas(), max_tokens=<span class="tk-n">50</span>)
+            self._log(r.usage, r.choices[<span class="tk-n">0</span>].finish_reason, n, t0)
+            msg = r.choices[<span class="tk-n">0</span>].message
+            <span class="tk-k">if</span> msg.tool_calls:
+                messages.append(msg.model_dump(exclude_none=<span class="tk-k">True</span>))
+                <span class="tk-k">for</span> call <span class="tk-k">in</span> msg.tool_calls:                       <span class="tk-c"># lesson 3.5: validate, then run</span>
+                    messages.append({<span class="tk-s">"role"</span>: <span class="tk-s">"tool"</span>, <span class="tk-s">"tool_call_id"</span>: call.id,
+                                     <span class="tk-s">"content"</span>: run_tool(call.function.name, call.function.arguments)})
+                r, n, t0 = self._call(messages=messages, tools=tool_schemas(), max_tokens=<span class="tk-n">50</span>)
+                self._log(r.usage, r.choices[<span class="tk-n">0</span>].finish_reason, n, t0)
+            answer = r.choices[<span class="tk-n">0</span>].message.content
+            show(answer)
+        <span class="tk-k">else</span>:                                                     <span class="tk-c"># route: plain chat, streamed (lesson 3.4)</span>
+            stream, n, t0 = self._call(messages=messages, max_tokens=<span class="tk-n">12</span>, stream=<span class="tk-k">True</span>, stream_options={<span class="tk-s">"include_usage"</span>: <span class="tk-k">True</span>})
+            parts, usage, finish = [], <span class="tk-k">None</span>, <span class="tk-k">None</span>
+            <span class="tk-k">try</span>:
+                <span class="tk-k">for</span> chunk <span class="tk-k">in</span> stream:
+                    usage = chunk.usage <span class="tk-k">or</span> usage                  <span class="tk-c"># arrives in the last chunk</span>
+                    <span class="tk-k">if</span> chunk.choices:
+                        finish = chunk.choices[<span class="tk-n">0</span>].finish_reason <span class="tk-k">or</span> finish
+                        <span class="tk-k">if</span> chunk.choices[<span class="tk-n">0</span>].delta.content:
+                            parts.append(chunk.choices[<span class="tk-n">0</span>].delta.content)
+                            show(parts[-<span class="tk-n">1</span>], end=<span class="tk-s">""</span>, flush=<span class="tk-k">True</span>)
+            <span class="tk-k">finally</span>:
+                stream.close()
+            show()
+            self._log(usage, finish, n, t0)
+            answer = <span class="tk-s">""</span>.join(parts)
+        self.history += [{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: user_text}, {<span class="tk-s">"role"</span>: <span class="tk-s">"assistant"</span>, <span class="tk-s">"content"</span>: answer}]
+        <span class="tk-k">return</span> answer
+
+    <span class="tk-k">def</span> <span class="tk-f">save_logs</span>(self, path):
+        <span class="tk-k">with</span> <span class="tk-f">open</span>(path, <span class="tk-s">"w"</span>, encoding=<span class="tk-s">"utf-8"</span>) <span class="tk-k">as</span> f:
+            <span class="tk-k">for</span> log <span class="tk-k">in</span> self.logs:
+                f.write(log.model_dump_json() + <span class="tk-s">"\n"</span>)             <span class="tk-c"># one JSON object per line ("JSON Lines")</span></code></pre></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>SYSTEM</code> and <code>PROMPT_VERSION</code></strong>: the fixed system message and its fingerprint (lesson 3.2). The fingerprint goes into every log record.</li>
+    <li><strong><code>@dataclass class Config</code></strong>: a <em>dataclass</em> is a class whose attributes and default values are declared in one place, and Python writes the constructor for you. <code>Config(model="tiny-mini")</code> would change only the model. Base URL, key, model, timeout, attempts, history budget and prices are all here.</li>
+    <li><strong><code>class CallLog(BaseModel)</code></strong>: the shape of one log record. Building it validates the types, so a bug that logs a string as a token count fails immediately instead of corrupting the cost report.</li>
+    <li><strong><code>Assistant</code></strong> holds the configuration, the conversation <code>history</code> and the <code>logs</code>. <code>field(default_factory=list)</code> gives every assistant its own new list. <code>__post_init__</code> runs after the dataclass constructor and creates the SDK client with retries off (<code>max_retries=0</code>), because <code>_call</code> does its own.</li>
+    <li><strong><code>_call(**request)</code></strong>: the retry loop from lesson 3.6. It returns the response, how many attempts it took and when it started, so the caller can log them. After the last attempt it re-raises the error.</li>
+    <li><strong><code>_log(...)</code></strong>: computes the cost from the token counts and prices and appends a <code>CallLog</code>.</li>
+    <li><strong><code>_messages(user_text)</code></strong>: walks the history backwards with <code>reversed</code>, keeping the newest messages until the word budget is used up, then returns system message, kept history and the new message. The <code>*kept</code> inside the list unpacks the kept messages in place.</li>
+    <li><strong><code>ask(...)</code>, tool route</strong>: <code>TOOL_WORDS &amp; set(...)</code> is a set intersection: non-empty if the message contains "order" or "weather". Then the lesson 3.5 loop: call with tools, run each requested tool through <code>run_tool</code> (validation included), call again for the answer. Both calls are logged.</li>
+    <li><strong><code>ask(...)</code>, chat route</strong>: a streamed call with <code>include_usage</code>, printing each piece as it arrives; <code>chunk.usage or usage</code> keeps the usage from the final chunk; the <code>finally</code> closes the stream (lesson 3.4). Then one log record.</li>
+    <li><strong><code>show=print</code></strong>: where output goes is a parameter. The program prints; the tests pass a function that prints nothing.</li>
+    <li><strong><code>save_logs(path)</code></strong> writes one JSON object per line, the "JSON Lines" format that log tools and pandas (<code>pd.read_json(path, lines=True)</code>) read directly.</li>
+  </ul>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">3</span>Running it against a flaky server</h2>
+  <p>A session of four questions, with the server set to fail one request in four:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">run_assistant.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> random
+
+<span class="tk-k">import</span> server
+<span class="tk-k">from</span> assistant <span class="tk-k">import</span> Assistant
+
+random.seed(<span class="tk-n">4</span>)
+server.start(fail_rate=<span class="tk-n">0.25</span>)                         <span class="tk-c"># a flaky server: one request in four fails</span>
+
+bot = Assistant()
+<span class="tk-k">for</span> question <span class="tk-k">in</span> [<span class="tk-s">"Where is my order number 98765?"</span>, <span class="tk-s">"Tell me about the cat"</span>, <span class="tk-s">"What is the weather in Hyderabad?"</span>,
+                 <span class="tk-s">"Where is my order number 12X45?"</span>]:
+    <span class="tk-f">print</span>(<span class="tk-s">"user:     "</span>, question)
+    <span class="tk-f">print</span>(<span class="tk-s">"assistant: "</span>, end=<span class="tk-s">""</span>)
+    bot.ask(question, show=print)
+
+bot.save_logs(<span class="tk-s">"calls.jsonl"</span>)
+total = <span class="tk-f">sum</span>(log.cost_usd <span class="tk-k">for</span> log <span class="tk-k">in</span> bot.logs)
+retried = <span class="tk-f">sum</span>(log.attempts &gt; <span class="tk-n">1</span> <span class="tk-k">for</span> log <span class="tk-k">in</span> bot.logs)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\n</span>{<span class="tk-f">len</span>(bot.logs)}<span class="tk-s"> logged calls, </span>{retried}<span class="tk-s"> needed retries, total cost $</span>{total:<span class="tk-s">.6f</span>}<span class="tk-s">, prompt version </span>{bot.logs[<span class="tk-n">0</span>].prompt_version}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"first log line:"</span>, <span class="tk-f">open</span>(<span class="tk-s">"calls.jsonl"</span>, encoding=<span class="tk-s">"utf-8"</span>).readline().strip())</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>user:      Where is my order number 98765?
+assistant: According to the tool: shipped on 9 December, arriving 12 December
+user:      Tell me about the cat
+assistant: is very lazy
+user:      What is the weather in Hyderabad?
+assistant: According to the tool: 31°C and sunny
+user:      Where is my order number 12X45?
+assistant: According to the tool: error: invalid arguments: String should match pattern '^\d{5}$'
+
+7 logged calls, 4 needed retries, total cost $0.001878, prompt version 0acca14b
+first log line: {"model":"tiny-1","prompt_version":"0acca14b","attempts":2,"seconds":0.161,"prompt_tokens":33,"completion_tokens":12,"cost_usd":0.0002025,"finish_reason":"tool_calls"}</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 224" role="img" aria-label="Table of logged calls with attempts, seconds, tokens, cost and finish reason">
+      <text x="0" y="14" class="h">calls.jsonl from this run</text>
+      <text x="0" y="38" class="v" style="font-size:11.5px">call</text>
+      <text x="40" y="38" class="v" style="font-size:11.5px">attempts</text>
+      <text x="110" y="38" class="v" style="font-size:11.5px">seconds</text>
+      <text x="180" y="38" class="v" style="font-size:11.5px">in</text>
+      <text x="230" y="38" class="v" style="font-size:11.5px">out</text>
+      <text x="280" y="38" class="v" style="font-size:11.5px">cost $</text>
+      <text x="370" y="38" class="v" style="font-size:11.5px">finish</text>
+      <text x="0" y="58" class="tk " style="text-anchor:start;font-size:11px">1</text>
+      <text x="40" y="58" class="tk v" style="text-anchor:start;font-size:11px">2</text>
+      <text x="110" y="58" class="tk " style="text-anchor:start;font-size:11px">0.16</text>
+      <text x="180" y="58" class="tk " style="text-anchor:start;font-size:11px">33</text>
+      <text x="230" y="58" class="tk " style="text-anchor:start;font-size:11px">12</text>
+      <text x="280" y="58" class="tk " style="text-anchor:start;font-size:11px">0.000202</text>
+      <text x="370" y="58" class="tk " style="text-anchor:start;font-size:11px">tool_calls</text>
+      <text x="0" y="80" class="tk " style="text-anchor:start;font-size:11px">2</text>
+      <text x="40" y="80" class="tk v" style="text-anchor:start;font-size:11px">2</text>
+      <text x="110" y="80" class="tk " style="text-anchor:start;font-size:11px">0.01</text>
+      <text x="180" y="80" class="tk " style="text-anchor:start;font-size:11px">46</text>
+      <text x="230" y="80" class="tk " style="text-anchor:start;font-size:11px">11</text>
+      <text x="280" y="80" class="tk " style="text-anchor:start;font-size:11px">0.000225</text>
+      <text x="370" y="80" class="tk " style="text-anchor:start;font-size:11px">stop</text>
+      <text x="0" y="102" class="tk " style="text-anchor:start;font-size:11px">3</text>
+      <text x="40" y="102" class="tk " style="text-anchor:start;font-size:11px">1</text>
+      <text x="110" y="102" class="tk " style="text-anchor:start;font-size:11px">0.19</text>
+      <text x="180" y="102" class="tk " style="text-anchor:start;font-size:11px">55</text>
+      <text x="230" y="102" class="tk " style="text-anchor:start;font-size:11px">3</text>
+      <text x="280" y="102" class="tk " style="text-anchor:start;font-size:11px">0.000168</text>
+      <text x="370" y="102" class="tk " style="text-anchor:start;font-size:11px">stop</text>
+      <text x="0" y="124" class="tk " style="text-anchor:start;font-size:11px">4</text>
+      <text x="40" y="124" class="tk " style="text-anchor:start;font-size:11px">1</text>
+      <text x="110" y="124" class="tk " style="text-anchor:start;font-size:11px">0.01</text>
+      <text x="180" y="124" class="tk " style="text-anchor:start;font-size:11px">70</text>
+      <text x="230" y="124" class="tk " style="text-anchor:start;font-size:11px">12</text>
+      <text x="280" y="124" class="tk " style="text-anchor:start;font-size:11px">0.000295</text>
+      <text x="370" y="124" class="tk " style="text-anchor:start;font-size:11px">tool_calls</text>
+      <text x="0" y="146" class="tk " style="text-anchor:start;font-size:11px">5</text>
+      <text x="40" y="146" class="tk " style="text-anchor:start;font-size:11px">1</text>
+      <text x="110" y="146" class="tk " style="text-anchor:start;font-size:11px">0.00</text>
+      <text x="180" y="146" class="tk " style="text-anchor:start;font-size:11px">79</text>
+      <text x="230" y="146" class="tk " style="text-anchor:start;font-size:11px">7</text>
+      <text x="280" y="146" class="tk " style="text-anchor:start;font-size:11px">0.000267</text>
+      <text x="370" y="146" class="tk " style="text-anchor:start;font-size:11px">stop</text>
+      <text x="0" y="168" class="tk " style="text-anchor:start;font-size:11px">6</text>
+      <text x="40" y="168" class="tk v" style="text-anchor:start;font-size:11px">2</text>
+      <text x="110" y="168" class="tk " style="text-anchor:start;font-size:11px">0.06</text>
+      <text x="180" y="168" class="tk " style="text-anchor:start;font-size:11px">89</text>
+      <text x="230" y="168" class="tk " style="text-anchor:start;font-size:11px">12</text>
+      <text x="280" y="168" class="tk " style="text-anchor:start;font-size:11px">0.000342</text>
+      <text x="370" y="168" class="tk " style="text-anchor:start;font-size:11px">tool_calls</text>
+      <text x="0" y="190" class="tk " style="text-anchor:start;font-size:11px">7</text>
+      <text x="40" y="190" class="tk v" style="text-anchor:start;font-size:11px">3</text>
+      <text x="110" y="190" class="tk " style="text-anchor:start;font-size:11px">0.21</text>
+      <text x="180" y="190" class="tk " style="text-anchor:start;font-size:11px">103</text>
+      <text x="230" y="190" class="tk " style="text-anchor:start;font-size:11px">12</text>
+      <text x="280" y="190" class="tk " style="text-anchor:start;font-size:11px">0.000378</text>
+      <text x="370" y="190" class="tk " style="text-anchor:start;font-size:11px">stop</text>
+    </svg></div>
+    <figcaption>One line per API call. Calls with more than one attempt (bold) hit the flaky server and were retried; the user never saw those errors. Columns: input and output tokens, cost at the illustrative prices, finish reason.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>server.start(fail_rate=0.25)</code></strong>: one request in four gets a 503 (lesson 3.6); <code>random.seed(4)</code> makes it repeatable.</li>
+    <li><strong>The loop</strong> asks four questions: two tool questions, a chat question, and an order number that is invalid on purpose.</li>
+    <li><strong>The summary</strong> adds up costs and counts calls with more than one attempt, then prints the first line of the log file.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Every question was answered</strong>, although several requests failed underneath: the retry loop absorbed them.</li>
+    <li><strong>The tool questions took two calls each</strong> (request the tool, then answer), and the weather and order answers come from the tool results, not from the model.</li>
+    <li><strong>The chat answer was streamed</strong> word by word, and its usage still reached the log via the final chunk.</li>
+    <li><strong>The bad order number never reached the order system</strong>: validation turned it into an error message, which the stand-in repeats. A real model would ask the user for a correct number.</li>
+    <li><strong>The log records everything a later investigation needs</strong>: which calls were retried, how long each took, the tokens and cost, the finish reason and the prompt version.</li>
+  </ul>
+</section>
+
+<section class="sec" id="tests">
+  <h2><span class="n">4</span>Proving it works: tests</h2>
+  <p>Manual runs show that it works once. <strong>Automated tests</strong> check that it keeps working after every change. <strong>pytest</strong> (<code>pip install pytest</code>) finds functions whose names start with <code>test_</code> and runs them; a test passes if its <code>assert</code> statements are all true. Because the stand-in server is deterministic and free, the whole assistant can be tested end to end, something you cannot do cheaply against a real paid API.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">test_assistant.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> random
+
+<span class="tk-k">import</span> pytest
+
+<span class="tk-k">import</span> server
+<span class="tk-k">from</span> assistant <span class="tk-k">import</span> Assistant, CallLog
+<span class="tk-k">from</span> tools_def <span class="tk-k">import</span> run_tool
+
+
+@pytest.fixture(scope=<span class="tk-s">"module"</span>, autouse=<span class="tk-k">True</span>)
+<span class="tk-k">def</span> <span class="tk-f">api</span>():
+    srv = server.start(port=<span class="tk-n">8000</span>)                    <span class="tk-c"># one stand-in server for all tests in this file</span>
+    <span class="tk-k">yield</span>
+    srv.shutdown()
+
+
+<span class="tk-k">def</span> <span class="tk-f">quiet</span>(*args, **kwargs):                          <span class="tk-c"># a "show" function that prints nothing</span>
+    <span class="tk-k">pass</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_tool_rejects_bad_arguments</span>():
+    <span class="tk-k">assert</span> run_tool(<span class="tk-s">"get_order_status"</span>, <span class="tk-s">'{"order_id": "12X45"}'</span>).startswith(<span class="tk-s">"error: invalid arguments"</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_unknown_tool_is_refused</span>():
+    <span class="tk-k">assert</span> run_tool(<span class="tk-s">"delete_everything"</span>, <span class="tk-s">"{}"</span>) == <span class="tk-s">"error: unknown tool delete_everything"</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_order_question_uses_the_tool</span>():
+    answer = Assistant().ask(<span class="tk-s">"Where is my order number 98765?"</span>, show=quiet)
+    <span class="tk-k">assert</span> <span class="tk-s">"arriving 12 December"</span> <span class="tk-k">in</span> answer
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_retries_survive_a_flaky_server</span>():
+    random.seed(<span class="tk-n">0</span>)
+    server.SETTINGS[<span class="tk-s">"fail_rate"</span>] = <span class="tk-n">0.5</span>
+    <span class="tk-k">try</span>:
+        bot = Assistant()
+        <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">5</span>):
+            bot.ask(<span class="tk-s">"Tell me about the cat"</span>, show=quiet)
+        <span class="tk-k">assert</span> <span class="tk-f">any</span>(log.attempts &gt; <span class="tk-n">1</span> <span class="tk-k">for</span> log <span class="tk-k">in</span> bot.logs)          <span class="tk-c"># some calls really were retried</span>
+    <span class="tk-k">finally</span>:
+        server.SETTINGS[<span class="tk-s">"fail_rate"</span>] = <span class="tk-n">0.0</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_history_is_trimmed_to_budget</span>():
+    bot = Assistant()
+    bot.history = [{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"word "</span> * <span class="tk-n">30</span>}] * <span class="tk-n">10</span>
+    messages = bot._messages(<span class="tk-s">"hi"</span>)
+    <span class="tk-k">assert</span> <span class="tk-f">sum</span>(<span class="tk-f">len</span>(m[<span class="tk-s">"content"</span>].split()) <span class="tk-k">for</span> m <span class="tk-k">in</span> messages[<span class="tk-n">1</span>:-<span class="tk-n">1</span>]) &lt;= bot.cfg.max_history_words
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_every_call_is_logged_with_cost</span>():
+    bot = Assistant()
+    bot.ask(<span class="tk-s">"Tell me about the cat"</span>, show=quiet)
+    <span class="tk-k">assert</span> <span class="tk-f">len</span>(bot.logs) == <span class="tk-n">1</span> <span class="tk-k">and</span> <span class="tk-f">isinstance</span>(bot.logs[<span class="tk-n">0</span>], CallLog) <span class="tk-k">and</span> bot.logs[<span class="tk-n">0</span>].cost_usd &gt; <span class="tk-n">0</span></code></pre></div>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">run_tests.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> sys
+
+<span class="tk-k">import</span> pytest
+
+<span class="tk-c"># the same as typing:  python -m pytest -q test_assistant.py</span>
+sys.exit(pytest.main([<span class="tk-s">"-q"</span>, <span class="tk-s">"-p"</span>, <span class="tk-s">"no:cacheprovider"</span>, <span class="tk-s">"test_assistant.py"</span>]))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>......                                                                   [100%]
+6 passed in 4.16s</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>@pytest.fixture(scope="module", autouse=True)</code></strong>: a <em>fixture</em> is setup code pytest runs for the tests. This one starts the server once for the whole file (<code>scope="module"</code>), for every test automatically (<code>autouse=True</code>); the code after <code>yield</code> runs at the end and stops the server.</li>
+    <li><strong><code>test_tool_rejects_bad_arguments</code> and <code>test_unknown_tool_is_refused</code></strong> test the safety checks directly, without any model.</li>
+    <li><strong><code>test_order_question_uses_the_tool</code></strong> runs a whole question and checks the answer contains the tool's data.</li>
+    <li><strong><code>test_retries_survive_a_flaky_server</code></strong> sets the failure rate to 50%, asks five questions, and checks that at least one call needed a retry, and therefore that retries happened and succeeded. <code>try</code>/<code>finally</code> resets the failure rate so later tests are not affected.</li>
+    <li><strong><code>test_history_is_trimmed_to_budget</code></strong> fills the history with 300 words and checks that what is sent stays within the budget.</li>
+    <li><strong><code>test_every_call_is_logged_with_cost</code></strong> checks that one question produces one valid log record with a positive cost.</li>
+    <li><strong><code>run_tests.py</code></strong> calls <code>pytest.main</code> from Python; normally you type <code>python -m pytest -q</code> in the terminal.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Six dots, "6 passed"</strong>: one dot per passing test. A failing test would print an <code>F</code> and show the assertion that failed with the values involved.</li>
+    <li><strong>A few seconds for the whole suite</strong>, including a flaky-server scenario. Run it before every change, and in CI (automatic checks on every push) once the project lives in a repository.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Real projects keep two kinds of test. <strong>Code tests</strong> like these, against a stand-in or recorded responses, run on every change and check the plumbing: validation, retries, routing, logging. <strong>Evaluations</strong> (lessons 3.2 and 3.7) run the real model on a test set and check quality; they cost money and run before releases or model changes. Stage 6 builds both into a full evaluation pipeline.</p></div></div>
+</section>
+
+<section class="sec" id="next">
+  <h2><span class="n">5</span>Ideas to extend it yourself</h2>
+  <ul>
+    <li>Add a <code>send_refund</code> tool that requires approval (lesson 3.5) and a test proving it never runs without it.</li>
+    <li>Add a triage step that returns a validated <code>Ticket</code> with <code>client.chat.completions.parse</code> (lesson 3.3) before routing.</li>
+    <li>Add a fallback client to <code>Config</code> and a test where the primary is down (lesson 3.6).</li>
+    <li>Read <code>calls.jsonl</code> with pandas and report cost and p95 latency per finish reason (lessons 3.1, 3.7).</li>
+    <li>Point <code>Config.base_url</code> at a real provider or a local Ollama server (lessons 3.1, 3.8) and run the same session.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why does the assistant turn off the SDK's retries and do its own?</span><span class="chev"></span></summary>
+    <div class="ans"><p>So it can count attempts and log them with each call, and control the policy in one place. With both enabled, retries would multiply (each of the assistant's attempts would retry inside the SDK too).</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">What does the <code>show</code> parameter make possible?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Separating logic from output: the same <code>ask</code> can print to a terminal, send to a web page, or stay silent in tests. Code that prints directly is hard to test and hard to reuse.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Why are the tests run against a stand-in server instead of the real API?</span><span class="chev"></span></summary>
+    <div class="ans"><p>They are deterministic (same result every run), free, fast, and can simulate failures on demand. Real-model quality is checked separately with evaluations, which cost money and vary.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Interview question: "Walk me through how you would make an LLM feature production-ready."</span><span class="chev"></span></summary>
+    <div class="ans"><p>Prompts built by code and versioned; structured output validated; tools with validated arguments, least privilege and approval for side effects; timeouts, retries with backoff and a fallback; streaming for user-facing text; history and context within budget; logging of tokens, cost, latency, model and prompt version for every call; code tests with a stand-in and evaluations on a test set; and configuration so models can be changed safely.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>A reliable assistant is a set of small, tested parts: none of them is complicated, and each one covers a failure the others cannot.</p>
+  <ul>
+    <li>One configuration object; one function that builds messages; one function that calls the API with retries.</li>
+    <li>Tool calls validated and bounded; plain answers streamed; usage captured from both.</li>
+    <li>Every call logged as a validated record with tokens, cost, attempts, time and prompt version.</li>
+    <li>Code tests against a deterministic stand-in check the plumbing; evaluations check quality.</li>
+  </ul>
+  <p style="margin-bottom:0"><strong>Stage 3 complete.</strong> Next, Stage 4: <strong>working with your data</strong>, starting with document processing, on the way to a retrieval system you can evaluate.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

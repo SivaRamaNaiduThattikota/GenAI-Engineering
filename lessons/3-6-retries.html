@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3.6 · Retries, timeouts and errors</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l3-6" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 3 · Working with models</span></div>
+  <h1>3.6 Retries, timeouts and errors</h1>
+  <p>Every API call crosses a network to a shared, busy service. Some calls will hang, some will be rate-limited, some will hit an overloaded server. An application that treats each failure as final is unreliable; one that retries blindly makes outages worse. This lesson measures both against a server that fails on purpose, and builds the standard pattern: timeouts, retries with exponential backoff and jitter, respect for <code>Retry-After</code>, and a fallback.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 3</span><span class="chip">3 real runs</span><span class="chip">Python + openai SDK</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="kinds">
+  <h2><span class="n">1</span>Two kinds of failure</h2>
+  <p>Lesson 3.1's status table already split errors by whose problem they are. For reliability, the only question is: <strong>could the same request succeed if sent again later?</strong></p>
+  <div class="point"><div class="point-n">✗</div><div>
+    <div class="point-t">Permanent: do not retry</div>
+    <p>400 (bad request, too long), 401 and 403 (key or permission), 404 (wrong model or path). The request itself is wrong; sending it again gives the same error and wastes time. Fix the request, or report the error.</p></div></div>
+  <div class="point"><div class="point-n">↻</div><div>
+    <div class="point-t">Transient: retry, after waiting</div>
+    <p>429 (rate limit), 500, 502, 503 (server trouble), connection errors and timeouts. The request was fine; the service was busy or the network failed. A later attempt will often succeed.</p></div></div>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> A <strong>retry policy</strong> decides which failures are retried, how many times, and how long to wait between attempts. <strong>Exponential backoff</strong> doubles the maximum wait after each failure; <strong>jitter</strong> makes the actual wait random within that maximum.</p></div></div>
+</section>
+
+<section class="sec" id="timeouts">
+  <h2><span class="n">2</span>Timeouts: how long to wait at all</h2>
+  <p>Without a timeout, a call to a stuck server can wait for minutes, holding a user and a worker. A <strong>timeout</strong> is the longest time you accept before giving up on one attempt. Model calls are slow by nature (a long answer takes seconds, lesson 2.5), so the timeout must fit the longest answer you allow.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">timeouts.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> time
+
+<span class="tk-k">import</span> openai
+<span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+
+<span class="tk-k">import</span> server
+
+server.start()
+client = OpenAI(base_url=<span class="tk-s">"http://127.0.0.1:8000/v1"</span>, api_key=<span class="tk-s">"sk-local-test"</span>, max_retries=<span class="tk-n">0</span>)
+long_answer = <span class="tk-f">dict</span>(model=<span class="tk-s">"tiny-1"</span>, messages=[{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"the dog"</span>}], max_tokens=<span class="tk-n">80</span>, temperature=<span class="tk-n">0</span>)
+
+<span class="tk-k">for</span> limit <span class="tk-k">in</span> (<span class="tk-n">5.0</span>, <span class="tk-n">1.0</span>):
+    t0 = time.perf_counter()
+    <span class="tk-k">try</span>:
+        r = client.with_options(timeout=limit).chat.completions.create(**long_answer)
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">timeout </span>{limit}<span class="tk-s">s: answered in </span>{time.perf_counter() - t0:<span class="tk-s">.2f</span>}<span class="tk-s">s, </span>{r.usage.completion_tokens}<span class="tk-s"> tokens</span><span class="tk-s">"</span>)
+    <span class="tk-k">except</span> openai.APITimeoutError:
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">timeout </span>{limit}<span class="tk-s">s: gave up after </span>{time.perf_counter() - t0:<span class="tk-s">.2f</span>}<span class="tk-s">s (APITimeoutError)</span><span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>timeout 5.0s: answered in 2.70s, 80 tokens
+timeout 1.0s: gave up after 1.01s (APITimeoutError)</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>max_tokens=80</code></strong> asks for a long answer; at 0.03 seconds per token the stand-in needs a little over 3 seconds.</li>
+    <li><strong><code>client.with_options(timeout=limit)</code></strong> returns a copy of the client with a different setting for this call only. (<code>OpenAI(timeout=...)</code> sets it for every call.)</li>
+    <li><strong><code>except openai.APITimeoutError</code></strong>: the SDK raises this when no complete response arrived in time.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>With 5 seconds, the 80-token answer completes</strong> in about 3.3 seconds.</li>
+    <li><strong>With 1 second, the call is abandoned after 1.0 second.</strong> The answer was fine, just slower than allowed: a timeout that is too short turns slow successes into failures, which retries then repeat.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Choosing a timeout</div>
+    <p>Estimate the slowest acceptable call: time to first token plus <code>max_tokens</code> times the time per token (lesson 2.5), with margin. With streaming, a separate, shorter limit on the wait between chunks catches stalled streams early. The OpenAI SDK's default timeout is 10 minutes, far longer than most applications want.</p></div></div>
+</section>
+
+<section class="sec" id="backoff">
+  <h2><span class="n">3</span>Retrying with backoff and jitter</h2>
+  <p>A good retry waits before trying again, waits longer each time, and waits a <em>random</em> amount. Waiting gives the service time to recover; growing waits avoid hammering it; randomness matters because failures are shared: if a provider hiccups, thousands of clients fail in the same second, and if they all retry exactly 1 second later they cause a second spike. The server below fails half of all requests with 503.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">backoff.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> random
+<span class="tk-k">import</span> time
+
+<span class="tk-k">import</span> openai
+<span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+
+<span class="tk-k">import</span> server
+
+random.seed(<span class="tk-n">1</span>)                                       <span class="tk-c"># repeatable failures for this demo</span>
+server.start(fail_rate=<span class="tk-n">0.5</span>)                          <span class="tk-c"># the server now fails half of all requests with 503</span>
+client = OpenAI(base_url=<span class="tk-s">"http://127.0.0.1:8000/v1"</span>, api_key=<span class="tk-s">"sk-local-test"</span>, max_retries=<span class="tk-n">0</span>)
+RETRYABLE = (openai.RateLimitError, openai.InternalServerError, openai.APIConnectionError, openai.APITimeoutError)
+
+
+<span class="tk-k">def</span> <span class="tk-f">wait_limit</span>(attempt, base=<span class="tk-n">0.05</span>, cap=<span class="tk-n">2.0</span>):
+    <span class="tk-s">"""Exponential backoff: the longest wait doubles after every failed attempt, up to a cap."""</span>
+    <span class="tk-k">return</span> <span class="tk-f">min</span>(cap, base * <span class="tk-n">2</span> ** attempt)
+
+
+<span class="tk-k">def</span> <span class="tk-f">call_with_retries</span>(max_attempts=<span class="tk-n">5</span>, **request):
+    <span class="tk-k">for</span> attempt <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">1</span>, max_attempts + <span class="tk-n">1</span>):
+        <span class="tk-k">try</span>:
+            <span class="tk-k">return</span> client.chat.completions.create(**request), attempt
+        <span class="tk-k">except</span> RETRYABLE <span class="tk-k">as</span> e:
+            <span class="tk-k">if</span> attempt == max_attempts:
+                <span class="tk-k">raise</span>                                <span class="tk-c"># out of attempts: let the caller decide</span>
+            wait = random.uniform(<span class="tk-n">0</span>, wait_limit(attempt))    <span class="tk-c"># "full jitter": a random wait below the limit</span>
+            retry_after = getattr(e, <span class="tk-s">"response"</span>, <span class="tk-k">None</span>) <span class="tk-k">and</span> e.response.headers.get(<span class="tk-s">"retry-after"</span>)
+            <span class="tk-k">if</span> retry_after:
+                wait = <span class="tk-f">max</span>(wait, <span class="tk-f">float</span>(retry_after))  <span class="tk-c"># the server knows best</span>
+            time.sleep(wait)
+
+
+<span class="tk-f">print</span>(<span class="tk-s">"upper limit of the wait before each retry:"</span>, [wait_limit(i) <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">1</span>, <span class="tk-n">6</span>)], <span class="tk-s">"seconds"</span>)
+request = <span class="tk-f">dict</span>(model=<span class="tk-s">"tiny-1"</span>, messages=[{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"the cat"</span>}], max_tokens=<span class="tk-n">3</span>, temperature=<span class="tk-n">0</span>)
+<span class="tk-k">for</span> label, attempts <span class="tk-k">in</span> [(<span class="tk-s">"no retries"</span>, <span class="tk-n">1</span>), (<span class="tk-s">"up to 5 attempts"</span>, <span class="tk-n">5</span>)]:
+    ok, used, t0 = <span class="tk-n">0</span>, [], time.perf_counter()
+    <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">40</span>):
+        <span class="tk-k">try</span>:
+            _, n = call_with_retries(max_attempts=attempts, **request)
+            ok += <span class="tk-n">1</span>
+            used.append(n)
+        <span class="tk-k">except</span> openai.APIStatusError:
+            <span class="tk-k">pass</span>
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{label:<span class="tk-s">17s</span>}<span class="tk-s">: </span>{ok}<span class="tk-s">/40 succeeded, </span>{<span class="tk-f">sum</span>(used) + (<span class="tk-n">40</span> - ok) * attempts}<span class="tk-s"> requests sent, </span>{time.perf_counter() - t0:<span class="tk-s">.1f</span>}<span class="tk-s">s</span><span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>upper limit of the wait before each retry: [0.1, 0.2, 0.4, 0.8, 1.6] seconds
+no retries       : 14/40 succeeded, 40 requests sent, 2.8s
+up to 5 attempts : 40/40 succeeded, 58 requests sent, 8.4s</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 208" role="img" aria-label="Bars of maximum wait doubling from 0.1 to 1.6 seconds with a random actual wait inside each">
+      <text x="0" y="14" class="h">Longest wait before each retry (backoff.py), and one random wait inside it</text>
+      <text x="0" y="47" class="v" style="font-size:11.5px">retry 1</text>
+      <rect x="80" y="32" width="27.5" height="20" rx="4" class="box"/>
+      <rect x="80" y="32" width="6.5" height="20" rx="4" class="box a"/>
+      <text x="113.5" y="47" style="font-size:11px">up to 0.1s</text>
+      <text x="0" y="77" class="v" style="font-size:11.5px">retry 2</text>
+      <rect x="80" y="62" width="55.0" height="20" rx="4" class="box"/>
+      <rect x="80" y="62" width="29.9" height="20" rx="4" class="box a"/>
+      <text x="141.0" y="77" style="font-size:11px">up to 0.2s</text>
+      <text x="0" y="107" class="v" style="font-size:11.5px">retry 3</text>
+      <rect x="80" y="92" width="110.0" height="20" rx="4" class="box"/>
+      <rect x="80" y="92" width="40.7" height="20" rx="4" class="box a"/>
+      <text x="196.0" y="107" style="font-size:11px">up to 0.4s</text>
+      <text x="0" y="137" class="v" style="font-size:11.5px">retry 4</text>
+      <rect x="80" y="122" width="220.0" height="20" rx="4" class="box"/>
+      <rect x="80" y="122" width="132.9" height="20" rx="4" class="box a"/>
+      <text x="306.0" y="137" style="font-size:11px">up to 0.8s</text>
+      <text x="0" y="167" class="v" style="font-size:11.5px">retry 5</text>
+      <rect x="80" y="152" width="440.0" height="20" rx="4" class="box"/>
+      <rect x="80" y="152" width="275.3" height="20" rx="4" class="box a"/>
+      <text x="526.0" y="167" style="font-size:11px">up to 1.6s</text>
+      <text x="0" y="196">Grey: the limit doubles each time. Blue: the actual wait is random below it ("jitter").</text>
+    </svg></div>
+    <figcaption>Exponential backoff with full jitter. Doubling gives an overloaded server room to recover; randomness stops thousands of clients that failed together from retrying together.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>server.start(fail_rate=0.5)</code></strong> switches on the stand-in's failure mode: each request has a 50% chance of a 503 before any work is done. <code>random.seed(1)</code> makes the sequence of failures the same every run.</li>
+    <li><strong><code>RETRYABLE</code></strong> is a tuple of the exception classes for transient errors: rate limit (429), server errors (5xx), connection errors and timeouts. Anything else is not caught and goes straight to the caller.</li>
+    <li><strong><code>wait_limit(attempt)</code></strong> returns <code>0.05 × 2<sup>attempt</sup></code> seconds, capped at 2: 0.1, 0.2, 0.4, 0.8, 1.6.</li>
+    <li><strong><code>random.uniform(0, wait_limit(attempt))</code></strong>: "full jitter", a random wait anywhere between zero and the limit.</li>
+    <li><strong><code>e.response.headers.get("retry-after")</code></strong>: if the server said how long to wait (429 responses often do), wait at least that long. <code>getattr(e, "response", None) and ...</code> handles exceptions without a response, such as connection errors.</li>
+    <li><strong><code>if attempt == max_attempts: raise</code></strong>: after the last attempt, the error is passed on unchanged; the retry function never hides a final failure.</li>
+    <li><strong>The final loop</strong> makes 40 calls with no retries and 40 with up to 5 attempts, counting successes, requests sent and time.</li>
+  </ul>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Bars of successes and requests sent with and without retries">
+      <text x="0" y="14" class="h">40 calls to a server that fails half of all requests</text>
+      <text x="0" y="50" class="v">no retries</text>
+      <rect x="140" y="34" width="133.0" height="20" rx="4" class="box g"/><text x="279.0" y="49" style="font-size:11px">14/40 succeeded</text>
+      <rect x="140" y="58" width="152.0" height="16" rx="4" class="box o"/><text x="298.0" y="71" style="font-size:11px">40 requests, 2.8s</text>
+      <text x="0" y="106" class="v">up to 5 attempts</text>
+      <rect x="140" y="90" width="380.0" height="20" rx="4" class="box g"/><text x="526.0" y="105" style="font-size:11px">40/40 succeeded</text>
+      <rect x="140" y="114" width="220.4" height="16" rx="4" class="box o"/><text x="366.4" y="127" style="font-size:11px">58 requests, 8.4s</text>
+    </svg></div>
+    <figcaption>From backoff.py. Retries turn a 50% failure rate into complete success at the price of more requests and more time; without them most users would see an error.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Without retries, 14 of 40 calls succeed.</strong> (Close to half, as expected from a 50% failure rate on a small sample.) Most users would see an error.</li>
+    <li><strong>With up to 5 attempts, all 40 succeed.</strong> With a 50% failure rate, the chance that all five attempts fail is 0.5<sup>5</sup> ≈ 3%, so occasional final failures are still possible and the code must still handle them.</li>
+    <li><strong>The cost is extra requests and time:</strong> 58 requests instead of 40, and several seconds of waiting. Retries do not make failures free; they move the cost from the user's error screen to latency.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">The SDK already does this</div>
+    <p>The OpenAI SDK retries transient errors twice by default with exponential backoff and jitter, honouring <code>Retry-After</code>; set it with <code>OpenAI(max_retries=...)</code>. Writing it yourself, as here, is worth doing once to understand it, and necessary when you call APIs without such an SDK. In production, the widely used <code>tenacity</code> library provides the same pattern as a decorator.</p></div></div>
+</section>
+
+<section class="sec" id="fallback">
+  <h2><span class="n">4</span>Fallbacks: when retrying is not enough</h2>
+  <p>If a provider is down for minutes, retries only delay the error. A <strong>fallback</strong> sends the request somewhere else: another region, another provider, or a different model. Here the primary address has no server at all:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">fallback.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> time
+
+<span class="tk-k">import</span> openai
+<span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+
+<span class="tk-k">import</span> server
+
+server.start()
+primary = OpenAI(base_url=<span class="tk-s">"http://127.0.0.1:8001/v1"</span>, api_key=<span class="tk-s">"sk-local-test"</span>, max_retries=<span class="tk-n">2</span>, timeout=<span class="tk-n">2</span>)   <span class="tk-c"># nothing runs here</span>
+backup = OpenAI(base_url=<span class="tk-s">"http://127.0.0.1:8000/v1"</span>, api_key=<span class="tk-s">"sk-local-test"</span>, max_retries=<span class="tk-n">2</span>, timeout=<span class="tk-n">10</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">answer</span>(messages):
+    <span class="tk-k">for</span> name, client <span class="tk-k">in</span> [(<span class="tk-s">"primary"</span>, primary), (<span class="tk-s">"backup"</span>, backup)]:
+        t0 = time.perf_counter()
+        <span class="tk-k">try</span>:
+            r = client.chat.completions.create(model=<span class="tk-s">"tiny-1"</span>, messages=messages, max_tokens=<span class="tk-n">5</span>, temperature=<span class="tk-n">0</span>)
+            <span class="tk-k">return</span> name, r.choices[<span class="tk-n">0</span>].message.content, time.perf_counter() - t0
+        <span class="tk-k">except</span> (openai.APIConnectionError, openai.APITimeoutError, openai.InternalServerError) <span class="tk-k">as</span> e:
+            <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name}<span class="tk-s"> failed after </span>{time.perf_counter() - t0:<span class="tk-s">.1f</span>}<span class="tk-s">s, SDK retries included: </span>{type(e).__name__}<span class="tk-s">"</span>)
+        <span class="tk-k">except</span> openai.BadRequestError:
+            <span class="tk-k">raise</span>                                    <span class="tk-c"># our request is wrong: another provider will not fix it</span>
+    <span class="tk-k">raise</span> RuntimeError(<span class="tk-s">"all providers failed"</span>)
+
+
+who, text, seconds = answer([{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"the cat"</span>}])
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">answered by </span>{who}<span class="tk-s"> in </span>{seconds:<span class="tk-s">.2f</span>}<span class="tk-s">s: </span>{text!r}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>primary failed after 7.4s, SDK retries included: APITimeoutError
+answered by backup in 0.19s: 'is very lazy'</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>Two clients</strong>: <code>primary</code> points at port 8001 (nothing there) with a 2-second timeout and the SDK's 2 retries; <code>backup</code> points at the working server.</li>
+    <li><strong><code>for name, client in [...]</code></strong> tries them in order and returns the first success with its name and time.</li>
+    <li><strong>Transient errors move on to the next client;</strong> <code>BadRequestError</code> is re-raised with <code>raise</code>, because a request that is wrong will be wrong everywhere.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The primary takes several seconds to fail</strong>: three attempts (one plus two SDK retries), each waiting for its 2-second timeout, plus backoff. A dead dependency is often slower to detect than a failing one.</li>
+    <li><strong>The backup answers in a fraction of a second.</strong> The user gets an answer, late but not an error.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Fallbacks between different models change behaviour: prompts tuned for one model may work worse on another, and structured-output support differs. Test the fallback path with your evaluation set (lesson 3.2) like the main one. For very high traffic, add a <strong>circuit breaker</strong>: after many failures in a row, skip the primary for a while instead of paying its timeouts on every request. And make retried actions <strong>idempotent</strong>: a tool call that sends an email (lesson 3.5) must not send it twice because the confirmation was lost and the request repeated.</p></div></div>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Which of these should be retried: 400, 401, 429, 503, a timeout?</span><span class="chev"></span></summary>
+    <div class="ans"><p>429, 503 and the timeout: they are transient. 400 and 401 will fail the same way every time; fix the request or the key.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why add random jitter instead of waiting exactly 1, 2, 4 seconds?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Many clients fail at the same moment during an incident. Fixed delays make them all retry at the same moments, creating new spikes; random delays spread the retries out and let the service recover.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Your timeout is 5 seconds and some valid answers take 8. What do you observe, and what is the fix?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Long answers fail with timeouts and are retried, wasting time and tokens, and eventually fail anyway. Set the timeout from the longest acceptable answer (time to first token + max_tokens × time per token, with margin), or stream with a gap timeout.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">A tool call that charges a customer timed out. Should the agent simply retry it?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Not blindly. The charge may have succeeded even though the response was lost. Make the operation idempotent (for example with a unique request id the payment system de-duplicates), or check the status before retrying.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q5</span><span class="q">Interview question: "How do you make an LLM feature resilient to provider outages?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Timeouts sized to the task; retries only for transient errors with exponential backoff, jitter and Retry-After; a bounded number of attempts; a fallback provider or model, tested with the same evaluation set; a circuit breaker under high load; idempotent side effects; and monitoring of error rates and latency per provider.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Reliable calls come from handling failure deliberately: wait a bounded time, retry what is transient, and have somewhere else to go.</p>
+  <ul>
+    <li>Retry 429, 5xx, connection errors and timeouts; never 400, 401, 403 or 404.</li>
+    <li>Set timeouts from the longest acceptable answer; the SDK default is far too long for most uses.</li>
+    <li>Exponential backoff with full jitter, honouring Retry-After, with a maximum number of attempts.</li>
+    <li>Retries trade errors for latency and extra requests; they cannot fix an outage.</li>
+    <li>Fallbacks need their own testing; side effects must be idempotent before they are retried.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>model selection</strong>. Choosing between models with measurements of quality, cost and speed instead of reputation.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

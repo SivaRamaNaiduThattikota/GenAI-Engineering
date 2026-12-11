@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3.3 · Structured output</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l3-3" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 3 · Working with models</span></div>
+  <h1>3.3 Structured output</h1>
+  <p>A person can read any answer. Code cannot: if your program files a support ticket from the model's reply, it needs exact fields with exact types, every time. This lesson goes from the fragile approach (asking for JSON and hoping) to the reliable one: a schema written as a Pydantic class, sent to the API so decoding is constrained, and validated again in your code, with a repair loop for the cases that still fail.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 3</span><span class="chip">4 real runs</span><span class="chip">Python + Pydantic</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="why">
+  <h2><span class="n">1</span>Why "please reply in JSON" is not enough</h2>
+  <p>The model writes text token by token (lesson 2.5). Nothing forces that text to be valid JSON unless you add something that does. Here are replies that models really produce when the format is only requested in words:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">parse_text.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> json
+<span class="tk-k">import</span> re
+
+replies = {  <span class="tk-c"># things models really send back when only asked in words for "JSON"</span>
+    <span class="tk-s">"clean"</span>: <span class="tk-s">'{"category": "billing", "priority": 2}'</span>,
+    <span class="tk-s">"with prose"</span>: <span class="tk-s">'Sure! Here is the JSON:\n```json\n{"category": "billing", "priority": 2}\n```\nLet me know if you need more.'</span>,
+    <span class="tk-s">"single quotes"</span>: <span class="tk-s">"{'category': 'billing', 'priority': 2}"</span>,
+    <span class="tk-s">"trailing comma"</span>: <span class="tk-s">'{"category": "billing", "priority": 2,}'</span>,
+    <span class="tk-s">"cut off"</span>: <span class="tk-s">'{"category": "billing", "prio'</span>,
+}
+
+
+<span class="tk-k">def</span> <span class="tk-f">extract_json</span>(text):
+    <span class="tk-s">"""Take the first {...} block out of the text, then parse it."""</span>
+    match = re.search(<span class="tk-s">r"\{.*\}"</span>, text, re.S)        <span class="tk-c"># re.S lets . match newlines too</span>
+    <span class="tk-k">if</span> <span class="tk-k">not</span> match:
+        <span class="tk-k">raise</span> ValueError(<span class="tk-s">"no JSON object found"</span>)
+    <span class="tk-k">return</span> json.loads(match.group(<span class="tk-n">0</span>))
+
+
+<span class="tk-k">for</span> name, text <span class="tk-k">in</span> replies.items():
+    <span class="tk-k">try</span>:
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name:<span class="tk-s">15s</span>}<span class="tk-s"> ok    </span>{extract_json(text)}<span class="tk-s">"</span>)
+    <span class="tk-k">except</span> (ValueError, json.JSONDecodeError) <span class="tk-k">as</span> e:
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name:<span class="tk-s">15s</span>}<span class="tk-s"> FAIL  </span>{type(e).__name__}<span class="tk-s">: </span>{e}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>clean           ok    {'category': 'billing', 'priority': 2}
+with prose      ok    {'category': 'billing', 'priority': 2}
+single quotes   FAIL  JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+trailing comma  FAIL  JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 39 (char 38)
+cut off         FAIL  ValueError: no JSON object found</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>replies</code></strong> is a dictionary of five sample replies, named by what is wrong with them.</li>
+    <li><strong><code>re.search(r"\{.*\}", text, re.S)</code></strong> looks for the first <code>{</code> and the last <code>}</code> with anything between. <code>re.S</code> lets <code>.</code> match line breaks too, so JSON spread over lines is found. <code>match.group(0)</code> is the matched text.</li>
+    <li><strong><code>json.loads(...)</code></strong> parses it (lesson 3.1).</li>
+    <li><strong><code>except (ValueError, json.JSONDecodeError) as e</code></strong> catches either failure and prints its type and message instead of stopping the loop.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Clean JSON and JSON wrapped in friendly prose both work</strong> once the <code>{...}</code> block is cut out. That extraction step is why most early LLM code was full of regular expressions.</li>
+    <li><strong>Single quotes and a trailing comma fail.</strong> Both are fine in Python and common in model output, but not valid JSON.</li>
+    <li><strong>A cut-off reply fails completely</strong>: there is no closing brace. This is what <code>finish_reason == "length"</code> (lesson 2.5) does to JSON.</li>
+    <li><strong>Even the two successes are unchecked.</strong> Nothing confirmed that <code>category</code> is one of your categories or that <code>priority</code> is a sensible number.</li>
+  </ul>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 208" role="img" aria-label="Four rising steps from asking in words to JSON mode, schema-constrained output and validation">
+      <text x="0" y="14" class="h">How sure you can be of the format</text>
+      <rect x="0" y="28" width="260" height="36" rx="8" class="box r"/><text x="14" y="43" class="w" style="font-size:12.5px">1. ask for JSON in the prompt</text><text x="14" y="58" class="w" style="font-size:10.5px">often works; prose, quotes, commas and cut-offs break it</text>
+      <rect x="0" y="72" width="320" height="36" rx="8" class="box o"/><text x="14" y="87" class="w" style="font-size:12.5px">2. JSON mode</text><text x="14" y="102" class="w" style="font-size:10.5px">always valid JSON, but any fields and any values</text>
+      <rect x="0" y="116" width="380" height="36" rx="8" class="box g"/><text x="14" y="131" class="w" style="font-size:12.5px">3. schema-constrained output</text><text x="14" y="146" class="w" style="font-size:10.5px">exact fields, types and choices (lesson 2.8 masking)</text>
+      <rect x="0" y="160" width="440" height="36" rx="8" class="box a"/><text x="14" y="175" class="w" style="font-size:12.5px">4. + validation in your code</text><text x="14" y="190" class="w" style="font-size:10.5px">checks what a schema cannot: ranges, lengths, cross-field rules</text>
+    </svg></div>
+    <figcaption>Each step removes a way for structured output to fail. Production systems use step 3 where the provider supports it, and always step 4.</figcaption>
+  </figure>
+</section>
+
+<section class="sec" id="pydantic">
+  <h2><span class="n">2</span>Describing the shape with Pydantic</h2>
+  <p><strong>Pydantic</strong> is the standard Python library for describing data shapes and checking data against them (install with <code>pip install pydantic</code>; FastAPI and the OpenAI SDK use it internally). You write a class whose attributes have types; Pydantic turns incoming data into an instance of that class or explains exactly why it cannot.</p>
+  <p>Save this as <code>schema_models.py</code>; the repair example in section 4 imports <code>Ticket</code> from it.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">schema_models.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> json
+<span class="tk-k">from</span> typing <span class="tk-k">import</span> Literal
+
+<span class="tk-k">from</span> pydantic <span class="tk-k">import</span> BaseModel, Field, ValidationError
+
+
+<span class="tk-k">class</span> <span class="tk-f">Ticket</span>(BaseModel):
+    <span class="tk-s">"""What our support system needs from every customer message."""</span>
+    category: Literal[<span class="tk-s">"billing"</span>, <span class="tk-s">"outage"</span>, <span class="tk-s">"how-to"</span>, <span class="tk-s">"other"</span>]
+    priority: int = Field(ge=<span class="tk-n">1</span>, le=<span class="tk-n">5</span>, description=<span class="tk-s">"1 = low, 5 = urgent"</span>)
+    summary: str = Field(max_length=<span class="tk-n">120</span>)
+    needs_human: bool
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    good = <span class="tk-s">'{"category": "outage", "priority": 5, "summary": "Dashboard down since 9am", "needs_human": true}'</span>
+    t = Ticket.model_validate_json(good)            <span class="tk-c"># parse and check in one step</span>
+    <span class="tk-f">print</span>(<span class="tk-s">"valid:"</span>, t)
+    <span class="tk-f">print</span>(<span class="tk-s">"typed fields:"</span>, t.priority + <span class="tk-n">1</span>, t.needs_human <span class="tk-k">is</span> <span class="tk-k">True</span>)
+
+    bad = <span class="tk-s">'{"category": "refund", "priority": "high", "needs_human": "maybe"}'</span>
+    <span class="tk-k">try</span>:
+        Ticket.model_validate_json(bad)
+    <span class="tk-k">except</span> ValidationError <span class="tk-k">as</span> e:
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">invalid: </span>{e.error_count()}<span class="tk-s"> problems</span><span class="tk-s">"</span>)
+        <span class="tk-k">for</span> err <span class="tk-k">in</span> e.errors():
+            <span class="tk-f">print</span>(<span class="tk-s">"  "</span>, <span class="tk-s">"."</span>.join(<span class="tk-f">map</span>(str, err[<span class="tk-s">"loc"</span>])), <span class="tk-s">"-&gt;"</span>, err[<span class="tk-s">"msg"</span>])
+
+    <span class="tk-f">print</span>(<span class="tk-s">"JSON schema sent to the API:"</span>)
+    <span class="tk-f">print</span>(json.dumps(Ticket.model_json_schema(), indent=<span class="tk-n">1</span>))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>valid: category='outage' priority=5 summary='Dashboard down since 9am' needs_human=True
+typed fields: 6 True
+invalid: 4 problems
+   category -&gt; Input should be 'billing', 'outage', 'how-to' or 'other'
+   priority -&gt; Input should be a valid integer, unable to parse string as an integer
+   summary -&gt; Field required
+   needs_human -&gt; Input should be a valid boolean, unable to interpret input
+JSON schema sent to the API:
+{
+ "description": "What our support system needs from every customer message.",
+ "properties": {
+  "category": {
+   "enum": [
+    "billing",
+    "outage",
+    "how-to",
+    "other"
+   ],
+   "title": "Category",
+   "type": "string"
+  },
+  "priority": {
+   "description": "1 = low, 5 = urgent",
+   "maximum": 5,
+   "minimum": 1,
+   "title": "Priority",
+   "type": "integer"
+  },
+  "summary": {
+   "maxLength": 120,
+   "title": "Summary",
+   "type": "string"
+  },
+  "needs_human": {
+   "title": "Needs Human",
+   "type": "boolean"
+  }
+ },
+ "required": [
+  "category",
+  "priority",
+  "summary",
+  "needs_human"
+ ],
+ "title": "Ticket",
+ "type": "object"
+}</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>class Ticket(BaseModel)</code></strong>: a data class. Each line <code>name: type</code> declares a required field with its type.</li>
+    <li><strong><code>Literal["billing", "outage", "how-to", "other"]</code></strong>: the value must be exactly one of these strings, like an enum or a SQL <code>CHECK (category IN (...))</code> constraint.</li>
+    <li><strong><code>Field(ge=1, le=5, description=...)</code></strong>: extra rules. <code>ge</code> and <code>le</code> mean "greater than or equal" and "less than or equal"; <code>max_length</code> limits a string. The description travels into the schema, so the model sees it too.</li>
+    <li><strong><code>Ticket.model_validate_json(good)</code></strong>: parses JSON text and checks every rule in one step, returning a <code>Ticket</code> object.</li>
+    <li><strong><code>except ValidationError as e</code></strong>: on failure Pydantic raises this exception; <code>e.errors()</code> is a list with the location (<code>loc</code>) and message (<code>msg</code>) of every problem.</li>
+    <li><strong><code>Ticket.model_json_schema()</code></strong>: generates a <strong>JSON Schema</strong>, the standard JSON format for describing JSON shapes, from the class. This is what you send to the API.</li>
+    <li><strong><code>if __name__ == "__main__":</code></strong>: the demo below this line runs only when the file is run directly, not when another file imports <code>Ticket</code>.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Valid data becomes a typed object.</strong> <code>t.priority + 1</code> is 6 (an integer, not the string "5") and <code>needs_human</code> is a real <code>True</code>. Your code works with Python values, not text.</li>
+    <li><strong>Invalid data gives four precise problems at once:</strong> "refund" is not an allowed category, "high" is not an integer, <code>summary</code> is missing, "maybe" is not a boolean. Each message names the field, which is what makes automatic repair possible (section 4).</li>
+    <li><strong>The JSON Schema mirrors the class:</strong> <code>enum</code> for the Literal, <code>minimum</code>/<code>maximum</code>, <code>maxLength</code>, the description, and the <code>required</code> list. You never write it by hand.</li>
+  </ul>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>A Pydantic model is the table definition with its constraints: column names, data types, NOT NULL, CHECK lists and ranges. Validation is what the database does on INSERT: a row that breaks a constraint is rejected with an error naming the column, instead of quietly becoming bad data in a report.</p></div></div>
+</section>
+
+<section class="sec" id="constrained">
+  <h2><span class="n">3</span>Asking the API to follow the schema</h2>
+  <p>Many APIs accept the schema in the request, as <code>response_format</code> with type <code>json_schema</code>, and then use <strong>constrained decoding</strong> (lesson 2.8): at each step, tokens that would break the schema are masked out, so the reply always parses and has the right fields and choices. ("JSON mode", the older <code>{"type": "json_object"}</code>, only guarantees valid JSON of any shape.) The stand-in server implements this for choice fields, which is all its tiny vocabulary allows:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">schema_call.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">from</span> typing <span class="tk-k">import</span> Literal
+
+<span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+<span class="tk-k">from</span> pydantic <span class="tk-k">import</span> BaseModel
+
+<span class="tk-k">import</span> server
+
+server.start()
+client = OpenAI(base_url=<span class="tk-s">"http://127.0.0.1:8000/v1"</span>, api_key=<span class="tk-s">"sk-local-test"</span>, max_retries=<span class="tk-n">0</span>)
+
+
+<span class="tk-k">class</span> <span class="tk-f">Order</span>(BaseModel):                             <span class="tk-c"># the stand-in model only handles choice fields</span>
+    pet: Literal[<span class="tk-s">"cat"</span>, <span class="tk-s">"dog"</span>]
+    drink: Literal[<span class="tk-s">"tea"</span>, <span class="tk-s">"coffee"</span>, <span class="tk-s">"milk"</span>, <span class="tk-s">"water"</span>]
+
+
+<span class="tk-c"># 1. by hand: send the schema in response_format, then validate the reply ourselves</span>
+r = client.chat.completions.create(
+    model=<span class="tk-s">"tiny-1"</span>,
+    messages=[{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"Which pet and which drink?"</span>}],
+    response_format={<span class="tk-s">"type"</span>: <span class="tk-s">"json_schema"</span>,
+                     <span class="tk-s">"json_schema"</span>: {<span class="tk-s">"name"</span>: <span class="tk-s">"order"</span>, <span class="tk-s">"strict"</span>: <span class="tk-k">True</span>, <span class="tk-s">"schema"</span>: Order.model_json_schema()}},
+)
+text = r.choices[<span class="tk-n">0</span>].message.content
+<span class="tk-f">print</span>(<span class="tk-s">"raw reply:"</span>, text)
+<span class="tk-f">print</span>(<span class="tk-s">"validated:"</span>, Order.model_validate_json(text))
+
+<span class="tk-c"># 2. with the SDK helper: it builds the schema from the class and validates for you</span>
+r = client.chat.completions.parse(
+    model=<span class="tk-s">"tiny-1"</span>,
+    messages=[{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"Which pet and which drink?"</span>}],
+    response_format=Order,
+)
+order = r.choices[<span class="tk-n">0</span>].message.parsed
+<span class="tk-f">print</span>(<span class="tk-s">"parsed:"</span>, type(order).__name__, order.pet, order.drink)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>raw reply: {"pet": "dog", "drink": "tea"}
+validated: pet='dog' drink='tea'
+parsed: Order dog tea</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>class Order(BaseModel)</code></strong> has two choice fields whose options are words the tiny model knows.</li>
+    <li><strong><code>response_format={"type": "json_schema", "json_schema": {...}}</code></strong>: the schema goes in the request with a <code>name</code> and <code>"strict": True</code>, which asks the provider to enforce it exactly.</li>
+    <li><strong><code>Order.model_validate_json(text)</code></strong> checks the reply anyway. The schema guarantee comes from someone else's server; your validation is your own guarantee.</li>
+    <li><strong><code>client.chat.completions.parse(..., response_format=Order)</code></strong>: the SDK helper does all of it: builds the schema from the class, sends it, and validates the reply into <code>message.parsed</code>, an <code>Order</code> object.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The raw reply is exact JSON with exactly the two fields</strong>, and each value is one of the allowed options. Under the hood the server masked every other word, as in lesson 2.8.</li>
+    <li><strong>"dog" and "tea" are the model's choices</strong> among the allowed words: the most likely option after "pet" and "drink" in its training sentences. Constraints fix the form, the model still picks the content.</li>
+    <li><strong><code>parse</code> returns an <code>Order</code> object directly</strong>, so <code>order.pet</code> is ready to use.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Limits of schema enforcement</div>
+    <p>Providers support a subset of JSON Schema in strict mode (for example, every field required and no unknown fields), so some Pydantic rules are checked only by your own validation. And a schema cannot check meaning: a valid <code>priority</code> of 1 for "our whole site is down" is well-formed and wrong. Add an explicit way out (an <code>"other"</code> choice, a nullable field, or a <code>"not_found"</code> flag) so the model is never forced to invent a value.</p></div></div>
+</section>
+
+<section class="sec" id="repair">
+  <h2><span class="n">4</span>When validation fails: repair and retry</h2>
+  <p>With models or providers that cannot constrain output, or for rules a schema cannot express, validation will sometimes fail. The standard response is to show the model its own answer and the exact errors, and ask again. To make the run repeatable without a real model, <code>call_model</code> here is a stand-in that answers wrongly once and correctly after feedback:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">repair.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">from</span> pydantic <span class="tk-k">import</span> ValidationError
+
+<span class="tk-k">from</span> schema_models <span class="tk-k">import</span> Ticket
+
+<span class="tk-c"># a stand-in for a model asked for JSON in words only: wrong on the first try, right after feedback</span>
+answers = <span class="tk-f">iter</span>([
+    <span class="tk-s">'{"category": "Billing", "priority": 7, "summary": "Charged twice", "needs_human": false}'</span>,
+    <span class="tk-s">'{"category": "billing", "priority": 5, "summary": "Charged twice", "needs_human": false}'</span>,
+])
+
+
+<span class="tk-k">def</span> <span class="tk-f">call_model</span>(messages):
+    <span class="tk-k">return</span> <span class="tk-f">next</span>(answers)
+
+
+<span class="tk-k">def</span> <span class="tk-f">get_ticket</span>(message, max_attempts=<span class="tk-n">3</span>):
+    messages = [{<span class="tk-s">"role"</span>: <span class="tk-s">"system"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"Reply with JSON matching the Ticket schema."</span>},
+                {<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: message}]
+    <span class="tk-k">for</span> attempt <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">1</span>, max_attempts + <span class="tk-n">1</span>):
+        reply = call_model(messages)
+        <span class="tk-k">try</span>:
+            <span class="tk-k">return</span> Ticket.model_validate_json(reply), attempt
+        <span class="tk-k">except</span> ValidationError <span class="tk-k">as</span> e:
+            problems = <span class="tk-s">"; "</span>.join(<span class="tk-s">f"</span>{<span class="tk-s">'.'</span>.join(<span class="tk-f">map</span>(str, x[<span class="tk-s">'loc'</span>]))}<span class="tk-s">: </span>{x[<span class="tk-s">'msg'</span>]}<span class="tk-s">"</span> <span class="tk-k">for</span> x <span class="tk-k">in</span> e.errors())
+            <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">attempt </span>{attempt}<span class="tk-s"> rejected: </span>{problems}<span class="tk-s">"</span>)
+            messages += [{<span class="tk-s">"role"</span>: <span class="tk-s">"assistant"</span>, <span class="tk-s">"content"</span>: reply},                 <span class="tk-c"># show the model its answer</span>
+                         {<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">f"</span><span class="tk-s">That JSON is invalid (</span>{problems}<span class="tk-s">). Send corrected JSON only.</span><span class="tk-s">"</span>}]
+    <span class="tk-k">raise</span> RuntimeError(<span class="tk-s">f"</span><span class="tk-s">no valid ticket after </span>{max_attempts}<span class="tk-s"> attempts</span><span class="tk-s">"</span>)
+
+
+ticket, attempts = get_ticket(<span class="tk-s">"I was charged twice!!"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">accepted on attempt </span>{attempts}<span class="tk-s">: </span>{ticket}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>attempt 1 rejected: category: Input should be 'billing', 'outage', 'how-to' or 'other'; priority: Input should be less than or equal to 5
+accepted on attempt 2: category='billing' priority=5 summary='Charged twice' needs_human=False</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 194" role="img" aria-label="Flow: reply, parse and validate, if valid return a typed object, otherwise send errors back and retry">
+      <defs><marker id="a33b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="40" width="110" height="46" rx="9" class="box "/><text x="55.0" y="59.5" class="mid v">model reply</text><text x="55.0" y="74.5" class="mid v">(text)</text>
+      <path d="M112 63 L 140 63" class="arr " marker-end="url(#a33b)"/>
+      <rect x="142" y="40" width="120" height="46" rx="9" class="box a"/><text x="202.0" y="59.5" class="mid w">parse + validate</text><text x="202.0" y="74.5" class="mid w">Pydantic</text>
+      <path d="M264 63 L 292 63" class="arr " marker-end="url(#a33b)"/>
+      <rect x="294" y="40" width="110" height="46" rx="9" class="box b"/><text x="349.0" y="67.0" class="mid w">valid?</text>
+      <path d="M406 63 L 434 63" class="arr " marker-end="url(#a33b)"/>
+      <rect x="436" y="40" width="204" height="46" rx="9" class="box g"/><text x="538.0" y="59.5" class="mid w">yes: a typed Python object</text><text x="538.0" y="74.5" class="mid w">your code can trust</text>
+      <path d="M349 88 C 349 140, 60 140, 55 92" class="arr " marker-end="url(#a33b)"/>
+      <text x="200" y="128" class="v" style="text-anchor:middle;font-size:11.5px">no: send the errors back and ask again (max 2–3 times)</text>
+      <text x="0" y="166">After the last attempt: raise an error, use a fallback, or send it to a person.</text>
+      <text x="0" y="182">Never pass on unvalidated data.</text>
+    </svg></div>
+    <figcaption>The validate-and-repair loop from repair.py. The validation errors are precise enough that the model can usually fix its answer on the second try.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>answers = iter([...])</code></strong> and <code>next(answers)</code>: an iterator hands out the two prepared answers one at a time, imitating two model calls. In a real program <code>call_model</code> would be <code>client.chat.completions.create(...)</code>.</li>
+    <li><strong><code>for attempt in range(1, max_attempts + 1)</code></strong>: at most three tries.</li>
+    <li><strong><code>return Ticket.model_validate_json(reply), attempt</code></strong>: on success, return the ticket and the attempt number immediately.</li>
+    <li><strong>On <code>ValidationError</code></strong>: build one line listing every problem, then add two messages to the conversation: the model's own invalid answer (as the assistant) and a user message quoting the errors. The next call sees both.</li>
+    <li><strong><code>raise RuntimeError(...)</code></strong> after the last attempt, so a caller can never mistake a failure for a result.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Attempt 1 is rejected for two reasons</strong>: "Billing" (capital B) is not an allowed category, and priority 7 is above 5. Both messages come straight from Pydantic.</li>
+    <li><strong>Attempt 2 is accepted</strong> with "billing" and priority 5. With real models, precise error messages like these fix most failures in one retry.</li>
+    <li><strong>The loop is bounded.</strong> Each retry costs a full call; two or three attempts is the usual limit, after which the case goes to a fallback or a person.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Use this order: a Pydantic model as the single definition of the shape; schema-constrained output where the provider supports it; validation of every reply in your code; a bounded repair loop; and logging of every validation failure with the prompt version, so you can see which fields the model struggles with and improve the prompt or the schema.</p></div></div>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">What is the difference between JSON mode and schema-constrained output?</span><span class="chev"></span></summary>
+    <div class="ans"><p>JSON mode guarantees the reply parses as JSON, with any fields and values. A JSON schema with strict enforcement guarantees the exact fields, types and allowed values, by masking every token that would break the schema during decoding.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">The API enforces your schema. Why validate with Pydantic as well?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Strict modes support only part of JSON Schema, so some rules (ranges, lengths, patterns, cross-field rules) may not be enforced; providers and models change; cut-off replies can still occur; and validation gives you typed Python objects. It is cheap insurance.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Why does the repair message include the model's previous answer and the exact errors?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The model is stateless (lesson 1.3): without its previous answer it cannot fix it, and without the precise errors it can only guess what was wrong. Field-level messages ("priority: less than or equal to 5") make a correct second attempt likely.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">An extraction schema has a required field <code>invoice_number</code>. Some documents have none. What goes wrong, and how do you fix the schema?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A required field forces the model to produce a value, so it invents one. Make it nullable (<code>str | None</code>) and say in the description to use null when absent, or add a <code>found: bool</code> field. Give the model an honest way to say "not there".</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q5</span><span class="q">Interview question: "How do you get reliable JSON out of an LLM?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Define the shape once as a Pydantic model; send its JSON schema with strict structured output where supported (constrained decoding); keep max_tokens high enough and check finish_reason; validate every reply; on failure, retry with the errors a bounded number of times; then fall back or escalate; and log failures by field and prompt version.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Structured output is how model text becomes data your code can trust: define the shape, constrain the decoding, validate the result.</p>
+  <ul>
+    <li>Asking for JSON in words fails on prose, quotes, commas and cut-offs.</li>
+    <li>A Pydantic class is the single definition: types, choices, ranges, and a generated JSON Schema.</li>
+    <li>response_format with a strict json_schema makes the API mask invalid tokens; the SDK's parse helper returns typed objects.</li>
+    <li>Always validate anyway, and give the model a legitimate way to say a value is missing.</li>
+    <li>On validation failure, retry with the model's answer and the exact errors, a bounded number of times.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>streaming</strong>. Showing the answer while it is being written, from the raw bytes to the SDK.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

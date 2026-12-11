@@ -22,6 +22,15 @@ Live site: https://sivaramanaiduthattikota.github.io/GenAI-Engineering/
 - 2.7 Post-training
 - 2.8 Decoding
 - 2.9 Context limits
+- 3.1 Your first API call
+- 3.2 Prompting and context construction
+- 3.3 Structured output
+- 3.4 Streaming
+- 3.5 Tool calling
+- 3.6 Retries, timeouts and errors
+- 3.7 Model selection
+- 3.8 Local models
+- 3.9 Milestone: a reliable assistant
 
 ## Running locally
 

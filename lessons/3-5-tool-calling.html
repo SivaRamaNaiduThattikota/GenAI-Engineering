@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3.5 · Tool calling</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l3-5" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 3 · Working with models</span></div>
+  <h1>3.5 Tool calling</h1>
+  <p>A model only knows its training data and your prompt. It cannot look up today's weather, an order in your database or a value in a spreadsheet. Tool calling lets it ask your code to do that: you describe functions, the model replies with a request to call one, your code runs it and sends back the result. This lesson builds the whole loop in Python, with argument validation and a human approval step for actions that matter.</p>
+  <div class="chips"><span class="chip">~50 min</span><span class="chip">Stage 3</span><span class="chip">3 real runs</span><span class="chip">Python + Pydantic</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="idea">
+  <h2><span class="n">1</span>The model asks, your code acts</h2>
+  <p>Tool calling (also called function calling) sounds as if the model runs code. It never does. It is a structured-output feature (lesson 3.3) with a convention around it:</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 208" role="img" aria-label="Five-step loop: send question and tools, model asks for a call, code runs it, code sends result, model answers">
+      <defs><marker id="a35a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="20" width="150" height="46" rx="9" class="box o"/><text x="75.0" y="39.5" class="mid w">1. your code sends</text><text x="75.0" y="54.5" class="mid w">question + tool list</text>
+      <path d="M152 43 L 186 43" class="arr " marker-end="url(#a35a)"/>
+      <rect x="188" y="20" width="160" height="46" rx="9" class="box a"/><text x="268.0" y="39.5" class="mid w">2. model replies:</text><text x="268.0" y="54.5" class="mid w">"call get_weather(Paris)"</text>
+      <path d="M350 43 L 384 43" class="arr " marker-end="url(#a35a)"/>
+      <rect x="386" y="20" width="150" height="46" rx="9" class="box g"/><text x="461.0" y="39.5" class="mid w">3. your code runs</text><text x="461.0" y="54.5" class="mid w">get_weather("Paris")</text>
+      <path d="M461 68 L 461 100" class="arr " marker-end="url(#a35a)"/>
+      <rect x="386" y="102" width="150" height="46" rx="9" class="box o"/><text x="461.0" y="121.5" class="mid w">4. your code sends</text><text x="461.0" y="136.5" class="mid w">the result back</text>
+      <path d="M384 125 L 350 125" class="arr " marker-end="url(#a35a)"/>
+      <rect x="188" y="102" width="160" height="46" rx="9" class="box a"/><text x="268.0" y="121.5" class="mid w">5. model replies with</text><text x="268.0" y="136.5" class="mid w">the final answer</text>
+      <text x="0" y="180" class="v">The model never runs anything. It only asks; your code decides whether and how to run it.</text>
+      <text x="0" y="198">Steps 2 to 4 can repeat when one answer needs several tools.</text>
+    </svg></div>
+    <figcaption>One question with one tool call is two API calls. The model's request (step 2) and the tool result (step 4) both go into the message history.</figcaption>
+  </figure>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">You describe the tools</div>
+    <p>With the request you send a list of tools: a name, a description in plain words and a JSON schema of the arguments. They become part of the prompt (and cost tokens, lesson 2.9).</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">The model chooses</div>
+    <p>If a tool would help, the model's reply contains a <strong>tool call</strong>: the tool name and the arguments as JSON, with <code>finish_reason</code> set to <code>tool_calls</code> instead of an answer. Models are post-trained (lesson 2.7) to decide when a tool is needed and to fill in arguments from the conversation.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Your code executes and reports back</div>
+    <p>You check the arguments, run the function, and send the result back as a message with role <code>tool</code>. The model then writes the answer using the result, or asks for another tool.</p></div></div>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Tool calling</strong> is an API feature in which the model, instead of answering, returns a structured request to call one of the functions you described, with arguments. The application executes it and returns the result in the conversation. The application stays in control of what actually runs.</p></div></div>
+  <p>The stand-in server imitates the model's choice with a simple rule (<code>choose_tool</code> in <code>server.py</code>): it picks the tool whose name shares a word with the message, and takes the word after "in", "for", "of" or "number" as the argument. A real model decides from your descriptions and the whole conversation, far more flexibly; everything on your side of the loop is the same.</p>
+</section>
+
+<section class="sec" id="define">
+  <h2><span class="n">2</span>Describing tools</h2>
+  <p>Each tool is a Python function plus a description of its arguments. Pydantic (lesson 3.3) gives the schema and the validation from one class. Save this as <code>tools_def.py</code>:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">tools_def.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> json
+
+<span class="tk-k">from</span> pydantic <span class="tk-k">import</span> BaseModel, Field, ValidationError
+
+
+<span class="tk-k">class</span> <span class="tk-f">WeatherArgs</span>(BaseModel):
+    city: str = Field(description=<span class="tk-s">"City name, for example Paris"</span>)
+
+
+<span class="tk-k">class</span> <span class="tk-f">OrderArgs</span>(BaseModel):
+    order_id: str = Field(pattern=<span class="tk-s">r"^\d{5}$"</span>, description=<span class="tk-s">"The 5-digit order number"</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">get_weather</span>(city):                               <span class="tk-c"># the real functions: here with fixed data</span>
+    <span class="tk-k">return</span> {<span class="tk-s">"Paris"</span>: <span class="tk-s">"12°C and cloudy"</span>, <span class="tk-s">"Hyderabad"</span>: <span class="tk-s">"31°C and sunny"</span>}.get(city, <span class="tk-s">"no data for that city"</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">get_order_status</span>(order_id):
+    <span class="tk-k">return</span> {<span class="tk-s">"98765"</span>: <span class="tk-s">"shipped on 9 December, arriving 12 December"</span>}.get(order_id, <span class="tk-s">"order not found"</span>)
+
+
+TOOLS = {  <span class="tk-c"># name -&gt; (function, argument model, description)</span>
+    <span class="tk-s">"get_weather"</span>: (get_weather, WeatherArgs, <span class="tk-s">"Current weather for a city."</span>),
+    <span class="tk-s">"get_order_status"</span>: (get_order_status, OrderArgs, <span class="tk-s">"Delivery status of one of the customer's orders."</span>),
+}
+
+
+<span class="tk-k">def</span> <span class="tk-f">tool_schemas</span>():
+    <span class="tk-s">"""The list sent to the API: name, description and a JSON schema of the arguments, per tool."""</span>
+    <span class="tk-k">return</span> [{<span class="tk-s">"type"</span>: <span class="tk-s">"function"</span>, <span class="tk-s">"function"</span>: {<span class="tk-s">"name"</span>: name, <span class="tk-s">"description"</span>: desc, <span class="tk-s">"parameters"</span>: model.model_json_schema()}}
+            <span class="tk-k">for</span> name, (fn, model, desc) <span class="tk-k">in</span> TOOLS.items()]
+
+
+<span class="tk-k">def</span> <span class="tk-f">run_tool</span>(name, arguments_json):
+    <span class="tk-s">"""Check and run one tool call. Problems become text for the model, never a crash."""</span>
+    <span class="tk-k">if</span> name <span class="tk-k">not</span> <span class="tk-k">in</span> TOOLS:
+        <span class="tk-k">return</span> <span class="tk-s">f"</span><span class="tk-s">error: unknown tool </span>{name}<span class="tk-s">"</span>
+    fn, model, _ = TOOLS[name]
+    <span class="tk-k">try</span>:
+        args = model.model_validate_json(arguments_json)    <span class="tk-c"># the model's arguments are untrusted input</span>
+    <span class="tk-k">except</span> ValidationError <span class="tk-k">as</span> e:
+        <span class="tk-k">return</span> <span class="tk-s">f"</span><span class="tk-s">error: invalid arguments: </span>{e.errors()[<span class="tk-n">0</span>][<span class="tk-s">'msg'</span>]}<span class="tk-s">"</span>
+    <span class="tk-k">return</span> <span class="tk-f">str</span>(fn(**args.model_dump()))
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    <span class="tk-f">print</span>(json.dumps(tool_schemas()[<span class="tk-n">1</span>], indent=<span class="tk-n">1</span>))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>{
+ "type": "function",
+ "function": {
+  "name": "get_order_status",
+  "description": "Delivery status of one of the customer's orders.",
+  "parameters": {
+   "properties": {
+    "order_id": {
+     "description": "The 5-digit order number",
+     "pattern": "^\\d{5}$",
+     "title": "Order Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "order_id"
+   ],
+   "title": "OrderArgs",
+   "type": "object"
+  }
+ }
+}</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>WeatherArgs</code> and <code>OrderArgs</code></strong> describe each tool's arguments. <code>Field(pattern=r"^\d{5}$")</code> requires exactly five digits: <code>^</code> and <code>$</code> mean start and end, <code>\d{5}</code> five digits.</li>
+    <li><strong><code>get_weather</code> and <code>get_order_status</code></strong> are the real functions. Here they look up fixed dictionaries with <code>.get(key, default)</code>; in a real system they would call a weather service or query your database.</li>
+    <li><strong><code>TOOLS</code></strong> is the registry: tool name to (function, argument class, description). Keeping all three together means the model can only be offered, and can only call, what is listed here.</li>
+    <li><strong><code>tool_schemas()</code></strong> builds the list the API expects: <code>{"type": "function", "function": {name, description, parameters}}</code> per tool, with <code>parameters</code> generated by <code>model_json_schema()</code>.</li>
+    <li><strong><code>run_tool(name, arguments_json)</code></strong> refuses unknown names, validates the arguments with <code>model_validate_json</code>, and only then calls the function with <code>fn(**args.model_dump())</code>: <code>model_dump()</code> turns the validated object into a dictionary and <code>**</code> passes its items as keyword arguments. Every problem is returned as text, never raised, so the model can read it.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>This is exactly what the model reads</strong> about the tool: the name, the description and the schema with its own description and pattern. Clear names and descriptions are prompt engineering (lesson 3.2): they decide when the model uses a tool and how it fills it in.</li>
+  </ul>
+</section>
+
+<section class="sec" id="loop">
+  <h2><span class="n">3</span>The tool-call loop</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">tool_loop.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+
+<span class="tk-k">import</span> server
+<span class="tk-k">from</span> tools_def <span class="tk-k">import</span> run_tool, tool_schemas
+
+server.start()
+client = OpenAI(base_url=<span class="tk-s">"http://127.0.0.1:8000/v1"</span>, api_key=<span class="tk-s">"sk-local-test"</span>, max_retries=<span class="tk-n">0</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">ask</span>(question, max_rounds=<span class="tk-n">3</span>):
+    messages = [{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: question}]
+    <span class="tk-k">for</span> round_ <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">1</span>, max_rounds + <span class="tk-n">1</span>):
+        r = client.chat.completions.create(model=<span class="tk-s">"tiny-1"</span>, messages=messages, tools=tool_schemas(), temperature=<span class="tk-n">0</span>)
+        msg = r.choices[<span class="tk-n">0</span>].message
+        <span class="tk-k">if</span> r.choices[<span class="tk-n">0</span>].finish_reason != <span class="tk-s">"tool_calls"</span>:
+            <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  round </span>{round_}<span class="tk-s">: final answer -&gt; </span>{msg.content!r}<span class="tk-s">"</span>)
+            <span class="tk-k">return</span> msg.content
+        messages.append(msg.model_dump(exclude_none=<span class="tk-k">True</span>))  <span class="tk-c"># keep the model's request in the history</span>
+        <span class="tk-k">for</span> call <span class="tk-k">in</span> msg.tool_calls:
+            result = run_tool(call.function.name, call.function.arguments)
+            <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  round </span>{round_}<span class="tk-s">: model asks </span>{call.function.name}<span class="tk-s">(</span>{call.function.arguments}<span class="tk-s">) -&gt; </span>{result!r}<span class="tk-s">"</span>)
+            messages.append({<span class="tk-s">"role"</span>: <span class="tk-s">"tool"</span>, <span class="tk-s">"tool_call_id"</span>: call.id, <span class="tk-s">"content"</span>: result})
+    <span class="tk-k">raise</span> RuntimeError(<span class="tk-s">"too many tool rounds"</span>)
+
+
+<span class="tk-k">for</span> q <span class="tk-k">in</span> [<span class="tk-s">"What is the weather in Paris?"</span>, <span class="tk-s">"Where is my order number 98765?"</span>, <span class="tk-s">"Where is my order number 98X65?"</span>, <span class="tk-s">"Tell me about the cat"</span>]:
+    <span class="tk-f">print</span>(q)
+    ask(q)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>What is the weather in Paris?
+  round 1: model asks get_weather({"city": "Paris"}) -&gt; '12°C and cloudy'
+  round 2: final answer -&gt; 'According to the tool: 12°C and cloudy'
+Where is my order number 98765?
+  round 1: model asks get_order_status({"order_id": "98765"}) -&gt; 'shipped on 9 December, arriving 12 December'
+  round 2: final answer -&gt; 'According to the tool: shipped on 9 December, arriving 12 December'
+Where is my order number 98X65?
+  round 1: model asks get_order_status({"order_id": "98X65"}) -&gt; "error: invalid arguments: String should match pattern '^\\d{5}$'"
+  round 2: final answer -&gt; "According to the tool: error: invalid arguments: String should match pattern '^\\d{5}$'"
+Tell me about the cat
+  round 1: final answer -&gt; 'is very lazy'</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 206" role="img" aria-label="Four messages: user question, assistant tool call, tool result, assistant answer">
+      <text x="0" y="14" class="h">The conversation after one tool round</text>
+      <rect x="0" y="28" width="90" height="30" rx="7" class="box o"/><text x="45" y="47" class="w" style="text-anchor:middle;font-size:11.5px">user</text>
+      <rect x="98" y="28" width="542" height="30" rx="7" class="box"/><text x="108" y="47" class="tk" style="text-anchor:start;font-size:10.5px">What is the weather in Paris?</text>
+      <rect x="0" y="66" width="90" height="30" rx="7" class="box a"/><text x="45" y="85" class="w" style="text-anchor:middle;font-size:11.5px">assistant</text>
+      <rect x="98" y="66" width="542" height="30" rx="7" class="box"/><text x="108" y="85" class="tk" style="text-anchor:start;font-size:10.5px">tool_calls: [{id: call_1, get_weather, {"city": "Paris"}}], content: null</text>
+      <rect x="0" y="104" width="90" height="30" rx="7" class="box g"/><text x="45" y="123" class="w" style="text-anchor:middle;font-size:11.5px">tool</text>
+      <rect x="98" y="104" width="542" height="30" rx="7" class="box"/><text x="108" y="123" class="tk" style="text-anchor:start;font-size:10.5px">tool_call_id: call_1, content: "12°C and cloudy"</text>
+      <rect x="0" y="142" width="90" height="30" rx="7" class="box a"/><text x="45" y="161" class="w" style="text-anchor:middle;font-size:11.5px">assistant</text>
+      <rect x="98" y="142" width="542" height="30" rx="7" class="box"/><text x="108" y="161" class="tk" style="text-anchor:start;font-size:10.5px">"According to the tool: 12°C and cloudy"</text>
+      <text x="0" y="196">The tool message quotes the id of the call it answers, matching result to request.</text>
+    </svg></div>
+    <figcaption>The message list that tool_loop.py builds. Role "tool" is new: it carries a result back, tied to one call by its id.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>tools=tool_schemas()</code></strong> sends the tool list with every request.</li>
+    <li><strong><code>if r.choices[0].finish_reason != "tool_calls"</code></strong>: no tool requested, so the content is the final answer.</li>
+    <li><strong><code>messages.append(msg.model_dump(exclude_none=True))</code></strong> adds the model's tool request to the history as a normal assistant message. The model is stateless: on the next call it must see what it asked for.</li>
+    <li><strong><code>for call in msg.tool_calls:</code></strong> a reply can contain several calls at once (parallel tool calls); each has an <code>id</code>, a <code>function.name</code> and <code>function.arguments</code>, a JSON string.</li>
+    <li><strong><code>{"role": "tool", "tool_call_id": call.id, "content": result}</code></strong>: the result goes back as a tool message that names the call it answers.</li>
+    <li><strong><code>max_rounds=3</code></strong> bounds the loop, so a model that keeps asking for tools cannot run forever.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Paris: two rounds.</strong> Round 1 the model asks for <code>get_weather({"city": "Paris"})</code>; the code runs it and gets "12°C and cloudy"; round 2 the model answers from the result.</li>
+    <li><strong>Order 98765: the same pattern</strong> with the other tool, chosen from the message.</li>
+    <li><strong>Order "98X65": the arguments fail validation.</strong> The function never runs; the model receives the error text instead. A real model would typically tell the user the number looks wrong or ask for it again.</li>
+    <li><strong>"Tell me about the cat": no tool fits,</strong> so round 1 is already a normal answer. Offering tools does not force the model to use them (the <code>tool_choice</code> parameter can require or forbid them).</li>
+  </ul>
+</section>
+
+<section class="sec" id="safety">
+  <h2><span class="n">4</span>Tools with consequences</h2>
+  <p>Reading the weather is harmless. Issuing a refund, sending an email or deleting a record is not, and the model's decision to call such a tool can be wrong or manipulated by injected text (lesson 3.2). Tools with side effects need a person, or a strict rule, between the model's request and the action.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">tool_approval.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> json
+
+<span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+
+<span class="tk-k">import</span> server
+<span class="tk-k">import</span> tools_def
+<span class="tk-k">from</span> tools_def <span class="tk-k">import</span> OrderArgs
+
+server.start()
+client = OpenAI(base_url=<span class="tk-s">"http://127.0.0.1:8000/v1"</span>, api_key=<span class="tk-s">"sk-local-test"</span>, max_retries=<span class="tk-n">0</span>)
+
+refunds = []
+
+
+<span class="tk-k">def</span> <span class="tk-f">send_refund</span>(order_id):                           <span class="tk-c"># a tool with a real effect: it moves money</span>
+    refunds.append(order_id)
+    <span class="tk-k">return</span> <span class="tk-s">f"</span><span class="tk-s">refund issued for order </span>{order_id}<span class="tk-s">"</span>
+
+
+tools_def.TOOLS[<span class="tk-s">"send_refund"</span>] = (send_refund, OrderArgs, <span class="tk-s">"Refund an order in full."</span>)
+NEEDS_APPROVAL = {<span class="tk-s">"send_refund"</span>}
+
+
+<span class="tk-k">def</span> <span class="tk-f">approve</span>(name, args):
+    <span class="tk-s">"""In a real app this shows a confirmation button to a person. Here the person says no."""</span>
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  approval requested: </span>{name}<span class="tk-s">(</span>{args}<span class="tk-s">) -&gt; declined</span><span class="tk-s">"</span>)
+    <span class="tk-k">return</span> <span class="tk-k">False</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">run_tool_checked</span>(name, arguments):
+    <span class="tk-k">if</span> name <span class="tk-k">in</span> NEEDS_APPROVAL <span class="tk-k">and</span> <span class="tk-k">not</span> approve(name, json.loads(arguments)):
+        <span class="tk-k">return</span> <span class="tk-s">"error: the user did not approve this action"</span>
+    <span class="tk-k">return</span> tools_def.run_tool(name, arguments)
+
+
+messages = [{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"Please refund number 98765"</span>}]
+r = client.chat.completions.create(model=<span class="tk-s">"tiny-1"</span>, messages=messages, tools=tools_def.tool_schemas(), temperature=<span class="tk-n">0</span>)
+call = r.choices[<span class="tk-n">0</span>].message.tool_calls[<span class="tk-n">0</span>]
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">model asks: </span>{call.function.name}<span class="tk-s">(</span>{call.function.arguments}<span class="tk-s">)</span><span class="tk-s">"</span>)
+result = run_tool_checked(call.function.name, call.function.arguments)
+messages += [r.choices[<span class="tk-n">0</span>].message.model_dump(exclude_none=<span class="tk-k">True</span>), {<span class="tk-s">"role"</span>: <span class="tk-s">"tool"</span>, <span class="tk-s">"tool_call_id"</span>: call.id, <span class="tk-s">"content"</span>: result}]
+final = client.chat.completions.create(model=<span class="tk-s">"tiny-1"</span>, messages=messages, tools=tools_def.tool_schemas(), temperature=<span class="tk-n">0</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"final answer:"</span>, repr(final.choices[<span class="tk-n">0</span>].message.content))
+<span class="tk-f">print</span>(<span class="tk-s">"refunds actually issued:"</span>, refunds)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>model asks: send_refund({"order_id": "98765"})
+  approval requested: send_refund({'order_id': '98765'}) -&gt; declined
+final answer: 'According to the tool: error: the user did not approve this action'
+refunds actually issued: []</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>tools_def.TOOLS["send_refund"] = ...</code></strong> adds a third tool to the registry, reusing <code>OrderArgs</code> for its argument.</li>
+    <li><strong><code>NEEDS_APPROVAL</code></strong> is a set of tool names that must never run without confirmation.</li>
+    <li><strong><code>approve(name, args)</code></strong> stands in for a confirmation dialog; here the person declines.</li>
+    <li><strong><code>run_tool_checked</code></strong> asks for approval first and only then calls <code>run_tool</code>. A refusal becomes a tool result the model can read.</li>
+    <li><strong><code>refunds</code></strong> records what the function actually did, to check the outcome.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The model asked for <code>send_refund({"order_id": "98765"})</code></strong>, a reasonable reading of the request.</li>
+    <li><strong>The approval step stopped it</strong>, the model was told, and <strong>no refund was issued</strong> (the list is empty). The decision stayed with the application and the person.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Rules that hold up in production: offer each request only the tools it needs; run tools with the current user's permissions, never an admin account; validate every argument as untrusted input; require confirmation for anything that spends money, sends messages or changes data; return errors as text instead of crashing; cap the number of rounds; and log every call with its arguments and result. Stage 5 builds agents on top of exactly this loop.</p></div></div>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Does the model execute the tool?</span><span class="chev"></span></summary>
+    <div class="ans"><p>No. It returns a request with a name and JSON arguments. Your code decides whether to run it, runs it, and sends the result back. Nothing happens unless your code does it.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">After running a tool, why must the next request include the assistant's tool-call message as well as the tool result?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The model is stateless. Without its own request in the history, a tool message would answer a call it has no record of; the tool_call_id links the result to that request.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">The model calls get_order_status with order_id "my last order". What should happen?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Validation rejects it before the function runs, and the error goes back to the model as the tool result, so it can ask the user for the number or call a different tool. The application must never pass unvalidated arguments to a database or API.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Why cap the number of tool rounds?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Each round is a full API call with growing history. A confused or manipulated model can loop, calling tools repeatedly; a cap bounds cost, latency and damage.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q5</span><span class="q">Interview question: "How do you make tool calling safe?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Least privilege (only the tools and data the current user may use), argument validation, human approval for consequential actions, treating tool results and retrieved text as untrusted (they can carry injections), bounded loops, timeouts on tool execution, and full logging.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Tool calling lets a model request actions; your code validates, executes and reports back, and stays in control.</p>
+  <ul>
+    <li>A tool is a name, a description and a JSON schema of arguments; Pydantic gives schema and validation from one class.</li>
+    <li>A tool call ends with finish_reason "tool_calls"; results return as role "tool" messages with the call's id.</li>
+    <li>Keep the model's request and the result in the history, and bound the number of rounds.</li>
+    <li>Validate arguments as untrusted input and return errors as text the model can read.</li>
+    <li>Require confirmation for side effects, and give each request only the tools it needs.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>retries, timeouts and errors</strong>. Making every one of these calls survive a failing network and an overloaded provider.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

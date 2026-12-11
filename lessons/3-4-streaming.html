@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3.4 · Streaming</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l3-4" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 3 · Working with models</span></div>
+  <h1>3.4 Streaming</h1>
+  <p>A model writes its answer one token at a time (lesson 2.5), but the calls so far waited for the very last token before showing anything. Streaming sends each piece the moment it exists. This lesson reads a stream at the level of raw bytes, then with the SDK, measures what it changes for the user, and handles the practical parts: assembling the text, getting token counts, and stopping early.</p>
+  <div class="chips"><span class="chip">~40 min</span><span class="chip">Stage 3</span><span class="chip">3 real runs</span><span class="chip">Python + openai SDK</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="what">
+  <h2><span class="n">1</span>One response that stays open</h2>
+  <p>A normal HTTP response (lesson 3.1) is sent in one piece: status, headers, the whole body, done. A <strong>streamed</strong> response sends the status and headers at once and then keeps the connection open, writing more of the body whenever there is more to say. Chat APIs use a simple text format for this called <strong>server-sent events</strong> (SSE): the response has the content type <code>text/event-stream</code>, and each event is a line starting with <code>data: </code> followed by a blank line.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 206" role="img" aria-label="The raw text of a server-sent event stream with data lines and the DONE marker">
+      <text x="404" y="16" class="v" style="font-size:11px">status and headers, sent once</text>
+      <text x="6" y="16" class="tk" style="text-anchor:start;font-size:10.5px;white-space:pre" xml:space="preserve">HTTP/1.1 200 OK</text>
+      <text x="6" y="32" class="tk" style="text-anchor:start;font-size:10.5px;white-space:pre" xml:space="preserve">Content-Type: text/event-stream</text>
+      <text x="6" y="48" class="tk" style="text-anchor:start;font-size:10.5px;white-space:pre" xml:space="preserve"></text>
+      <rect x="0" y="52" width="390" height="16" rx="3" class="box a" style="fill-opacity:.25"/>
+      <text x="404" y="64" class="v" style="font-size:11px">one event per piece of text</text>
+      <text x="6" y="64" class="tk" style="text-anchor:start;font-size:10.5px;white-space:pre" xml:space="preserve">data: {"choices":[{"delta":{"content":"is"}, ...}]}</text>
+      <text x="6" y="80" class="tk" style="text-anchor:start;font-size:10.5px;white-space:pre" xml:space="preserve"></text>
+      <text x="6" y="96" class="tk" style="text-anchor:start;font-size:10.5px;white-space:pre" xml:space="preserve">data: {"choices":[{"delta":{"content":" very"}, ...}]}</text>
+      <text x="6" y="112" class="tk" style="text-anchor:start;font-size:10.5px;white-space:pre" xml:space="preserve"></text>
+      <text x="6" y="128" class="tk" style="text-anchor:start;font-size:10.5px;white-space:pre" xml:space="preserve">data: {"choices":[{"delta":{"content":" lazy"}, ...}]}</text>
+      <text x="6" y="144" class="tk" style="text-anchor:start;font-size:10.5px;white-space:pre" xml:space="preserve"></text>
+      <rect x="0" y="148" width="390" height="16" rx="3" class="box o" style="fill-opacity:.25"/>
+      <text x="404" y="160" class="v" style="font-size:11px">last piece: why it stopped</text>
+      <text x="6" y="160" class="tk" style="text-anchor:start;font-size:10.5px;white-space:pre" xml:space="preserve">data: {"choices":[{"delta":{},"finish_reason":"stop"}]}</text>
+      <text x="6" y="176" class="tk" style="text-anchor:start;font-size:10.5px;white-space:pre" xml:space="preserve"></text>
+      <rect x="0" y="180" width="390" height="16" rx="3" class="box g" style="fill-opacity:.25"/>
+      <text x="404" y="192" class="v" style="font-size:11px">end of the stream</text>
+      <text x="6" y="192" class="tk" style="text-anchor:start;font-size:10.5px;white-space:pre" xml:space="preserve">data: [DONE]</text>
+    </svg></div>
+    <figcaption>What travels over the connection for the answer "is very lazy" (fields shortened). One HTTP response stays open; the server writes an event, a line starting with "data: " followed by a blank line, every time it has a new piece.</figcaption>
+  </figure>
+  <p>You request it by adding <code>"stream": true</code> to the body. Each event carries a <strong>chunk</strong>: the same structure as a normal response, except that <code>message</code> is replaced by <code>delta</code>, only the new piece of text. The final chunk has an empty delta and the <code>finish_reason</code>, and the literal text <code>[DONE]</code> marks the end.</p>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Streaming</strong> returns a model's output incrementally, as a sequence of chunks over one open HTTP response, so the client can display or process text while it is still being generated.</p></div></div>
+</section>
+
+<section class="sec" id="raw">
+  <h2><span class="n">2</span>Reading a stream by hand</h2>
+  <p>As in lesson 3.1, first without any library, so nothing is hidden. (The script uses the Stage 3 <code>server.py</code> from lesson 3.2.)</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">sse_raw.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> json
+<span class="tk-k">import</span> time
+<span class="tk-k">import</span> urllib.request
+
+<span class="tk-k">import</span> server
+
+server.start()
+body = {<span class="tk-s">"model"</span>: <span class="tk-s">"tiny-1"</span>, <span class="tk-s">"messages"</span>: [{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"the cat"</span>}],
+        <span class="tk-s">"max_tokens"</span>: <span class="tk-n">10</span>, <span class="tk-s">"temperature"</span>: <span class="tk-n">0</span>, <span class="tk-s">"stream"</span>: <span class="tk-k">True</span>}
+req = urllib.request.Request(<span class="tk-s">"http://127.0.0.1:8000/v1/chat/completions"</span>, data=json.dumps(body).encode(),
+                             headers={<span class="tk-s">"Content-Type"</span>: <span class="tk-s">"application/json"</span>, <span class="tk-s">"Authorization"</span>: <span class="tk-s">"Bearer sk-local-test"</span>})
+start = time.perf_counter()
+text = <span class="tk-s">""</span>
+<span class="tk-k">with</span> urllib.request.urlopen(req) <span class="tk-k">as</span> resp:
+    <span class="tk-f">print</span>(<span class="tk-s">"status"</span>, resp.status, <span class="tk-s">"| content type:"</span>, resp.headers[<span class="tk-s">"Content-Type"</span>])
+    <span class="tk-k">for</span> raw <span class="tk-k">in</span> resp:                                 <span class="tk-c"># read the open response line by line, as bytes arrive</span>
+        line = raw.decode(<span class="tk-s">"utf-8"</span>).rstrip(<span class="tk-s">"\n"</span>)
+        <span class="tk-k">if</span> <span class="tk-k">not</span> line:
+            <span class="tk-k">continue</span>                                 <span class="tk-c"># a blank line ends each event</span>
+        payload = line.removeprefix(<span class="tk-s">"data: "</span>)        <span class="tk-c"># every event line starts with "data: "</span>
+        <span class="tk-k">if</span> payload == <span class="tk-s">"[DONE]"</span>:
+            <span class="tk-f">print</span>(<span class="tk-s">f"</span>{time.perf_counter() - start:<span class="tk-s">5.2f</span>}<span class="tk-s">s  data: [DONE]</span><span class="tk-s">"</span>)
+            <span class="tk-k">break</span>
+        choice = json.loads(payload)[<span class="tk-s">"choices"</span>][<span class="tk-n">0</span>]
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span>{time.perf_counter() - start:<span class="tk-s">5.2f</span>}<span class="tk-s">s  delta=</span>{choice[<span class="tk-s">'delta'</span>]}<span class="tk-s">  finish_reason=</span>{choice[<span class="tk-s">'finish_reason'</span>]}<span class="tk-s">"</span>)
+        text += choice[<span class="tk-s">"delta"</span>].get(<span class="tk-s">"content"</span>, <span class="tk-s">""</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"assembled:"</span>, repr(text))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>status 200 | content type: text/event-stream
+ 0.18s  delta={'content': 'is'}  finish_reason=None
+ 0.21s  delta={'content': ' very'}  finish_reason=None
+ 0.24s  delta={'content': ' lazy'}  finish_reason=None
+ 0.24s  delta={}  finish_reason=stop
+ 0.24s  data: [DONE]
+assembled: 'is very lazy'</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>"stream": True</code></strong> in the body is the only change to the request.</li>
+    <li><strong><code>for raw in resp:</code></strong> loops over the response <em>line by line as the bytes arrive</em>. Each iteration waits until the server has written the next line, so the loop runs at the speed the model writes.</li>
+    <li><strong><code>raw.decode("utf-8").rstrip("\n")</code></strong> turns the bytes into text and removes the line break. Blank lines (the separators between events) are skipped with <code>continue</code>.</li>
+    <li><strong><code>line.removeprefix("data: ")</code></strong> strips the event label, leaving JSON (or <code>[DONE]</code>, which ends the loop with <code>break</code>).</li>
+    <li><strong><code>choice["delta"].get("content", "")</code></strong> takes the new text, or an empty string for the final chunk whose delta is empty, and <code>text +=</code> appends it.</li>
+    <li><strong><code>time.perf_counter()</code></strong> is a precise clock; subtracting the start time gives seconds since the request was sent.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The content type is <code>text/event-stream</code></strong>, not <code>application/json</code>: the body is a series of events, not one JSON document.</li>
+    <li><strong>The pieces arrive one by one,</strong> a few hundredths of a second apart (the stand-in waits 0.03 s per token, a realistic speed). The first one arrives after a longer pause: the prefill (lesson 2.5).</li>
+    <li><strong>The pieces include their spaces</strong> ("is", " very", " lazy"), so joining them with no separator gives the right text. Tokens work the same way (lesson 2.1).</li>
+    <li><strong>The last chunk has an empty delta and <code>finish_reason=stop</code></strong>, then <code>[DONE]</code>.</li>
+  </ul>
+</section>
+
+<section class="sec" id="sdk">
+  <h2><span class="n">3</span>Streaming with the SDK</h2>
+  <p>With <code>stream=True</code> the SDK returns an object you can loop over, yielding parsed chunks. The script makes the same request twice, without and with streaming, and measures when text first appears.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">stream_sdk.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> time
+
+<span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+
+<span class="tk-k">import</span> server
+
+server.start()
+client = OpenAI(base_url=<span class="tk-s">"http://127.0.0.1:8000/v1"</span>, api_key=<span class="tk-s">"sk-local-test"</span>, max_retries=<span class="tk-n">0</span>)
+args = <span class="tk-f">dict</span>(model=<span class="tk-s">"tiny-1"</span>, messages=[{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"i drink"</span>}], max_tokens=<span class="tk-n">20</span>, temperature=<span class="tk-n">0</span>)
+
+t0 = time.perf_counter()
+full = client.chat.completions.create(**args)        <span class="tk-c"># wait for the whole answer</span>
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">without streaming: first text after </span>{time.perf_counter() - t0:<span class="tk-s">.2f</span>}<span class="tk-s">s (everything at once)</span><span class="tk-s">"</span>)
+
+t0 = time.perf_counter()
+first, parts, usage = <span class="tk-k">None</span>, [], <span class="tk-k">None</span>
+stream = client.chat.completions.create(**args, stream=<span class="tk-k">True</span>, stream_options={<span class="tk-s">"include_usage"</span>: <span class="tk-k">True</span>})
+<span class="tk-k">for</span> chunk <span class="tk-k">in</span> stream:
+    <span class="tk-k">if</span> chunk.usage:                                  <span class="tk-c"># the last chunk carries the token counts</span>
+        usage = chunk.usage
+    <span class="tk-k">if</span> chunk.choices <span class="tk-k">and</span> chunk.choices[<span class="tk-n">0</span>].delta.content:
+        <span class="tk-k">if</span> first <span class="tk-k">is</span> <span class="tk-k">None</span>:
+            first = time.perf_counter() - t0
+        parts.append(chunk.choices[<span class="tk-n">0</span>].delta.content)
+        <span class="tk-f">print</span>(chunk.choices[<span class="tk-n">0</span>].delta.content, end=<span class="tk-s">""</span>, flush=<span class="tk-k">True</span>)   <span class="tk-c"># show it immediately</span>
+<span class="tk-f">print</span>()
+total = time.perf_counter() - t0
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">with streaming: first text after </span>{first:<span class="tk-s">.2f</span>}<span class="tk-s">s, complete after </span>{total:<span class="tk-s">.2f</span>}<span class="tk-s">s, </span>{<span class="tk-f">len</span>(parts)}<span class="tk-s"> chunks</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"same text as without streaming:"</span>, <span class="tk-s">""</span>.join(parts) == full.choices[<span class="tk-n">0</span>].message.content)
+<span class="tk-f">print</span>(<span class="tk-s">"usage from the final chunk:"</span>, usage.prompt_tokens, <span class="tk-s">"in,"</span>, usage.completion_tokens, <span class="tk-s">"out"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>without streaming: first text after 0.87s (everything at once)
+tea at the dog chased the dog chased the dog chased the dog chased the dog chased the dog chased
+with streaming: first text after 0.15s, complete after 0.73s, 20 chunks
+same text as without streaming: True
+usage from the final chunk: 5 in, 20 out</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 166" role="img" aria-label="Timeline bars: without streaming all text appears at the end; with streaming text starts early">
+      <text x="0" y="14" class="h">When the user sees text (this run of stream_sdk.py)</text>
+      <text x="0" y="50" class="v">no streaming</text>
+      <rect x="80" y="36" width="560.0" height="22" rx="4" class="box"/>
+      <rect x="634.0" y="36" width="6" height="22" rx="2" class="box o"/>
+      <text x="630.0" y="76" style="text-anchor:end;font-size:11px">all text at 0.87s</text>
+      <text x="0" y="112" class="v">streaming</text>
+      <rect x="80" y="98" width="96.6" height="22" rx="4" class="box"/>
+      <rect x="176.6" y="98" width="373.3" height="22" rx="4" class="box a"/>
+      <text x="176.6" y="138" style="font-size:11px">first words at 0.15s</text>
+      <text x="549.9" y="154" style="text-anchor:end;font-size:11px">done at 0.73s</text>
+    </svg></div>
+    <figcaption>Streaming does not make the answer finish sooner (the model writes at the same speed); it lets the user start reading after the first token instead of after the last. Timings vary from run to run.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>args = dict(...)</code></strong> stores the request arguments once; <code>**args</code> unpacks them into both calls so they are identical apart from streaming.</li>
+    <li><strong><code>stream_options={"include_usage": True}</code></strong> asks the server to add one extra final chunk with the token counts. Without it, a stream has no <code>usage</code>.</li>
+    <li><strong><code>for chunk in stream:</code></strong> each <code>chunk</code> is a parsed object. <code>chunk.choices[0].delta.content</code> is the new text, or <code>None</code> on chunks that carry none; the usage chunk has an empty <code>choices</code> list, which is why the code checks <code>chunk.choices</code> first.</li>
+    <li><strong><code>print(..., end="", flush=True)</code></strong> prints without a line break and pushes the text to the screen immediately instead of buffering it.</li>
+    <li><strong><code>"".join(parts) == full.choices[0].message.content</code></strong> checks that the streamed pieces add up to exactly the non-streamed answer.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Without streaming, nothing is visible until the whole answer is done</strong>, here most of a second for 20 tokens. For a real 500-token answer that is many seconds of blank screen.</li>
+    <li><strong>With streaming, the first words appear after about a tenth of a second</strong> (prefill plus one token), and the rest follows as it is generated. Total time is about the same.</li>
+    <li><strong>The text is identical</strong> (<code>True</code>): streaming changes delivery, not content.</li>
+    <li><strong>Usage arrives in the final chunk:</strong> 5 in, 20 out. Log it as you would for a normal call (lesson 3.1).</li>
+  </ul>
+</section>
+
+<section class="sec" id="stop">
+  <h2><span class="n">4</span>Passing a stream on, and stopping early</h2>
+  <p>In an application the stream usually goes somewhere else: to a web page, a chat window or another function. A Python <strong>generator</strong> is the natural shape for that: a function that <code>yield</code>s values one at a time instead of returning one result. Stopping is just as important: if the user presses "stop" or navigates away, the request should end, because every further token costs time and money.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">stream_stop.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> time
+
+<span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+
+<span class="tk-k">import</span> server
+
+server.start()
+client = OpenAI(base_url=<span class="tk-s">"http://127.0.0.1:8000/v1"</span>, api_key=<span class="tk-s">"sk-local-test"</span>, max_retries=<span class="tk-n">0</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">stream_text</span>(prompt, max_tokens=<span class="tk-n">40</span>):
+    <span class="tk-s">"""A generator: yields text pieces as they arrive, so any caller (a web page, a terminal) can show them."""</span>
+    stream = client.chat.completions.create(model=<span class="tk-s">"tiny-1"</span>, messages=[{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: prompt}],
+                                            max_tokens=max_tokens, temperature=<span class="tk-n">0</span>, stream=<span class="tk-k">True</span>)
+    <span class="tk-k">try</span>:
+        <span class="tk-k">for</span> chunk <span class="tk-k">in</span> stream:
+            piece = chunk.choices[<span class="tk-n">0</span>].delta.content <span class="tk-k">if</span> chunk.choices <span class="tk-k">else</span> <span class="tk-k">None</span>
+            <span class="tk-k">if</span> piece:
+                <span class="tk-k">yield</span> piece
+    <span class="tk-k">finally</span>:
+        stream.close()                               <span class="tk-c"># always release the connection, even if the caller stops early</span>
+
+
+t0 = time.perf_counter()
+received = <span class="tk-s">""</span>
+<span class="tk-k">for</span> piece <span class="tk-k">in</span> stream_text(<span class="tk-s">"we drove"</span>):
+    received += piece
+    <span class="tk-k">if</span> <span class="tk-f">len</span>(received.split()) &gt;= <span class="tk-n">5</span>:                   <span class="tk-c"># the user pressed "stop" after five words</span>
+        <span class="tk-k">break</span>
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">stopped after </span>{time.perf_counter() - t0:<span class="tk-s">.2f</span>}<span class="tk-s">s with </span>{received!r}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"a full 40-token answer would have taken about"</span>, <span class="tk-f">round</span>(<span class="tk-n">0.03</span> * <span class="tk-n">3</span> + <span class="tk-n">0.03</span> * <span class="tk-n">40</span>, <span class="tk-n">2</span>), <span class="tk-s">"s"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>stopped after 0.41s with 'the dog chased the dog'
+a full 40-token answer would have taken about 1.29 s</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>def stream_text(...)</code> with <code>yield piece</code></strong> makes <code>stream_text</code> a generator: calling it returns immediately, and each loop iteration in the caller pulls the next piece.</li>
+    <li><strong><code>try: ... finally: stream.close()</code></strong>: <code>finally</code> runs however the loop ends, including when the caller stops early with <code>break</code>. <code>stream.close()</code> closes the connection, so the server stops sending.</li>
+    <li><strong>The caller</strong> collects pieces and <code>break</code>s after five words, imitating a user pressing stop.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The loop stopped after five words in about a third of a second,</strong> instead of the roughly 1.3 seconds the full 40 tokens would take.</li>
+    <li><strong>The generator hides the API details</strong>: the caller only sees pieces of text, so the same function can feed a terminal, a web page or a test.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Does closing the stream stop the billing?</div>
+    <p>Closing the connection tells the provider you are gone, and most stop generating soon after; you are billed for the tokens generated until then. Behaviour differs by provider, so a hard limit on cost is still <code>max_tokens</code>, not cancellation.</p></div></div>
+</section>
+
+<section class="sec" id="pitfalls">
+  <h2><span class="n">5</span>Practical details</h2>
+  <ul>
+    <li><strong>When to stream:</strong> any text a person reads while waiting. When code consumes the output (classification, extraction), streaming adds complexity for no gain; wait for the full answer.</li>
+    <li><strong>Structured output and streams:</strong> a half-received JSON object cannot be parsed or validated. Validate after the last chunk, or use a library that parses partial JSON if the interface must update live.</li>
+    <li><strong>Stop sequences and filters on your side</strong> must handle text split across chunks (lesson 2.5's hold-back example).</li>
+    <li><strong>Errors can arrive mid-stream.</strong> The status was already 200 when the connection broke, so wrap the loop in <code>try</code>/<code>except</code> and keep what was received.</li>
+    <li><strong>Proxies and servers can buffer.</strong> Some corporate proxies and web servers collect the whole response before passing it on, which silently turns a stream into a normal response. If text arrives all at once, check every layer between client and API.</li>
+    <li><strong>Tool calls and reasoning stream too</strong>: as deltas of the tool-call arguments or reasoning summaries, assembled the same way.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Does streaming make the model generate faster?</span><span class="chev"></span></summary>
+    <div class="ans"><p>No. Generation speed is the same; total time is about the same. Streaming lowers the time until the user sees the first text, from the full generation time to roughly the time to first token.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">What is the difference between <code>message</code> and <code>delta</code>?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A normal response's <code>message</code> holds the whole answer. Each streamed chunk's <code>delta</code> holds only the new piece since the previous chunk; joining all deltas gives the message.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Your cost dashboard shows zero tokens for every streamed call. Why?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Streamed responses carry no usage unless you request it with <code>stream_options={"include_usage": True}</code>; it then arrives in a final chunk with empty choices. The logging code probably reads usage from a normal response field that streams do not have.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Why does <code>stream_text</code> close the stream in a <code>finally</code> block?</span><span class="chev"></span></summary>
+    <div class="ans"><p>So the connection is released however the loop ends: normally, with an exception, or when the caller stops early. Otherwise an abandoned stream can keep the connection and the generation running.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q5</span><span class="q">Interview question: "Should a JSON extraction endpoint stream?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Usually not. Code needs the complete, validated object; a partial one is unusable, so streaming only adds complexity. Stream when a person watches the output, or when a partial-JSON parser drives a live interface.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Streaming keeps one HTTP response open and sends the answer as server-sent events, one chunk per piece of text.</p>
+  <ul>
+    <li>Each event is a <code>data: </code> line with a chunk; deltas join into the full message; <code>[DONE]</code> ends the stream.</li>
+    <li>It lowers time to first visible text, not total time, and the text is identical.</li>
+    <li>Request <code>include_usage</code> to get token counts in a final chunk.</li>
+    <li>Wrap streams in generators, close them in <code>finally</code>, and stop early when the user does.</li>
+    <li>Validate structured output only after the stream ends; watch for buffering proxies and mid-stream errors.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>tool calling</strong>. Letting the model ask your code to run a function, and the loop that makes it work.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

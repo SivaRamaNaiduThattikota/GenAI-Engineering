@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3.7 · Model selection</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l3-7" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 3 · Working with models</span></div>
+  <h1>3.7 Model selection</h1>
+  <p>Providers offer dozens of models, and new ones appear every month. Picking by reputation or leaderboard rank usually means paying for capability the task does not need, or missing a weakness it does. This lesson turns the choice into a measurement: hard constraints first, then quality on your own evaluation set, then latency and cost, run against three models and decided by code.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 3</span><span class="chip">1 real run</span><span class="chip">Python + openai SDK</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="criteria">
+  <h2><span class="n">1</span>What actually decides</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Hard constraints</div>
+    <p>Things that rule a model out entirely: the context window you need (lesson 2.9), features (tool calling, structured output, images, streaming), where data may be processed and stored (company policy, regulation), licence terms for open models (lesson 1.4), and whether it is available in your cloud or region. Check these on the model card before measuring anything.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Quality on your task</div>
+    <p>Public benchmarks measure other tasks under other conditions, and may be contaminated (lesson 1.5). The only quality number that predicts your feature is the score on your own evaluation set: real inputs with checkable answers.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Latency</div>
+    <p>Time to first token and time per token (lesson 2.5), measured as percentiles. The <strong>median</strong> (p50) is a typical call; the <strong>95th percentile</strong> (p95) is the slow call that one user in twenty gets, which is what people remember.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Cost</div>
+    <p>Prices per million input and output tokens times your real token counts (lesson 3.1), per call and per month. Prices differ by more than 100 times between small and large models.</p></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 204" role="img" aria-label="Funnel of model selection steps: constraints, quality, latency, cost">
+      <defs><marker id="a37b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0.0" y="8" width="640" height="40" rx="9" class="box r"/><text x="320" y="25" class="w" style="text-anchor:middle;font-size:12.5px">hard constraints</text><text x="320" y="40" class="w" style="text-anchor:middle;font-size:10.5px">context window, features (tools, JSON, vision), data and licence rules, region</text>
+      <rect x="30.0" y="56" width="580" height="40" rx="9" class="box a"/><text x="320" y="73" class="w" style="text-anchor:middle;font-size:12.5px">quality</text><text x="320" y="88" class="w" style="text-anchor:middle;font-size:10.5px">accuracy on YOUR evaluation set, above the required level</text>
+      <rect x="60.0" y="104" width="520" height="40" rx="9" class="box b"/><text x="320" y="121" class="w" style="text-anchor:middle;font-size:12.5px">latency</text><text x="320" y="136" class="w" style="text-anchor:middle;font-size:10.5px">p95 time within the product's limit</text>
+      <rect x="90.0" y="152" width="460" height="40" rx="9" class="box g"/><text x="320" y="169" class="w" style="text-anchor:middle;font-size:12.5px">cost</text><text x="320" y="184" class="w" style="text-anchor:middle;font-size:10.5px">the cheapest model that passed everything above</text>
+    </svg></div>
+    <figcaption>Filter in this order. Constraints remove models that cannot be used at all; the evaluation decides quality; latency and cost choose among what is left.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Model selection</strong> is choosing the model for a task by filtering on hard constraints and then comparing quality, latency and cost measured on a representative evaluation set. The usual rule: the cheapest model that meets every requirement.</p></div></div>
+</section>
+
+<section class="sec" id="eval">
+  <h2><span class="n">2</span>Measuring three models</h2>
+  <p>The stand-in server gets two more models: <code>tiny-mini</code> (trained for only 150 steps, fast and cheap) and <code>tiny-max</code> (trained for 8,000 steps, slow and expensive), next to <code>tiny-1</code>. The task: given the start of a sentence, predict the next word. The script measures all three on the same 40 cases and picks a model by rule.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">model_eval.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> random
+<span class="tk-k">import</span> statistics
+<span class="tk-k">import</span> time
+
+<span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+
+<span class="tk-k">import</span> server
+<span class="tk-k">from</span> tiny_model <span class="tk-k">import</span> sentences
+
+<span class="tk-c"># three models of different quality, speed and price (trained for 150, 3,000 and 8,000 steps)</span>
+server.add_model(<span class="tk-s">"tiny-mini"</span>, steps=<span class="tk-n">150</span>, seconds_per_token=<span class="tk-n">0.01</span>, price_in=<span class="tk-n">0.15</span>, price_out=<span class="tk-n">0.60</span>)
+server.add_model(<span class="tk-s">"tiny-max"</span>, steps=<span class="tk-n">8000</span>, seconds_per_token=<span class="tk-n">0.06</span>, price_in=<span class="tk-n">10.00</span>, price_out=<span class="tk-n">40.00</span>)
+server.start()
+client = OpenAI(base_url=<span class="tk-s">"http://127.0.0.1:8000/v1"</span>, api_key=<span class="tk-s">"sk-local-test"</span>, max_retries=<span class="tk-n">0</span>)
+
+<span class="tk-c"># the evaluation set: a prefix of a real sentence and the word that should come next</span>
+random.seed(<span class="tk-n">0</span>)
+cases = random.sample([(<span class="tk-s">" "</span>.join(s[:k]), s[k]) <span class="tk-k">for</span> s <span class="tk-k">in</span> sentences <span class="tk-k">for</span> k <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">1</span>, <span class="tk-f">len</span>(s))], <span class="tk-n">40</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">evaluate</span>(model):
+    correct, latencies, cost = <span class="tk-n">0</span>, [], <span class="tk-n">0.0</span>
+    price_in, price_out = server.MODELS[model][<span class="tk-n">3</span>:<span class="tk-n">5</span>]
+    <span class="tk-k">for</span> prompt, expected <span class="tk-k">in</span> cases:
+        t0 = time.perf_counter()
+        r = client.chat.completions.create(model=model, messages=[{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: prompt}], max_tokens=<span class="tk-n">1</span>, temperature=<span class="tk-n">0</span>)
+        latencies.append(time.perf_counter() - t0)
+        correct += r.choices[<span class="tk-n">0</span>].message.content == expected
+        cost += (r.usage.prompt_tokens * price_in + r.usage.completion_tokens * price_out) / <span class="tk-n">1e6</span>
+    lat = <span class="tk-f">sorted</span>(latencies)
+    <span class="tk-k">return</span> correct / <span class="tk-f">len</span>(cases), statistics.median(lat), lat[<span class="tk-f">int</span>(<span class="tk-n">0.95</span> * <span class="tk-f">len</span>(lat)) - <span class="tk-n">1</span>], cost / <span class="tk-f">len</span>(cases) * <span class="tk-n">1000</span>
+
+
+results = {m: evaluate(m) <span class="tk-k">for</span> m <span class="tk-k">in</span> [<span class="tk-s">"tiny-mini"</span>, <span class="tk-s">"tiny-1"</span>, <span class="tk-s">"tiny-max"</span>]}
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-s">'model'</span>:<span class="tk-s">10s</span>}<span class="tk-s"> </span>{<span class="tk-s">'accuracy'</span>:<span class="tk-s">&gt;9s</span>}<span class="tk-s"> </span>{<span class="tk-s">'p50 s'</span>:<span class="tk-s">&gt;7s</span>}<span class="tk-s"> </span>{<span class="tk-s">'p95 s'</span>:<span class="tk-s">&gt;7s</span>}<span class="tk-s"> </span>{<span class="tk-s">'$ per 1,000 calls'</span>:<span class="tk-s">&gt;18s</span>}<span class="tk-s">"</span>)
+<span class="tk-k">for</span> m, (acc, p50, p95, cost) <span class="tk-k">in</span> results.items():
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{m:<span class="tk-s">10s</span>}<span class="tk-s"> </span>{acc:<span class="tk-s">9.0%</span>}<span class="tk-s"> </span>{p50:<span class="tk-s">7.3f</span>}<span class="tk-s"> </span>{p95:<span class="tk-s">7.3f</span>}<span class="tk-s"> </span>{cost:<span class="tk-s">18.4f</span>}<span class="tk-s">"</span>)
+
+<span class="tk-c"># the decision: the cheapest model that meets the requirements</span>
+need_accuracy, max_p95 = <span class="tk-n">0.50</span>, <span class="tk-n">0.20</span>
+ok = [m <span class="tk-k">for</span> m, (acc, _, p95, _) <span class="tk-k">in</span> results.items() <span class="tk-k">if</span> acc &gt;= need_accuracy <span class="tk-k">and</span> p95 &lt;= max_p95]
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">needs accuracy &gt;= </span>{need_accuracy:<span class="tk-s">.0%</span>}<span class="tk-s"> and p95 &lt;= </span>{max_p95}<span class="tk-s">s -&gt;</span><span class="tk-s">"</span>, <span class="tk-f">min</span>(ok, key=<span class="tk-k">lambda</span> m: results[m][<span class="tk-n">3</span>]) <span class="tk-k">if</span> ok <span class="tk-k">else</span> <span class="tk-s">"no model qualifies"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>model       accuracy   p50 s   p95 s  $ per 1,000 calls
+tiny-mini        42%   0.044   0.046             0.0014
+tiny-1           52%   0.123   0.125             0.0236
+tiny-max         52%   0.243   0.269             0.0945
+needs accuracy &gt;= 50% and p95 &lt;= 0.2s -&gt; tiny-1</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 240" role="img" aria-label="Scatter of accuracy against cost for three models, circle size showing latency">
+      <line x1="60" y1="196" x2="460" y2="196" class="ax"/>
+      <line x1="60" y1="26" x2="60" y2="196" class="ax"/>
+      <line x1="60.0" y1="26" x2="60.0" y2="196" class="grid"/><text x="60.0" y="212" class="mid" style="font-size:11px">-3</text>
+      <line x1="260.0" y1="26" x2="260.0" y2="196" class="grid"/><text x="260.0" y="212" class="mid" style="font-size:11px">-2</text>
+      <line x1="460.0" y1="26" x2="460.0" y2="196" class="grid"/><text x="460.0" y="212" class="mid" style="font-size:11px">-1</text>
+      <line x1="60" y1="196.0" x2="460" y2="196.0" class="grid"/><text x="54" y="200.0" style="text-anchor:end;font-size:11px">30</text>
+      <line x1="60" y1="139.3" x2="460" y2="139.3" class="grid"/><text x="54" y="143.3" style="text-anchor:end;font-size:11px">40</text>
+      <line x1="60" y1="82.7" x2="460" y2="82.7" class="grid"/><text x="54" y="86.7" style="text-anchor:end;font-size:11px">50</text>
+      <line x1="60" y1="26.0" x2="460" y2="26.0" class="grid"/><text x="54" y="30.0" style="text-anchor:end;font-size:11px">60</text>
+      <text x="460" y="228" style="text-anchor:end;font-size:11.5px">$ per 1,000 calls (log scale: 10^x)</text>
+      <text x="60" y="16" style="font-size:11.5px">accuracy %</text>
+      <circle cx="89.2" cy="128.0" r="7.4" class="box a" style="fill-opacity:.8"/><text x="89.2" y="112.6" class="v" style="text-anchor:middle;font-size:11.5px">tiny-mini</text>
+      <circle cx="334.6" cy="71.3" r="9.8" class="box a" style="fill-opacity:.8"/><text x="334.6" y="53.6" class="v" style="text-anchor:middle;font-size:11.5px">tiny-1</text>
+      <circle cx="455.1" cy="71.3" r="14.1" class="box a" style="fill-opacity:.8"/><text x="455.1" y="49.3" class="v" style="text-anchor:middle;font-size:11.5px">tiny-max</text>
+      <line x1="60" y1="82.7" x2="460" y2="82.7" style="stroke:var(--red);stroke-dasharray:5 4"/><text x="456" y="96.7" style="text-anchor:end;font-size:11px">required: 50%</text>
+      <text x="480" y="50" class="v" style="font-size:11.5px">Bigger circle =</text>
+      <text x="480" y="66" class="v" style="font-size:11.5px">slower (p95).</text>
+      <text x="480" y="96" style="font-size:11.5px">tiny-max costs 4×</text>
+      <text x="480" y="112" style="font-size:11.5px">tiny-1 and is twice</text>
+      <text x="480" y="128" style="font-size:11.5px">as slow, for the same</text>
+      <text x="480" y="144" style="font-size:11.5px">accuracy.</text>
+    </svg></div>
+    <figcaption>From model_eval.py. The best choice is the cheapest point above the requirement line that also meets the latency limit: tiny-1. Paying more bought nothing on this task.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>server.add_model(...)</code></strong> trains and registers each extra model with its speed and prices, before the server starts.</li>
+    <li><strong><code>cases</code></strong> builds every (prefix, next word) pair from the 29 sentences with a list comprehension, then <code>random.sample(..., 40)</code> takes 40 of them. <code>random.seed(0)</code> keeps the same 40 every run, so models are always compared on identical cases.</li>
+    <li><strong><code>evaluate(model)</code></strong> sends every case with <code>max_tokens=1</code> and <code>temperature=0</code>, and records three things per call: whether the word matched (<code>correct += ...</code> adds 1 for <code>True</code>), the latency, and the cost from <code>usage</code> and the model's prices.</li>
+    <li><strong><code>statistics.median(lat)</code> and <code>lat[int(0.95 * len(lat)) - 1]</code></strong> give p50 and p95 from the sorted latencies.</li>
+    <li><strong>The decision</strong> keeps models that meet both requirements and picks the one with the lowest cost with <code>min(ok, key=...)</code>.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>tiny-mini is fastest and cheapest but weakest</strong> (42%): 150 training steps were not enough.</li>
+    <li><strong>tiny-1 and tiny-max are equally accurate</strong> (52%). Many prefixes have several correct continuations ("the" can be followed by "cat", "dog", "bus" …), so no model can do much better on this task, and the extra training of tiny-max bought nothing.</li>
+    <li><strong>tiny-max costs about 4 times as much and is about twice as slow.</strong> On a leaderboard of "the most trained model" it would win; for this task it is simply worse value.</li>
+    <li><strong>The rule picks tiny-1</strong>: it is the only model with at least 50% accuracy and a p95 under 0.2 seconds. Change the requirements and the answer changes; the measurements stay the same.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">How big should the evaluation set be?</div>
+    <p>With 40 cases, one case is 2.5 percentage points, so small differences are noise. A difference of a few points needs hundreds of cases to be trusted. Start with 50 to 100 real examples covering the important situations, and grow the set every time you find a failure in production. Reuse the same set for prompt changes (lesson 3.2) and fallbacks (lesson 3.6).</p></div></div>
+</section>
+
+<section class="sec" id="patterns">
+  <h2><span class="n">3</span>Using more than one model</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Different models for different steps</div>
+    <p>A small model classifies or extracts; a large one writes the difficult answer. Each step of a pipeline gets its own selection.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Cascades</div>
+    <p>Try the cheap model first and escalate to the expensive one only when a check fails or confidence is low (logprobs, lesson 2.8, or a validation failure, lesson 3.3). If most requests are easy, this keeps most of the quality at a fraction of the cost.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Pin versions and re-evaluate</div>
+    <p>Providers update models behind the same name and retire old ones. Use dated model versions where offered, record the model with every logged call, and rerun the evaluation before switching.</p></div></div>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Make the model a configuration value, not something hard-coded across the program: one setting per task, read at start-up. Then trying a new model is a config change plus one evaluation run, and a fallback (lesson 3.6) is just a second entry. Teams that do this re-evaluate when prices drop or a new model appears, and often find a model several times cheaper that is just as good for their task.</p></div></div>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why not just pick the top model on a public leaderboard?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Leaderboards measure other tasks, may be contaminated, and ignore your cost and latency limits. The top model is often the most expensive and slowest; a cheaper one may score the same on your evaluation set, as tiny-1 did against tiny-max.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why report p95 latency and not only the average?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The average hides slow outliers. p95 is the latency one call in twenty exceeds; for a busy product that is many users every minute, and slow responses are what users notice.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Model A scores 81% and model B 79% on 40 cases. Is A better?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Not shown. One case is 2.5 points, so the difference is less than one case and well within noise. You need a much larger set, or look at which cases differ and whether those matter.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">A model fits every requirement but the company may not send customer data outside the EU. Where does that enter the process?</span><span class="chev"></span></summary>
+    <div class="ans"><p>First, as a hard constraint: models or deployments that process data outside the EU are excluded before any evaluation, however good they are.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q5</span><span class="q">Interview question: "How would you choose a model for a new feature?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>List hard constraints (context, features, data residency, licence) and filter. Build an evaluation set of real examples with checkable answers. Measure quality, p50/p95 latency and cost per call for the candidates with the same prompt. Choose the cheapest that meets the requirements; consider a cascade if traffic is mixed. Make the model configurable, pin the version, and re-run the evaluation on changes.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Choose models with measurements on your own task: constraints, then quality, then latency, then cost.</p>
+  <ul>
+    <li>Hard constraints (context, features, data rules, licence) come first and are not traded off.</li>
+    <li>Quality is the score on your evaluation set, not a leaderboard rank.</li>
+    <li>Report latency as p50 and p95, and cost per call and per month from real token counts.</li>
+    <li>Pick the cheapest model that meets every requirement; more expensive is often not better for a given task.</li>
+    <li>Make the model configurable, pin versions, re-evaluate on change, and consider cascades.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>local models</strong>. Running open-weight models on your own hardware: what fits, what quantisation costs, and when it is worth it.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>
