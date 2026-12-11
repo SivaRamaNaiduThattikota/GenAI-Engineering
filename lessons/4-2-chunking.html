@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>4.2 · Chunking</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l4-2" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 4 · Working with your data</span></div>
+  <h1>4.2 Chunking</h1>
+  <p>A search does not return documents; it returns pieces of them, and only those pieces reach the model. Chunking decides what the pieces are. Cut them too small and an answer is split in half; too big and the right sentence drowns in unrelated text; in the wrong place and a chunk no longer says what it is about. This lesson builds three chunkers, measures them on a knowledge base with known answers, and adds the small trick that makes chunks self-explanatory.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 4</span><span class="chip">2 real runs</span><span class="chip">Python + tiktoken</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="why">
+  <h2><span class="n">1</span>Why documents are cut up</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Search needs focused units</div>
+    <p>An embedding (lesson 2.2) is one vector for a whole text. A vector for a 30-page manual is a blur of every topic in it, so it matches every question weakly. A vector for one paragraph about backup retention matches a retention question strongly.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">The prompt has a budget</div>
+    <p>Only a few thousand tokens of context are worth sending (lesson 2.9: cost, latency, dilution). Five focused chunks carry more useful information than one long document cut off half way.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Citations need precise sources</div>
+    <p>"See section Restoring a backup" is checkable; "see the backup manual" is not.</p></div></div>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> A <strong>chunk</strong> is the unit of text that is indexed, retrieved and placed in the prompt. <strong>Chunking</strong> is the rule that splits documents into chunks: by size, by sentences, by the document's own structure, or by meaning.</p></div></div>
+  <p>The rest of Stage 4 uses a small knowledge base for the fictional Acme Cloud: 13 help articles in markdown (the kind of output lesson 4.1 produces), each with an id, a title, a date and the groups allowed to read it, plus 30 test questions, each with the article that answers it and a phrase the answer must contain. Save it as <code>kb.py</code>; every Stage 4 script imports it.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">kb.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 138 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""The Acme Cloud knowledge base used in lessons 4.2 to 4.10: help articles as markdown
+(the kind of output lesson 4.1 produces), with metadata, plus test questions with known answers."""</span>
+
+DOCS = [
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"backups"</span>, <span class="tk-s">"title"</span>: <span class="tk-s">"Backups"</span>, <span class="tk-s">"updated"</span>: <span class="tk-s">"2026-09-01"</span>, <span class="tk-s">"groups"</span>: [<span class="tk-s">"everyone"</span>], <span class="tk-s">"text"</span>: <span class="tk-s">"""
+# Backups
+## How long backups are kept
+Acme Cloud makes a backup of every project once a day. Backups are kept for 30 days on the Team plan, 7 days on Starter and 90 days on Enterprise. After that they are deleted automatically.
+## Where backups are stored
+Backups are stored in the same region as the project and are encrypted at rest with keys managed by Acme. Customers on Enterprise can bring their own encryption keys.
+## Restoring a backup
+Restoring replaces the current project data with the backup. To keep both versions, restore into a new project instead. Restores of projects larger than 500 GB are handled by the support team within one business day.
+"""</span>},
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"backups-2024"</span>, <span class="tk-s">"title"</span>: <span class="tk-s">"Backups (2024 version)"</span>, <span class="tk-s">"updated"</span>: <span class="tk-s">"2024-03-15"</span>, <span class="tk-s">"groups"</span>: [<span class="tk-s">"everyone"</span>], <span class="tk-s">"text"</span>: <span class="tk-s">"""
+# Backups (2024 version)
+## How long backups are kept
+Acme Cloud makes a backup of every project once a day. Backups are kept for 14 days on all plans.
+"""</span>},
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"regions"</span>, <span class="tk-s">"title"</span>: <span class="tk-s">"Regions"</span>, <span class="tk-s">"updated"</span>: <span class="tk-s">"2026-06-10"</span>, <span class="tk-s">"groups"</span>: [<span class="tk-s">"everyone"</span>], <span class="tk-s">"text"</span>: <span class="tk-s">"""
+# Regions
+## Choosing a region
+Every project lives in one region, chosen when the project is created: Frankfurt, Dublin, Virginia, Oregon, Mumbai or Singapore. Pick the region closest to your users for the lowest latency, or the one your data rules require.
+## Moving backups to another region
+Backups can be moved to another region from Settings &gt; Storage. Moving takes up to 24 hours and the project stays available while it runs. Moving the project itself requires a migration, see Data migration.
+"""</span>},
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"billing"</span>, <span class="tk-s">"title"</span>: <span class="tk-s">"Billing and invoices"</span>, <span class="tk-s">"updated"</span>: <span class="tk-s">"2026-08-20"</span>, <span class="tk-s">"groups"</span>: [<span class="tk-s">"everyone"</span>], <span class="tk-s">"text"</span>: <span class="tk-s">"""
+# Billing and invoices
+## Changing your plan
+Upgrades apply immediately and are charged pro rata. Downgrades apply at the end of the current billing month, so you keep the higher limits until then.
+## Invoices and VAT
+Invoices are emailed to the billing contact on the first day of each month and can be downloaded under Settings &gt; Billing. To show a VAT number on invoices, add it under Settings &gt; Billing &gt; Tax details before the invoice is created; past invoices cannot be changed.
+## Failed payments
+If a card payment fails we retry three times over seven days and email the billing contact each time. After the third failure the account becomes read-only until payment succeeds.
+"""</span>},
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"plans"</span>, <span class="tk-s">"title"</span>: <span class="tk-s">"Plans and limits"</span>, <span class="tk-s">"updated"</span>: <span class="tk-s">"2026-08-20"</span>, <span class="tk-s">"groups"</span>: [<span class="tk-s">"everyone"</span>], <span class="tk-s">"text"</span>: <span class="tk-s">"""
+# Plans and limits
+## Plan comparison
+| Plan | Price per month | Storage | Members | Backup days |
+|---|---|---|---|---|
+| Starter | $0 | 5 GB | 3 | 7 |
+| Team | $49 | 500 GB | 50 | 30 |
+| Enterprise | custom | unlimited | unlimited | 90 |
+## Storage over the limit
+When a project goes over its storage limit, uploads are blocked but reading and deleting still work. Free space or upgrade to unblock uploads.
+"""</span>},
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"members"</span>, <span class="tk-s">"title"</span>: <span class="tk-s">"Members and roles"</span>, <span class="tk-s">"updated"</span>: <span class="tk-s">"2026-05-02"</span>, <span class="tk-s">"groups"</span>: [<span class="tk-s">"everyone"</span>], <span class="tk-s">"text"</span>: <span class="tk-s">"""
+# Members and roles
+## Inviting teammates
+Open Settings &gt; Members and choose Invite, then enter a work email address. Invitations expire after 7 days and can be sent again.
+## Roles
+Viewers can read projects. Editors can change projects and deploy. Admins can also manage billing, members and API keys. Every project needs at least one Admin.
+## Removing a member
+Removing a member signs them out of all sessions immediately. Their API keys stop working at the same moment.
+"""</span>},
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"api-keys"</span>, <span class="tk-s">"title"</span>: <span class="tk-s">"API keys"</span>, <span class="tk-s">"updated"</span>: <span class="tk-s">"2026-07-14"</span>, <span class="tk-s">"groups"</span>: [<span class="tk-s">"everyone"</span>], <span class="tk-s">"text"</span>: <span class="tk-s">"""
+# API keys
+## Creating a key
+Admins create API keys under Settings &gt; API keys. A key is shown once; store it in a secrets manager or an environment variable, never in code.
+## Rotating and revoking keys
+Create the new key first, deploy it, then revoke the old one, so nothing breaks. A revoked key stops working within one minute.
+## Rate limits
+Each key may make 600 requests per minute. Above that the API answers 429 with a Retry-After header.
+"""</span>},
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"errors"</span>, <span class="tk-s">"title"</span>: <span class="tk-s">"Error codes"</span>, <span class="tk-s">"updated"</span>: <span class="tk-s">"2026-09-12"</span>, <span class="tk-s">"groups"</span>: [<span class="tk-s">"everyone"</span>], <span class="tk-s">"text"</span>: <span class="tk-s">"""
+# Error codes
+## E-1042 storage quota exceeded
+The project is over its plan's storage limit. Uploads are blocked until space is freed or the plan is upgraded.
+## E-2210 region unavailable
+The region is temporarily unavailable. Requests are retried automatically; check the status page for updates.
+## E-3007 key revoked
+The API key used was revoked or belongs to a removed member. Create a new key under Settings &gt; API keys.
+"""</span>},
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"security"</span>, <span class="tk-s">"title"</span>: <span class="tk-s">"Security and sign-in"</span>, <span class="tk-s">"updated"</span>: <span class="tk-s">"2026-04-30"</span>, <span class="tk-s">"groups"</span>: [<span class="tk-s">"everyone"</span>], <span class="tk-s">"text"</span>: <span class="tk-s">"""
+# Security and sign-in
+## Single sign-on
+Enterprise customers can require single sign-on (SSO) with SAML or OpenID Connect. Once SSO is required, password sign-in is disabled for all members.
+## Two-factor authentication
+Every member can turn on two-factor authentication with an authenticator app. Admins can require it for the whole organisation.
+"""</span>},
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"export"</span>, <span class="tk-s">"title"</span>: <span class="tk-s">"Exporting and deleting data"</span>, <span class="tk-s">"updated"</span>: <span class="tk-s">"2026-02-18"</span>, <span class="tk-s">"groups"</span>: [<span class="tk-s">"everyone"</span>], <span class="tk-s">"text"</span>: <span class="tk-s">"""
+# Exporting and deleting data
+## Exporting a project
+Admins can export a project as a ZIP archive from Settings &gt; Data. Exports of up to 50 GB are ready within an hour; larger exports are split into parts.
+## Deleting a project
+Deleted projects can be restored for 14 days from Settings &gt; Trash. After 14 days the project and all its backups are deleted permanently.
+"""</span>},
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"status"</span>, <span class="tk-s">"title"</span>: <span class="tk-s">"Outages and status"</span>, <span class="tk-s">"updated"</span>: <span class="tk-s">"2026-09-30"</span>, <span class="tk-s">"groups"</span>: [<span class="tk-s">"everyone"</span>], <span class="tk-s">"text"</span>: <span class="tk-s">"""
+# Outages and status
+## Checking service status
+The status page at status.acme.example shows the current state of every region and the history of incidents. You can subscribe to email or SMS updates.
+## Service credits
+If monthly uptime falls below 99.9% on Team or Enterprise, you can claim a service credit of 10% of that month's fee within 30 days.
+"""</span>},
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"runbook"</span>, <span class="tk-s">"title"</span>: <span class="tk-s">"Incident runbook (internal)"</span>, <span class="tk-s">"updated"</span>: <span class="tk-s">"2026-09-05"</span>, <span class="tk-s">"groups"</span>: [<span class="tk-s">"staff"</span>], <span class="tk-s">"text"</span>: <span class="tk-s">"""
+# Incident runbook (internal)
+## Region outage
+Page the on-call engineer, post on the status page within 15 minutes, and move affected Enterprise customers to the standby region after one hour.
+"""</span>},
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"discounts"</span>, <span class="tk-s">"title"</span>: <span class="tk-s">"Pricing exceptions (internal)"</span>, <span class="tk-s">"updated"</span>: <span class="tk-s">"2026-08-01"</span>, <span class="tk-s">"groups"</span>: [<span class="tk-s">"sales"</span>], <span class="tk-s">"text"</span>: <span class="tk-s">"""
+# Pricing exceptions (internal)
+## Discounts
+Sales may offer up to 20% off the Team plan for annual contracts. Anything above 20% needs approval from the head of sales.
+"""</span>},
+]
+
+<span class="tk-c"># (question, id of the document that answers it, a short phrase the answer must contain)</span>
+QUESTIONS = [
+    (<span class="tk-s">"How long are backups kept on the Team plan?"</span>, <span class="tk-s">"backups"</span>, <span class="tk-s">"30 days"</span>),
+    (<span class="tk-s">"How many days of backups does Starter keep?"</span>, <span class="tk-s">"backups"</span>, <span class="tk-s">"7 days"</span>),
+    (<span class="tk-s">"Can I use my own encryption keys?"</span>, <span class="tk-s">"backups"</span>, <span class="tk-s">"bring their own encryption keys"</span>),
+    (<span class="tk-s">"What happens to my current data when I restore a backup?"</span>, <span class="tk-s">"backups"</span>, <span class="tk-s">"replaces the current project data"</span>),
+    (<span class="tk-s">"Who handles restores of very large projects?"</span>, <span class="tk-s">"backups"</span>, <span class="tk-s">"support team"</span>),
+    (<span class="tk-s">"Which regions can I choose?"</span>, <span class="tk-s">"regions"</span>, <span class="tk-s">"Frankfurt"</span>),
+    (<span class="tk-s">"How long does it take to move backups to another region?"</span>, <span class="tk-s">"regions"</span>, <span class="tk-s">"24 hours"</span>),
+    (<span class="tk-s">"Is the project still available while backups move?"</span>, <span class="tk-s">"regions"</span>, <span class="tk-s">"stays available"</span>),
+    (<span class="tk-s">"When does a downgrade take effect?"</span>, <span class="tk-s">"billing"</span>, <span class="tk-s">"end of the current billing month"</span>),
+    (<span class="tk-s">"How do I get my VAT number on invoices?"</span>, <span class="tk-s">"billing"</span>, <span class="tk-s">"Tax details"</span>),
+    (<span class="tk-s">"What happens if my card payment fails?"</span>, <span class="tk-s">"billing"</span>, <span class="tk-s">"read-only"</span>),
+    (<span class="tk-s">"How much does the Team plan cost?"</span>, <span class="tk-s">"plans"</span>, <span class="tk-s">"$49"</span>),
+    (<span class="tk-s">"How many members can a Starter account have?"</span>, <span class="tk-s">"plans"</span>, <span class="tk-s">"| 3 |"</span>),
+    (<span class="tk-s">"What happens when I go over my storage limit?"</span>, <span class="tk-s">"plans"</span>, <span class="tk-s">"uploads are blocked"</span>),
+    (<span class="tk-s">"How do I invite a teammate?"</span>, <span class="tk-s">"members"</span>, <span class="tk-s">"Invite"</span>),
+    (<span class="tk-s">"How long are invitations valid?"</span>, <span class="tk-s">"members"</span>, <span class="tk-s">"7 days"</span>),
+    (<span class="tk-s">"Which role can manage billing?"</span>, <span class="tk-s">"members"</span>, <span class="tk-s">"Admins"</span>),
+    (<span class="tk-s">"What happens to API keys of a removed member?"</span>, <span class="tk-s">"members"</span>, <span class="tk-s">"stop working"</span>),
+    (<span class="tk-s">"How should I store an API key?"</span>, <span class="tk-s">"api-keys"</span>, <span class="tk-s">"secrets manager"</span>),
+    (<span class="tk-s">"How do I rotate an API key without downtime?"</span>, <span class="tk-s">"api-keys"</span>, <span class="tk-s">"Create the new key first"</span>),
+    (<span class="tk-s">"What is the API rate limit per key?"</span>, <span class="tk-s">"api-keys"</span>, <span class="tk-s">"600 requests per minute"</span>),
+    (<span class="tk-s">"What does error E-1042 mean?"</span>, <span class="tk-s">"errors"</span>, <span class="tk-s">"storage limit"</span>),
+    (<span class="tk-s">"I get E-3007, what should I do?"</span>, <span class="tk-s">"errors"</span>, <span class="tk-s">"Create a new key"</span>),
+    (<span class="tk-s">"What does E-2210 mean?"</span>, <span class="tk-s">"errors"</span>, <span class="tk-s">"temporarily unavailable"</span>),
+    (<span class="tk-s">"Can we force everyone to use SSO?"</span>, <span class="tk-s">"security"</span>, <span class="tk-s">"require single sign-on"</span>),
+    (<span class="tk-s">"How do I turn on two-factor authentication?"</span>, <span class="tk-s">"security"</span>, <span class="tk-s">"authenticator app"</span>),
+    (<span class="tk-s">"How do I download all data of a project?"</span>, <span class="tk-s">"export"</span>, <span class="tk-s">"ZIP archive"</span>),
+    (<span class="tk-s">"Can I undo deleting a project?"</span>, <span class="tk-s">"export"</span>, <span class="tk-s">"restored for 14 days"</span>),
+    (<span class="tk-s">"Where can I see if there is an outage?"</span>, <span class="tk-s">"status"</span>, <span class="tk-s">"status page"</span>),
+    (<span class="tk-s">"What compensation do I get for downtime?"</span>, <span class="tk-s">"status"</span>, <span class="tk-s">"service credit of 10%"</span>),
+]</code></pre></details></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>DOCS</code></strong> is a list of dictionaries, one per article: <code>id</code>, <code>title</code>, <code>updated</code> (date of the last change), <code>groups</code> (who may read it) and <code>text</code> in markdown with <code>##</code> section headings. Two articles are internal (groups "staff" and "sales") and one is an outdated 2024 version; lessons 4.8 and 4.9 use those.</li>
+    <li><strong><code>QUESTIONS</code></strong> holds (question, id of the article with the answer, a phrase that must appear in the answer). These known answers make every later step measurable.</li>
+  </ul>
+</section>
+
+<section class="sec" id="strategies">
+  <h2><span class="n">2</span>Three ways to cut</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">chunking.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 70 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> re
+
+<span class="tk-k">import</span> tiktoken
+<span class="tk-k">from</span> pydantic <span class="tk-k">import</span> BaseModel
+
+<span class="tk-k">from</span> kb <span class="tk-k">import</span> DOCS
+
+enc = tiktoken.get_encoding(<span class="tk-s">"o200k_base"</span>)
+
+
+<span class="tk-k">class</span> <span class="tk-f">Chunk</span>(BaseModel):
+    id: str
+    doc_id: str
+    section: str
+    text: str
+    tokens: int
+
+
+<span class="tk-k">def</span> <span class="tk-f">make</span>(doc, n, section, text):
+    <span class="tk-k">return</span> Chunk(id=<span class="tk-s">f"</span>{doc[<span class="tk-s">'id'</span>]}<span class="tk-s">#</span>{n}<span class="tk-s">"</span>, doc_id=doc[<span class="tk-s">"id"</span>], section=section, text=text.strip(), tokens=<span class="tk-f">len</span>(enc.encode(text)))
+
+
+<span class="tk-k">def</span> <span class="tk-f">plain</span>(doc):
+    <span class="tk-s">"""The document as one string without markdown headings (what a format-blind pipeline sees)."""</span>
+    <span class="tk-k">return</span> <span class="tk-s">" "</span>.join(l.strip() <span class="tk-k">for</span> l <span class="tk-k">in</span> doc[<span class="tk-s">"text"</span>].splitlines() <span class="tk-k">if</span> l.strip() <span class="tk-k">and</span> <span class="tk-k">not</span> l.startswith(<span class="tk-s">"#"</span>))
+
+
+<span class="tk-k">def</span> <span class="tk-f">fixed_size</span>(doc, size=<span class="tk-n">40</span>, overlap=<span class="tk-n">0</span>):
+    <span class="tk-s">"""Cut every `size` tokens, ignoring sentences; consecutive chunks share `overlap` tokens."""</span>
+    ids = enc.encode(plain(doc))
+    step = size - overlap
+    <span class="tk-k">return</span> [make(doc, n, <span class="tk-s">""</span>, enc.decode(ids[i:i + size])) <span class="tk-k">for</span> n, i <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(<span class="tk-f">range</span>(<span class="tk-n">0</span>, <span class="tk-f">len</span>(ids), step)) <span class="tk-k">if</span> ids[i:i + size]]
+
+
+<span class="tk-k">def</span> <span class="tk-f">by_sentence</span>(doc, max_tokens=<span class="tk-n">60</span>):
+    <span class="tk-s">"""Pack whole sentences into chunks of at most `max_tokens`."""</span>
+    sentences = re.split(<span class="tk-s">r"(?&lt;=[.!?])\s+"</span>, plain(doc))
+    chunks, current = [], <span class="tk-s">""</span>
+    <span class="tk-k">for</span> s <span class="tk-k">in</span> sentences:
+        <span class="tk-k">if</span> current <span class="tk-k">and</span> <span class="tk-f">len</span>(enc.encode(current + <span class="tk-s">" "</span> + s)) &gt; max_tokens:
+            chunks.append(current)
+            current = s
+        <span class="tk-k">else</span>:
+            current = (current + <span class="tk-s">" "</span> + s).strip()
+    <span class="tk-k">if</span> current:
+        chunks.append(current)
+    <span class="tk-k">return</span> [make(doc, n, <span class="tk-s">""</span>, c) <span class="tk-k">for</span> n, c <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(chunks)]
+
+
+<span class="tk-k">def</span> <span class="tk-f">by_heading</span>(doc, with_title=<span class="tk-k">True</span>):
+    <span class="tk-s">"""One chunk per '##' section; optionally start each chunk with 'Document &gt; Section' as context."""</span>
+    parts = re.split(<span class="tk-s">r"^## "</span>, doc[<span class="tk-s">"text"</span>], flags=re.M)[<span class="tk-n">1</span>:]
+    chunks = []
+    <span class="tk-k">for</span> n, part <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(parts):
+        section, _, body = part.partition(<span class="tk-s">"\n"</span>)
+        header = <span class="tk-s">f"</span>{doc[<span class="tk-s">'title'</span>]}<span class="tk-s"> &gt; </span>{section.strip()}<span class="tk-s">\n</span><span class="tk-s">"</span> <span class="tk-k">if</span> with_title <span class="tk-k">else</span> <span class="tk-s">""</span>
+        chunks.append(make(doc, n, section.strip(), header + body.strip()))
+    <span class="tk-k">return</span> chunks
+
+
+<span class="tk-k">def</span> <span class="tk-f">chunk_all</span>(strategy=by_heading, **kw):
+    <span class="tk-k">return</span> [c <span class="tk-k">for</span> d <span class="tk-k">in</span> DOCS <span class="tk-k">for</span> c <span class="tk-k">in</span> strategy(d, **kw)]
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    doc = DOCS[<span class="tk-n">0</span>]
+    <span class="tk-k">for</span> name, chunks <span class="tk-k">in</span> [(<span class="tk-s">"fixed 40 tokens"</span>, fixed_size(doc, <span class="tk-n">40</span>)), (<span class="tk-s">"sentences, max 60"</span>, by_sentence(doc, <span class="tk-n">60</span>)), (<span class="tk-s">"headings"</span>, by_heading(doc))]:
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">--- </span>{name}<span class="tk-s">: </span>{<span class="tk-f">len</span>(chunks)}<span class="tk-s"> chunks</span><span class="tk-s">"</span>)
+        <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks:
+            <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  [</span>{c.tokens:<span class="tk-s">3d</span>}<span class="tk-s"> tok] </span>{c.text[:<span class="tk-n">95</span>]!r}{<span class="tk-s">'...'</span> <span class="tk-k">if</span> <span class="tk-f">len</span>(c.text) &gt; <span class="tk-n">95</span> <span class="tk-k">else</span> <span class="tk-s">''</span>}<span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>--- fixed 40 tokens: 4 chunks
+  [ 40 tok] 'Acme Cloud makes a backup of every project once a day. Backups are kept for 30 days on the Team'...
+  [ 40 tok] 'they are deleted automatically. Backups are stored in the same region as the project and are en'...
+  [ 40 tok] 'replaces the current project data with the backup. To keep both versions, restore into a new pr'...
+  [  1 tok] '.'
+--- sentences, max 60: 3 chunks
+  [ 45 tok] 'Acme Cloud makes a backup of every project once a day. Backups are kept for 30 days on the Team'...
+  [ 56 tok] 'Backups are stored in the same region as the project and are encrypted at rest with keys manage'...
+  [ 20 tok] 'Restores of projects larger than 500 GB are handled by the support team within one business day'...
+--- headings: 3 chunks
+  [ 54 tok] 'Backups &gt; How long backups are kept\nAcme Cloud makes a backup of every project once a day. Back'...
+  [ 41 tok] 'Backups &gt; Where backups are stored\nBackups are stored in the same region as the project and are'...
+  [ 51 tok] 'Backups &gt; Restoring a backup\nRestoring replaces the current project data with the backup. To ke'...</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 216" role="img" aria-label="Three rows of coloured blocks showing how fixed-size, sentence and heading chunking cut the same document">
+      <text x="0" y="22" class="v">fixed 40 tokens</text>
+      <rect x="0.0" y="30" width="167.7" height="26" rx="5" class="box a"/>
+      <text x="6" y="47" class="w" style="font-size:10px">Acme Cloud makes a backu…</text>
+      <rect x="170.7" y="30" width="167.7" height="26" rx="5" class="box b"/>
+      <text x="176.7" y="47" class="w" style="font-size:10px">they are deleted automat…</text>
+      <rect x="341.3" y="30" width="167.7" height="26" rx="5" class="box g"/>
+      <text x="347.3" y="47" class="w" style="font-size:10px">replaces the current pro…</text>
+      <rect x="512.0" y="30" width="2.0" height="26" rx="5" class="box o"/>
+      <text x="0" y="84" class="v">sentences, max 60</text>
+      <rect x="0.0" y="92" width="189.0" height="26" rx="5" class="box a"/>
+      <text x="6" y="109" class="w" style="font-size:10px">Acme Cloud makes a backup o…</text>
+      <rect x="192.0" y="92" width="235.9" height="26" rx="5" class="box b"/>
+      <text x="198.0" y="109" class="w" style="font-size:10px">Backups are stored in the same reg…</text>
+      <rect x="430.9" y="92" width="82.3" height="26" rx="5" class="box g"/>
+      <text x="436.9" y="109" class="w" style="font-size:10px">Restores of …</text>
+      <text x="0" y="146" class="v">headings</text>
+      <rect x="0.0" y="154" width="227.4" height="26" rx="5" class="box a"/>
+      <text x="6" y="171" class="w" style="font-size:10px">Acme Cloud makes a backup of eve…</text>
+      <rect x="230.4" y="154" width="171.9" height="26" rx="5" class="box b"/>
+      <text x="236.4" y="171" class="w" style="font-size:10px">Backups are stored in th…</text>
+      <rect x="405.3" y="154" width="214.6" height="26" rx="5" class="box g"/>
+      <text x="411.3" y="171" class="w" style="font-size:10px">Restoring replaces the current …</text>
+      <text x="0" y="206">Fixed size cuts wherever the count runs out, even mid-word; the last fixed chunk is a lone ".".</text>
+    </svg></div>
+    <figcaption>The Backups article cut three ways by chunking.py (bar length = tokens). Sentence packing never cuts a sentence; heading chunks follow the author's own sections and carry their titles.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>class Chunk(BaseModel)</code></strong>: every chunk records its own id (<code>backups#0</code>), its document, its section, the text and its token count.</li>
+    <li><strong><code>plain(doc)</code></strong> joins the article's lines without the headings: what a pipeline that ignores structure would have.</li>
+    <li><strong><code>fixed_size(doc, size, overlap)</code></strong> encodes the text into tokens (lesson 2.1) and takes slices <code>ids[i:i + size]</code>, moving forward by <code>size - overlap</code> each time, so consecutive chunks share <code>overlap</code> tokens. <code>enc.decode</code> turns each slice back into text.</li>
+    <li><strong><code>by_sentence(doc, max_tokens)</code></strong> splits at sentence ends with the regex <code>(?&lt;=[.!?])\s+</code> (whitespace that follows a full stop, "!" or "?") and adds sentences to the current chunk until the next one would exceed the limit.</li>
+    <li><strong><code>by_heading(doc)</code></strong> splits the markdown at every line starting with <code>## </code> (<code>re.M</code> makes <code>^</code> match at each line start). <code>part.partition("\n")</code> separates the heading line from the body, and the chunk starts with <code>"Backups &gt; How long backups are kept"</code>.</li>
+    <li><strong><code>chunk_all(strategy, **kw)</code></strong> applies one strategy to every document; the function itself is passed as an argument.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Fixed size cuts blindly:</strong> the first chunk ends with "kept for 30 days on the Team", the second starts "they are deleted automatically", and the last chunk is a single full stop.</li>
+    <li><strong>Sentence packing never breaks a sentence</strong>, but its chunks follow the token budget, not the topics: the second mixes storage with the start of restoring.</li>
+    <li><strong>Heading chunks follow the author's sections,</strong> and each begins with the article and section title, so even out of context a chunk says what it is about.</li>
+  </ul>
+</section>
+
+<section class="sec" id="measure">
+  <h2><span class="n">3</span>Measuring chunkers before any search</h2>
+  <p>One property can be checked without a search engine: for each test question, is the phrase that answers it contained complete in one chunk of the right article? If the answer is split across two chunks, no search can return it whole.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">chunk_compare.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> statistics
+
+<span class="tk-k">from</span> chunking <span class="tk-k">import</span> by_heading, by_sentence, chunk_all, fixed_size
+<span class="tk-k">from</span> kb <span class="tk-k">import</span> QUESTIONS
+
+
+<span class="tk-k">def</span> <span class="tk-f">report</span>(name, chunks):
+    by_doc = {}
+    <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks:
+        by_doc.setdefault(c.doc_id, []).append(c)
+    <span class="tk-c"># an answer is "covered" if its key phrase sits complete inside one chunk of the right document</span>
+    covered = <span class="tk-f">sum</span>(<span class="tk-f">any</span>(phrase <span class="tk-k">in</span> c.text <span class="tk-k">for</span> c <span class="tk-k">in</span> by_doc[doc]) <span class="tk-k">for</span> _, doc, phrase <span class="tk-k">in</span> QUESTIONS)
+    cut = <span class="tk-f">sum</span>(<span class="tk-k">not</span> c.text.rstrip().endswith((<span class="tk-s">"."</span>, <span class="tk-s">"|"</span>, <span class="tk-s">"!"</span>, <span class="tk-s">"?"</span>)) <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks)
+    sizes = [c.tokens <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks]
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name:<span class="tk-s">24s</span>}<span class="tk-s"> </span>{<span class="tk-f">len</span>(chunks):<span class="tk-s">4d</span>}<span class="tk-s"> chunks  median </span>{statistics.median(sizes):<span class="tk-s">4.0f</span>}<span class="tk-s"> tok  </span><span class="tk-s">"</span>
+          <span class="tk-s">f"</span><span class="tk-s">ends mid-sentence </span>{cut / <span class="tk-f">len</span>(chunks):<span class="tk-s">4.0%</span>}<span class="tk-s">  answers intact </span>{covered}<span class="tk-s">/</span>{<span class="tk-f">len</span>(QUESTIONS)}<span class="tk-s">"</span>)
+
+
+<span class="tk-k">for</span> size <span class="tk-k">in</span> (<span class="tk-n">20</span>, <span class="tk-n">40</span>, <span class="tk-n">80</span>):
+    report(<span class="tk-s">f"</span><span class="tk-s">fixed </span>{size}<span class="tk-s">"</span>, chunk_all(fixed_size, size=size))
+report(<span class="tk-s">"fixed 40, overlap 10"</span>, chunk_all(fixed_size, size=<span class="tk-n">40</span>, overlap=<span class="tk-n">10</span>))
+report(<span class="tk-s">"sentences, max 60"</span>, chunk_all(by_sentence, max_tokens=<span class="tk-n">60</span>))
+report(<span class="tk-s">"headings"</span>, chunk_all(by_heading))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>fixed 20                   54 chunks  median   20 tok  ends mid-sentence  70%  answers intact 25/30
+fixed 40                   30 chunks  median   40 tok  ends mid-sentence  53%  answers intact 28/30
+fixed 80                   19 chunks  median   58 tok  ends mid-sentence  32%  answers intact 29/30
+fixed 40, overlap 10       36 chunks  median   38 tok  ends mid-sentence  47%  answers intact 30/30
+sentences, max 60          24 chunks  median   32 tok  ends mid-sentence   0%  answers intact 30/30
+headings                   28 chunks  median   39 tok  ends mid-sentence   0%  answers intact 30/30</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 220" role="img" aria-label="Bars per chunking strategy of answers kept intact and chunks ending mid-sentence">
+      <text x="0" y="14" class="h">Answers intact in one chunk (of 30)</text>
+      <text x="400" y="14" class="h">Chunks ending mid-sentence</text>
+      <text x="0" y="45" class="v" style="font-size:11px">fixed 20</text>
+      <rect x="150" y="30" width="166.7" height="20" rx="4" class="box o"/><text x="322.7" y="45" style="font-size:11px">25</text>
+      <rect x="400" y="30" width="140.0" height="20" rx="4" class="box r"/><text x="546.0" y="45" style="font-size:11px">70%</text>
+      <text x="0" y="75" class="v" style="font-size:11px">fixed 40</text>
+      <rect x="150" y="60" width="186.7" height="20" rx="4" class="box o"/><text x="342.7" y="75" style="font-size:11px">28</text>
+      <rect x="400" y="60" width="106.0" height="20" rx="4" class="box r"/><text x="512.0" y="75" style="font-size:11px">53%</text>
+      <text x="0" y="105" class="v" style="font-size:11px">fixed 80</text>
+      <rect x="150" y="90" width="193.3" height="20" rx="4" class="box o"/><text x="349.3" y="105" style="font-size:11px">29</text>
+      <rect x="400" y="90" width="64.0" height="20" rx="4" class="box r"/><text x="470.0" y="105" style="font-size:11px">32%</text>
+      <text x="0" y="135" class="v" style="font-size:11px">fixed 40, overlap 10</text>
+      <rect x="150" y="120" width="200.0" height="20" rx="4" class="box g"/><text x="356.0" y="135" style="font-size:11px">30</text>
+      <rect x="400" y="120" width="94.0" height="20" rx="4" class="box r"/><text x="500.0" y="135" style="font-size:11px">47%</text>
+      <text x="0" y="165" class="v" style="font-size:11px">sentences, max 60</text>
+      <rect x="150" y="150" width="200.0" height="20" rx="4" class="box g"/><text x="356.0" y="165" style="font-size:11px">30</text>
+      <rect x="400" y="150" width="2.0" height="20" rx="4" class="box r"/><text x="408" y="165" style="font-size:11px">0%</text>
+      <text x="0" y="195" class="v" style="font-size:11px">headings</text>
+      <rect x="150" y="180" width="200.0" height="20" rx="4" class="box g"/><text x="356.0" y="195" style="font-size:11px">30</text>
+      <rect x="400" y="180" width="2.0" height="20" rx="4" class="box r"/><text x="408" y="195" style="font-size:11px">0%</text>
+    </svg></div>
+    <figcaption>From chunk_compare.py. Small fixed chunks split answers; overlap rescues them at the cost of more chunks; sentence and heading chunking keep every answer intact without cutting sentences.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>by_doc</code></strong> groups chunks by article with <code>setdefault</code>, which creates an empty list the first time an article id appears.</li>
+    <li><strong><code>covered</code></strong> counts questions whose phrase appears inside at least one chunk of the article that answers it (<code>any(...)</code> is true if one chunk contains it).</li>
+    <li><strong><code>cut</code></strong> counts chunks that do not end with sentence punctuation or a table cell (<code>|</code>).</li>
+    <li><strong>The runs</strong> compare fixed sizes of 20, 40 and 80 tokens, 40 with 10 tokens of overlap, sentence packing and heading chunks.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Small fixed chunks break answers:</strong> at 20 tokens, 5 of 30 answers are split; at 40, 2; at 80, 1. Bigger chunks split less, but every chunk then carries more unrelated text.</li>
+    <li><strong>Overlap repairs the cuts:</strong> 40 tokens with 10 overlapping keeps all 30 answers, at the price of 36 chunks instead of 30 and text stored twice.</li>
+    <li><strong>Sentence and heading chunking keep all 30 answers and cut no sentences.</strong> Heading chunks also align with topics and carry titles, which matters for search in lesson 4.3.</li>
+    <li><strong>Small documents hide the size problem.</strong> These articles have short sections. In real manuals a section can run for pages, so heading chunking is combined with a size limit: split long sections further by sentences.</li>
+  </ul>
+</section>
+
+<section class="sec" id="practice">
+  <h2><span class="n">4</span>Choosing in practice</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Follow structure first, then cap the size</div>
+    <p>Split on headings when the documents have them (lesson 4.1 kept them as markdown for this reason), then split long sections by sentences or paragraphs up to a limit, commonly a few hundred tokens. Keep tables and code blocks whole.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Give every chunk its context</div>
+    <p>Prefix each chunk with its document and section title ("Backups &gt; Restoring a backup"). A chunk that says "It takes up to 24 hours" is useless on its own; with the heading it is findable and understandable. Some systems go further and have a model write a one-sentence summary of the surrounding document into each chunk.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Small for search, larger for reading</div>
+    <p>A common pattern indexes small chunks for precise matching but sends the model the surrounding section or neighbouring chunks ("parent" or "window" retrieval), so it sees enough context to answer.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Measure, do not guess</div>
+    <p>Chunk size interacts with the embedding model, the questions and the documents. Decide with retrieval evaluation (lesson 4.9), as with prompts and models (lessons 3.2 and 3.7).</p></div></div>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why not index whole documents?</span><span class="chev"></span></summary>
+    <div class="ans"><p>One vector for a long document mixes all its topics and matches no question well; whole documents blow the context budget; and citations become vague. Chunks give focused vectors, small prompts and precise sources.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">What does overlap fix, and what does it cost?</span><span class="chev"></span></summary>
+    <div class="ans"><p>It keeps text near a cut in both neighbouring chunks, so an answer split by a fixed-size cut appears whole in one of them (30/30 with overlap against 28/30 without). It costs more chunks, more storage and duplicated results.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Why prefix chunks with "Document &gt; Section"?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A chunk taken out of its document often lacks its subject ("It takes 24 hours"). The prefix restores it, so the chunk matches questions about that subject and the model understands what it is reading.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Interview question: "How would you choose a chunking strategy for a new corpus?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Look at the documents: if they have structure, split on it, cap the size, and keep tables whole; add document and section titles to each chunk. Then compare a few strategies and sizes with retrieval metrics on real questions, and consider indexing small chunks while returning their parent sections.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Chunks are what search returns and what the model reads; their size, boundaries and context decide what can be found.</p>
+  <ul>
+    <li>Fixed-size chunks are simple but cut sentences and answers; overlap reduces the damage at a cost.</li>
+    <li>Sentence packing respects sentences; heading chunks respect the author's topics.</li>
+    <li>Prefix chunks with document and section titles so they stand on their own.</li>
+    <li>Structure first, then a size cap; keep tables whole; measure with real questions.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>embeddings for retrieval</strong>. Turning chunks and questions into vectors and finding the closest ones.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

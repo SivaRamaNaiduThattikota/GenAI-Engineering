@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>4.6 · Reranking</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l4-6" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 4 · Working with your data</span></div>
+  <h1>4.6 Reranking</h1>
+  <p>Lesson 4.5 found the right article in the top five for 90% of questions, but first only three quarters of the time. Reranking fixes the order: after a fast first search, a slower and more careful model scores each of the top candidates against the question and reorders them. This lesson trains a small reranker on the test questions, measures it fairly with cross-validation, and explains the neural rerankers used in production.</p>
+  <div class="chips"><span class="chip">~40 min</span><span class="chip">Stage 4</span><span class="chip">1 real run</span><span class="chip">Python + NumPy</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="idea">
+  <h2><span class="n">1</span>Two stages: find, then order</h2>
+  <p>First-stage retrieval must be cheap per chunk, because it looks at all of them: chunk vectors and word counts are computed in advance, and a query only compares against them. That limits how carefully it can judge relevance. A <strong>reranker</strong> can afford to be expensive per pair, because it only looks at the 10 to 100 candidates the first stage returned.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 160" role="img" aria-label="Two-stage retrieval: retrieve many candidates fast, rerank a few carefully, send the best to the prompt">
+      <defs><marker id="a46a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="40" width="110" height="60" rx="9" class="box o"/><text x="55.0" y="59.0" class="mid w">all chunks</text><text x="55.0" y="74.0" class="mid w">(thousands to</text><text x="55.0" y="89.0" class="mid w">millions)</text>
+      <path d="M112 70 L 140 70" class="arr " marker-end="url(#a46a)"/>
+      <rect x="142" y="40" width="140" height="60" rx="9" class="box a"/><text x="212.0" y="59.0" class="mid w">stage 1: retrieve</text><text x="212.0" y="74.0" class="mid w">hybrid search, fast,</text><text x="212.0" y="89.0" class="mid w">top 10 to 100</text>
+      <path d="M284 70 L 312 70" class="arr " marker-end="url(#a46a)"/>
+      <rect x="314" y="40" width="150" height="60" rx="9" class="box b"/><text x="389.0" y="59.0" class="mid w">stage 2: rerank</text><text x="389.0" y="74.0" class="mid w">careful score for each</text><text x="389.0" y="89.0" class="mid w">(question, chunk) pair</text>
+      <path d="M466 70 L 494 70" class="arr " marker-end="url(#a46a)"/>
+      <rect x="496" y="40" width="144" height="60" rx="9" class="box g"/><text x="568.0" y="66.5" class="mid w">best 3 to 5</text><text x="568.0" y="81.5" class="mid w">into the prompt</text>
+      <text x="212" y="126" style="text-anchor:middle;font-size:11px">cheap per chunk: vectors and</text>
+      <text x="212" y="142" style="text-anchor:middle;font-size:11px">word counts computed in advance</text>
+      <text x="389" y="126" style="text-anchor:middle;font-size:11px">expensive per pair: runs at</text>
+      <text x="389" y="142" style="text-anchor:middle;font-size:11px">query time, so only on a few</text>
+    </svg></div>
+    <figcaption>Retrieve broadly and cheaply, then rerank a short list carefully. The first stage decides what can be found; the second decides what comes first.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> A <strong>reranker</strong> takes a question and a short list of retrieved chunks and returns a relevance score for each (question, chunk) pair, used to reorder the list. In production it is usually a <strong>cross-encoder</strong>: a transformer that reads the question and the chunk together.</p></div></div>
+  <p>Why reading them together helps: an embedding model encodes the chunk without knowing the question (it had to, the chunk was embedded in advance), so it can only capture the chunk's general topic. A cross-encoder sees both at once, and its attention (lesson 2.3) can check whether this chunk actually says who may manage billing, not just that it is about billing.</p>
+</section>
+
+<section class="sec" id="build">
+  <h2><span class="n">2</span>A learned reranker</h2>
+  <p>Without a neural cross-encoder, the same principle can be shown with a classic learning-to-rank model: describe each (question, candidate) pair with a few numbers, and learn from examples how to weigh them. The label is whether the candidate chunk contains the answer, and the test is honest: the model is always evaluated on questions it was not trained on.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">rerank.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 63 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">from</span> embed <span class="tk-k">import</span> words
+<span class="tk-k">from</span> hybrid <span class="tk-k">import</span> C, bm25, chunks, hybrid, lsa
+<span class="tk-k">from</span> kb <span class="tk-k">import</span> QUESTIONS
+
+
+<span class="tk-k">def</span> <span class="tk-f">features</span>(q, i):
+    <span class="tk-s">"""Describe one (question, chunk) pair with a few numbers a reranker can weigh."""</span>
+    qw, cw = <span class="tk-f">set</span>(words(q)), words(chunks[i].text)
+    title = <span class="tk-f">set</span>(words(chunks[i].text.split(<span class="tk-s">"\n"</span>)[<span class="tk-n">0</span>]))
+    pairs_q = <span class="tk-f">set</span>(<span class="tk-f">zip</span>(words(q), words(q)[<span class="tk-n">1</span>:]))
+    <span class="tk-k">return</span> np.array([
+        bm25.scores(q)[i] / <span class="tk-n">10</span>,                      <span class="tk-c"># keyword match</span>
+        <span class="tk-f">float</span>(C[i] @ lsa.embed([q])[<span class="tk-n">0</span>]),             <span class="tk-c"># dense similarity</span>
+        <span class="tk-f">len</span>(qw &amp; <span class="tk-f">set</span>(cw)) / <span class="tk-f">max</span>(<span class="tk-f">len</span>(qw), <span class="tk-n">1</span>),         <span class="tk-c"># share of question words found in the chunk</span>
+        <span class="tk-f">len</span>(qw &amp; title) / <span class="tk-f">max</span>(<span class="tk-f">len</span>(qw), <span class="tk-n">1</span>),           <span class="tk-c"># share found in the chunk's title line</span>
+        <span class="tk-f">len</span>(pairs_q &amp; <span class="tk-f">set</span>(<span class="tk-f">zip</span>(cw, cw[<span class="tk-n">1</span>:]))) / <span class="tk-f">max</span>(<span class="tk-f">len</span>(pairs_q), <span class="tk-n">1</span>),   <span class="tk-c"># word pairs in the same order</span>
+        <span class="tk-n">1.0</span>,                                         <span class="tk-c"># a constant: the model's bias term</span>
+    ])
+
+
+<span class="tk-k">def</span> <span class="tk-f">candidates</span>(q, n=<span class="tk-n">10</span>):
+    <span class="tk-k">return</span> hybrid(q)[:n]                             <span class="tk-c"># rerank only the top few from the first stage</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">train</span>(qs, steps=<span class="tk-n">3000</span>, lr=<span class="tk-n">0.5</span>):
+    X, y = [], []
+    <span class="tk-k">for</span> q, _, phrase <span class="tk-k">in</span> qs:
+        <span class="tk-k">for</span> i <span class="tk-k">in</span> candidates(q):
+            X.append(features(q, i))
+            y.append(<span class="tk-f">float</span>(phrase <span class="tk-k">in</span> chunks[i].text))  <span class="tk-c"># 1 if this candidate contains the answer</span>
+    X, y = np.array(X), np.array(y)
+    w = np.zeros(X.shape[<span class="tk-n">1</span>])
+    <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(steps):                            <span class="tk-c"># logistic regression by gradient descent</span>
+        p = <span class="tk-n">1</span> / (<span class="tk-n">1</span> + np.exp(-X @ w))
+        w -= lr * X.T @ (p - y) / <span class="tk-f">len</span>(y)
+    <span class="tk-k">return</span> w
+
+
+<span class="tk-k">def</span> <span class="tk-f">top1</span>(q, w=<span class="tk-k">None</span>):
+    cand = candidates(q)
+    <span class="tk-k">if</span> w <span class="tk-k">is</span> <span class="tk-k">None</span>:
+        <span class="tk-k">return</span> cand[<span class="tk-n">0</span>]                               <span class="tk-c"># the first stage's order</span>
+    <span class="tk-k">return</span> <span class="tk-f">max</span>(cand, key=<span class="tk-k">lambda</span> i: features(q, i) @ w)
+
+
+folds = [QUESTIONS[k::<span class="tk-n">5</span>] <span class="tk-k">for</span> k <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">5</span>)]          <span class="tk-c"># 5-fold cross-validation: test on each fifth in turn</span>
+before = after = <span class="tk-n">0</span>
+<span class="tk-k">for</span> k, test <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(folds):
+    w = train([q <span class="tk-k">for</span> j, f <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(folds) <span class="tk-k">if</span> j != k <span class="tk-k">for</span> q <span class="tk-k">in</span> f])
+    before += <span class="tk-f">sum</span>(phrase <span class="tk-k">in</span> chunks[top1(q)].text <span class="tk-k">for</span> q, _, phrase <span class="tk-k">in</span> test)
+    after += <span class="tk-f">sum</span>(phrase <span class="tk-k">in</span> chunks[top1(q, w)].text <span class="tk-k">for</span> q, _, phrase <span class="tk-k">in</span> test)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">first chunk contains the answer, on held-out questions: hybrid order </span>{before / <span class="tk-f">len</span>(QUESTIONS):<span class="tk-s">.0%</span>}<span class="tk-s">"</span>
+      <span class="tk-s">f"</span><span class="tk-s">  -&gt;  reranked </span>{after / <span class="tk-f">len</span>(QUESTIONS):<span class="tk-s">.0%</span>}<span class="tk-s">"</span>)
+w = train(QUESTIONS)
+names = [<span class="tk-s">"bm25"</span>, <span class="tk-s">"dense"</span>, <span class="tk-s">"words found"</span>, <span class="tk-s">"words in title"</span>, <span class="tk-s">"word pairs"</span>, <span class="tk-s">"bias"</span>]
+<span class="tk-f">print</span>(<span class="tk-s">"learned weights:"</span>, <span class="tk-s">"  "</span>.join(<span class="tk-s">f"</span>{n}<span class="tk-s"> </span>{v:<span class="tk-s">+.2f</span>}<span class="tk-s">"</span> <span class="tk-k">for</span> n, v <span class="tk-k">in</span> <span class="tk-f">zip</span>(names, w)))
+
+q = <span class="tk-s">"Which role can manage billing?"</span>
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\n</span>{q}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"  hybrid first:  "</span>, chunks[top1(q)].id)
+<span class="tk-f">print</span>(<span class="tk-s">"  reranked first:"</span>, chunks[top1(q, w)].id)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>first chunk contains the answer, on held-out questions: hybrid order 77%  -&gt;  reranked 80%
+learned weights: bm25 +0.98  dense +3.42  words found +2.98  words in title +0.27  word pairs +0.33  bias -5.19
+
+Which role can manage billing?
+  hybrid first:   billing#1
+  reranked first: members#1</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 204" role="img" aria-label="Bars of learned reranker weights per feature">
+      <text x="0" y="14" class="h">Learned weights of the reranker (rerank.py)</text>
+      <line x1="320" y1="24" x2="320" y2="200" class="ax"/>
+      <text x="0" y="44" class="v" style="font-size:11.5px">bm25</text>
+      <rect x="320.0" y="30" width="49.0" height="18" rx="4" class="box a"/><text x="375.0" y="44" style="text-anchor:start;font-size:11px">+0.98</text>
+      <text x="0" y="72" class="v" style="font-size:11.5px">dense</text>
+      <rect x="320.0" y="58" width="171.0" height="18" rx="4" class="box a"/><text x="497.0" y="72" style="text-anchor:start;font-size:11px">+3.42</text>
+      <text x="0" y="100" class="v" style="font-size:11.5px">words found</text>
+      <rect x="320.0" y="86" width="149.0" height="18" rx="4" class="box a"/><text x="475.0" y="100" style="text-anchor:start;font-size:11px">+2.98</text>
+      <text x="0" y="128" class="v" style="font-size:11.5px">words in title</text>
+      <rect x="320.0" y="114" width="13.5" height="18" rx="4" class="box a"/><text x="339.5" y="128" style="text-anchor:start;font-size:11px">+0.27</text>
+      <text x="0" y="156" class="v" style="font-size:11.5px">word pairs</text>
+      <rect x="320.0" y="142" width="16.5" height="18" rx="4" class="box a"/><text x="342.5" y="156" style="text-anchor:start;font-size:11px">+0.33</text>
+      <text x="0" y="184" class="v" style="font-size:11.5px">bias</text>
+      <rect x="60.5" y="170" width="259.5" height="18" rx="4" class="box r"/><text x="54.5" y="184" style="text-anchor:end;font-size:11px">-5.19</text>
+    </svg></div>
+    <figcaption>What the reranker learned from 30 questions: dense similarity and the share of question words found in the chunk matter most. The negative bias means "not the answer" unless the evidence adds up.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>from hybrid import ...</code></strong> reuses the chunks, BM25, the LSA model and the hybrid search from lesson 4.5.</li>
+    <li><strong><code>features(q, i)</code></strong> describes one pair with six numbers: the BM25 score (divided by 10 to keep it in a similar range), the dense similarity, the share of question words that occur in the chunk, the share that occur in its title line, the share of the question's word pairs that occur in the same order, and a constant 1 so the model can learn a baseline.</li>
+    <li><strong><code>candidates(q)</code></strong> takes the top 10 from hybrid search: the reranker never sees anything else.</li>
+    <li><strong><code>train(qs)</code></strong> builds one row per (question, candidate) with label 1 if the candidate contains the question's answer phrase, then fits <strong>logistic regression</strong>, the classifier from your ML background: <code>p = 1 / (1 + exp(-X @ w))</code> is the predicted probability of "contains the answer", and <code>w -= lr * X.T @ (p - y) / len(y)</code> is a gradient step on the cross-entropy loss (lesson 1.2).</li>
+    <li><strong><code>top1(q, w)</code></strong> returns the hybrid order's first candidate when no weights are given, otherwise the candidate with the highest score <code>features @ w</code>.</li>
+    <li><strong>Cross-validation</strong>: <code>QUESTIONS[k::5]</code> takes every fifth question starting at k, giving five disjoint groups. For each group, the reranker is trained on the other four and tested on it, so every question is judged by a model that never saw it.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The first chunk contains the answer for 77% of questions in hybrid order, and 80% after reranking,</strong> on held-out questions: one more question answered at position 1. A small gain, from a small model with 30 training questions; neural cross-encoders typically add much more.</li>
+    <li><strong>The weights are interpretable:</strong> dense similarity and "words found" carry most of the weight, BM25 adds some, and the negative bias means a candidate is judged "not the answer" unless the evidence adds up.</li>
+    <li><strong>"Which role can manage billing?" is fixed:</strong> hybrid search put the billing invoices chunk first (right topic, wrong answer), the reranker puts the Roles chunk of the members article first, which says "Admins can also manage billing". (This last example uses the model trained on all questions, so it is an illustration; the cross-validated number above is the fair measure.)</li>
+  </ul>
+</section>
+
+<section class="sec" id="practice">
+  <h2><span class="n">3</span>Rerankers in practice</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Cross-encoder models</div>
+    <p>Open models such as the BGE and mixedbread rerankers, and hosted reranking APIs (for example from Cohere and Voyage AI), take a query and a list of texts and return scores. They are trained on large sets of (question, relevant passage, irrelevant passage) examples.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">LLMs as rerankers</div>
+    <p>A chat model can be asked to rate or order candidates. It is often the most accurate option and the slowest and most expensive; use it on short lists or offline.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Budget the latency</div>
+    <p>Reranking 50 candidates with a cross-encoder adds tens to hundreds of milliseconds. Tune how many candidates to rerank with your evaluation set: more candidates can only help recall, but each costs time.</p></div></div>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Reranking cannot find what retrieval missed</div>
+    <p>If the right chunk is not among the candidates, no reranker can bring it back. Measure the first stage with recall@k for the k you rerank, and the reranker with hit@1 or MRR after reranking.</p></div></div>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why is a cross-encoder more accurate than comparing embeddings, and why isn't it used for the whole search?</span><span class="chev"></span></summary>
+    <div class="ans"><p>It reads the question and the chunk together, so it can check whether the chunk answers this question, not just whether it shares a topic. But it must run once per pair at query time, which is far too slow for millions of chunks; embeddings are computed in advance.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why was the reranker evaluated with cross-validation?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A model scored on the questions it was trained on looks better than it is. Training on four fifths and testing on the remaining fifth, five times, gives every question an honest prediction from a model that never saw it.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Hybrid search has hit@20 of 75%. What is the best a reranker of the top 20 can reach?</span><span class="chev"></span></summary>
+    <div class="ans"><p>75% hit@1: it can only reorder the 20 candidates, so the 25% of questions whose answer is missing from them stay unanswered. Improve the first stage (chunking, embeddings, hybrid) for those.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Interview question: "Where would you add a reranker in a RAG pipeline, and how would you know it helps?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>After first-stage retrieval (hybrid search returning 20 to 100 candidates) and before selecting the few chunks for the prompt. Compare hit@1, MRR and answer quality with and without it on a held-out evaluation set, and check the added latency fits the budget.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Retrieve broadly and cheaply, then rerank a short list carefully.</p>
+  <ul>
+    <li>A reranker scores (question, chunk) pairs at query time; cross-encoders read both together.</li>
+    <li>A learned reranker from simple features already fixes "right topic, wrong answer" cases.</li>
+    <li>Evaluate on questions the reranker was not trained on.</li>
+    <li>Reranking cannot recover chunks the first stage missed; budget its latency.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>citations and grounded answers</strong>. Building the prompt from the retrieved chunks, and checking that the answer really comes from them.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

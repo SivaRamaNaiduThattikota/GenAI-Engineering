@@ -32,6 +32,15 @@ Live site: https://sivaramanaiduthattikota.github.io/GenAI-Engineering/
 - 3.8 Local models
 - 3.9 Milestone: a reliable assistant
 - 4.1 Document processing
+- 4.2 Chunking
+- 4.3 Embeddings for retrieval
+- 4.4 Vector search
+- 4.5 Hybrid retrieval
+- 4.6 Reranking
+- 4.7 Citations and grounded answers
+- 4.8 Permissions and freshness
+- 4.9 Evaluating RAG
+- 4.10 Milestone: a document Q&A app
 
 ## Running locally
 

@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>4.7 · Citations and grounded answers</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l4-7" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 4 · Working with your data</span></div>
+  <h1>4.7 Citations and grounded answers</h1>
+  <p>Retrieval gives the model the right material; this lesson makes it use that material, say where each fact came from, and admit when the material does not contain the answer. It builds the prompt from retrieved chunks with numbered sources, produces cited answers, and writes the checks that a program can run on every answer before a user sees it.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 4</span><span class="chip">2 real runs</span><span class="chip">Python</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="why">
+  <h2><span class="n">1</span>Why answers must be grounded and cited</h2>
+  <p>A model answering from its training data alone produces fluent text that may be outdated or invented (lessons 1.2 and 2.6). A RAG answer should be <strong>grounded</strong>: every claim supported by a retrieved source. <strong>Citations</strong> make that checkable: a user can open the source, a reviewer can audit the answer, and code can verify it automatically. They also make the system's mistakes visible, which is how you improve it.</p>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> An answer is <strong>grounded</strong> (or faithful) when everything it states is supported by the provided sources. A <strong>citation</strong> links each statement to the source that supports it. Grounded is not the same as correct: a faithful answer from an outdated source is still wrong.</p></div></div>
+</section>
+
+<section class="sec" id="prompt">
+  <h2><span class="n">2</span>Building the prompt from sources</h2>
+  <p>The prompt follows lesson 3.2: rules in the system message, numbered and labelled sources in the user message, the question last. The rule "reply exactly: I don't know" gives the model an approved way out, which strongly reduces made-up answers. A real model would receive these messages; here a simple stand-in picks the source sentence that shares most words with the question, so the run is reproducible.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">grounded.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 42 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> re
+
+<span class="tk-k">from</span> embed <span class="tk-k">import</span> words
+<span class="tk-k">from</span> hybrid <span class="tk-k">import</span> chunks, hybrid
+
+SYSTEM = (<span class="tk-s">"Answer the question using only the numbered sources. After every fact, cite its source like [2]. "</span>
+          <span class="tk-s">"If the sources do not contain the answer, reply exactly: I don't know."</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">retrieve</span>(question, k=<span class="tk-n">3</span>):
+    <span class="tk-k">return</span> [chunks[i] <span class="tk-k">for</span> i <span class="tk-k">in</span> hybrid(question)[:k]]
+
+
+<span class="tk-k">def</span> <span class="tk-f">build_prompt</span>(question, sources):
+    blocks = <span class="tk-s">"\n\n"</span>.join(<span class="tk-s">f"</span><span class="tk-s">[</span>{n}<span class="tk-s">] (</span>{c.id}<span class="tk-s">)\n</span>{c.text}<span class="tk-s">"</span> <span class="tk-k">for</span> n, c <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(sources, start=<span class="tk-n">1</span>))
+    <span class="tk-k">return</span> [{<span class="tk-s">"role"</span>: <span class="tk-s">"system"</span>, <span class="tk-s">"content"</span>: SYSTEM},
+            {<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">f"</span><span class="tk-s">Sources:\n</span>{blocks}<span class="tk-s">\n\nQuestion: </span>{question}<span class="tk-s">"</span>}]
+
+
+<span class="tk-k">def</span> <span class="tk-f">answer_extractive</span>(question, sources, min_overlap=<span class="tk-n">1</span>):
+    <span class="tk-s">"""A stand-in for the model: return the source sentence sharing most words with the question, cited."""</span>
+    qw = <span class="tk-f">set</span>(words(question))
+    best = (<span class="tk-n">0</span>, <span class="tk-k">None</span>, <span class="tk-k">None</span>)
+    <span class="tk-k">for</span> n, c <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(sources, start=<span class="tk-n">1</span>):
+        body = c.text.split(<span class="tk-s">"\n"</span>, <span class="tk-n">1</span>)[-<span class="tk-n">1</span>]              <span class="tk-c"># skip the "Article &gt; Section" title line</span>
+        <span class="tk-k">for</span> sentence <span class="tk-k">in</span> re.split(<span class="tk-s">r"(?&lt;=[.!?])\s+|\n"</span>, body):
+            overlap = <span class="tk-f">len</span>(qw &amp; <span class="tk-f">set</span>(words(sentence)))
+            <span class="tk-k">if</span> overlap &gt; best[<span class="tk-n">0</span>]:
+                best = (overlap, sentence.strip(), n)
+    <span class="tk-k">if</span> best[<span class="tk-n">0</span>] &lt; min_overlap:
+        <span class="tk-k">return</span> <span class="tk-s">"I don't know."</span>
+    <span class="tk-k">return</span> <span class="tk-s">f"</span>{best[<span class="tk-n">1</span>]}<span class="tk-s"> [</span>{best[<span class="tk-n">2</span>]}<span class="tk-s">]</span><span class="tk-s">"</span>
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    q = <span class="tk-s">"How long are invitations valid?"</span>
+    sources = retrieve(q)
+    <span class="tk-k">for</span> m <span class="tk-k">in</span> build_prompt(q, sources):
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">--- </span>{m[<span class="tk-s">'role'</span>]}<span class="tk-s"> ---\n</span>{m[<span class="tk-s">'content'</span>]}<span class="tk-s">"</span>)
+    <span class="tk-f">print</span>(<span class="tk-s">"\n--- answer ---"</span>)
+    <span class="tk-f">print</span>(answer_extractive(q, sources))
+    <span class="tk-f">print</span>(answer_extractive(<span class="tk-s">"What is the capital of France?"</span>, retrieve(<span class="tk-s">"What is the capital of France?"</span>)))</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>--- system ---
+Answer the question using only the numbered sources. After every fact, cite its source like [2]. If the sources do not contain the answer, reply exactly: I don't know.
+--- user ---
+Sources:
+[1] (members#0)
+Members and roles &gt; Inviting teammates
+Open Settings &gt; Members and choose Invite, then enter a work email address. Invitations expire after 7 days and can be sent again.
+
+[2] (backups-2024#0)
+Backups (2024 version) &gt; How long backups are kept
+Acme Cloud makes a backup of every project once a day. Backups are kept for 14 days on all plans.
+
+[3] (backups#0)
+Backups &gt; How long backups are kept
+Acme Cloud makes a backup of every project once a day. Backups are kept for 30 days on the Team plan, 7 days on Starter and 90 days on Enterprise. After that they are deleted automatically.
+
+Question: How long are invitations valid?
+
+--- answer ---
+Invitations expire after 7 days and can be sent again. [1]
+I don't know.</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 212" role="img" aria-label="Three numbered sources and an answer citing source 1, with checks">
+      <defs><marker id="a47a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <text x="0" y="14" class="h">Sources in the prompt</text>
+      <text x="400" y="14" class="h">The answer</text>
+      <rect x="0" y="26" width="370" height="46" rx="8" class="box g" style="fill-opacity:.25"/><text x="10" y="43" class="v" style="font-size:11.5px">[1] backups#0</text><text x="10" y="61" style="font-size:11px">Backups are kept for 30 days on the Team plan, 7 days on Starter …</text>
+      <rect x="0" y="80" width="370" height="46" rx="8" class="box " style=""/><text x="10" y="97" class="v" style="font-size:11.5px">[2] backups-2024#0</text><text x="10" y="115" style="font-size:11px">Backups are kept for 14 days on all plans.</text>
+      <rect x="0" y="134" width="370" height="46" rx="8" class="box " style=""/><text x="10" y="151" class="v" style="font-size:11.5px">[3] backups#1</text><text x="10" y="169" style="font-size:11px">Backups are stored in the same region as the project …</text>
+      <rect x="400" y="40" width="240" height="70" rx="8" class="box a"/>
+      <text x="412" y="62" class="w" style="font-size:12px">Backups are kept for 30 days</text>
+      <text x="412" y="80" class="w" style="font-size:12px">on the Team plan [1].</text>
+      <path d="M398 70 C 385 70, 385 49, 372 49" class="arr " marker-end="url(#a47a)"/>
+      <text x="400" y="136" class="v" style="font-size:11.5px">checks in code:</text>
+      <text x="400" y="154" style="font-size:11.5px">✓ [1] exists</text>
+      <text x="400" y="170" style="font-size:11.5px">✓ "30" appears in source 1</text>
+      <text x="0" y="200">The citation lets a reader, and a program, check the claim against the exact source.</text>
+    </svg></div>
+    <figcaption>A grounded answer: numbered sources go into the prompt, the answer cites a number after each fact, and code checks that the citation exists and supports what was said.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>SYSTEM</code></strong> states the three rules: use only the sources, cite after every fact, and the exact refusal text.</li>
+    <li><strong><code>retrieve(question, k=3)</code></strong> returns the top 3 chunks of the hybrid search from lesson 4.5.</li>
+    <li><strong><code>build_prompt</code></strong> numbers the sources from 1 with <code>enumerate(sources, start=1)</code> and labels each with its chunk id, so a citation like [1] maps back to <code>members#0</code>.</li>
+    <li><strong><code>answer_extractive</code></strong> skips each source's title line, splits the rest into sentences and lines, counts shared words with the question, and returns the best sentence with its source number. With no shared words at all it returns the refusal.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The prompt contains three labelled sources:</strong> the right one (members#0, with "Invitations expire after 7 days") and two backup chunks that retrieval returned as weaker matches. A model must pick out the relevant one, which is why the rules say "only the sources" and not "all the sources".</li>
+    <li><strong>The answer quotes the right sentence and cites [1].</strong></li>
+    <li><strong>"What is the capital of France?" gets "I don't know."</strong>: nothing in the knowledge base is related. A model without that rule would likely answer from its training data, which in a company assistant means answers no document supports.</li>
+  </ul>
+</section>
+
+<section class="sec" id="verify">
+  <h2><span class="n">3</span>Checking answers in code</h2>
+  <p>Models do not always follow the citation rules. Some checks need no model at all and can run on every answer:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">verify.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 42 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> re
+
+<span class="tk-k">from</span> grounded <span class="tk-k">import</span> answer_extractive, retrieve
+<span class="tk-k">from</span> kb <span class="tk-k">import</span> QUESTIONS
+
+
+<span class="tk-k">def</span> <span class="tk-f">check</span>(answer, sources):
+    <span class="tk-s">"""Mechanical checks a program can do on every answer before showing it."""</span>
+    problems = []
+    cited = [<span class="tk-f">int</span>(n) <span class="tk-k">for</span> n <span class="tk-k">in</span> re.findall(<span class="tk-s">r"\[(\d+)\]"</span>, answer)]
+    <span class="tk-k">if</span> answer.strip() != <span class="tk-s">"I don't know."</span> <span class="tk-k">and</span> <span class="tk-k">not</span> cited:
+        problems.append(<span class="tk-s">"no citation"</span>)
+    <span class="tk-k">for</span> n <span class="tk-k">in</span> cited:
+        <span class="tk-k">if</span> <span class="tk-k">not</span> <span class="tk-n">1</span> &lt;= n &lt;= <span class="tk-f">len</span>(sources):
+            problems.append(<span class="tk-s">f"</span><span class="tk-s">cites [</span>{n}<span class="tk-s">], which does not exist</span><span class="tk-s">"</span>)
+    cited_text = <span class="tk-s">" "</span>.join(sources[n - <span class="tk-n">1</span>].text <span class="tk-k">for</span> n <span class="tk-k">in</span> cited <span class="tk-k">if</span> <span class="tk-n">1</span> &lt;= n &lt;= <span class="tk-f">len</span>(sources))
+    <span class="tk-k">for</span> number <span class="tk-k">in</span> [] <span class="tk-k">if</span> <span class="tk-k">not</span> cited <span class="tk-k">else</span> re.findall(<span class="tk-s">r"\d+(?:[.,]\d+)?%?"</span>, re.sub(<span class="tk-s">r"\[\d+\]"</span>, <span class="tk-s">""</span>, answer)):
+        <span class="tk-k">if</span> number <span class="tk-k">not</span> <span class="tk-k">in</span> cited_text:
+            problems.append(<span class="tk-s">f"</span><span class="tk-s">'</span>{number}<span class="tk-s">' is not in the cited source</span><span class="tk-s">"</span>)
+    <span class="tk-k">return</span> problems
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    q = <span class="tk-s">"How long are backups kept on the Team plan?"</span>
+    sources = retrieve(q)
+    <span class="tk-f">print</span>(<span class="tk-s">"sources:"</span>, [c.id <span class="tk-k">for</span> c <span class="tk-k">in</span> sources])
+    <span class="tk-k">for</span> label, answer <span class="tk-k">in</span> [
+        (<span class="tk-s">"supported"</span>, <span class="tk-s">"Backups are kept for 30 days on the Team plan [1]."</span>),
+        (<span class="tk-s">"wrong source"</span>, <span class="tk-s">"Backups are kept for 30 days on the Team plan [3]."</span>),
+        (<span class="tk-s">"invented number"</span>, <span class="tk-s">"Backups are kept for 45 days on the Team plan [1]."</span>),
+        (<span class="tk-s">"no citation"</span>, <span class="tk-s">"Backups are kept for 30 days."</span>),
+        (<span class="tk-s">"made-up source"</span>, <span class="tk-s">"Backups are kept for 30 days [7]."</span>),
+    ]:
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span>{label:<span class="tk-s">16s</span>}<span class="tk-s"> </span>{check(answer, sources) <span class="tk-k">or</span> <span class="tk-s">'ok'</span>}<span class="tk-s">"</span>)
+
+    ok = correct = <span class="tk-n">0</span>
+    <span class="tk-k">for</span> question, _, phrase <span class="tk-k">in</span> QUESTIONS:
+        sources = retrieve(question)
+        answer = answer_extractive(question, sources)
+        ok += <span class="tk-k">not</span> check(answer, sources)
+        correct += phrase <span class="tk-k">in</span> answer
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\nextractive answers over </span>{<span class="tk-f">len</span>(QUESTIONS)}<span class="tk-s"> questions: </span>{correct}<span class="tk-s"> contain the right fact, </span>{ok}<span class="tk-s"> pass the checks</span><span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>sources: ['backups#0', 'backups-2024#0', 'backups#1']
+supported        ok
+wrong source     ["'30' is not in the cited source"]
+invented number  ["'45' is not in the cited source"]
+no citation      ['no citation']
+made-up source   ['cites [7], which does not exist', "'30' is not in the cited source"]
+
+extractive answers over 30 questions: 16 contain the right fact, 30 pass the checks</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 188" role="img" aria-label="Five test answers and the problems the checker reports for each">
+      <text x="0" y="14" class="h">What check() finds (verify.py)</text>
+      <rect x="0" y="32" width="140" height="22" rx="5" class="box g"/><text x="70" y="47" class="w" style="text-anchor:middle;font-size:11px">supported</text>
+      <text x="152" y="47" style="font-size:11px">passes</text>
+      <rect x="0" y="62" width="140" height="22" rx="5" class="box r"/><text x="70" y="77" class="w" style="text-anchor:middle;font-size:11px">wrong source</text>
+      <text x="152" y="77" style="font-size:11px">30 is not in the cited source</text>
+      <rect x="0" y="92" width="140" height="22" rx="5" class="box r"/><text x="70" y="107" class="w" style="text-anchor:middle;font-size:11px">invented number</text>
+      <text x="152" y="107" style="font-size:11px">45 is not in the cited source</text>
+      <rect x="0" y="122" width="140" height="22" rx="5" class="box r"/><text x="70" y="137" class="w" style="text-anchor:middle;font-size:11px">no citation</text>
+      <text x="152" y="137" style="font-size:11px">no citation</text>
+      <rect x="0" y="152" width="140" height="22" rx="5" class="box r"/><text x="70" y="167" class="w" style="text-anchor:middle;font-size:11px">made-up source</text>
+      <text x="152" y="167" style="font-size:11px">cites [7], which does not exist, 30 is not in the cited source</text>
+    </svg></div>
+    <figcaption>Five answers to the same question. Only the supported one passes; each of the others is caught by a rule a program can apply to every answer before showing it.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>re.findall(r"\[(\d+)\]", answer)</code></strong> finds every citation number; the parentheses capture just the digits.</li>
+    <li><strong>Rule 1</strong>: an answer that is not the refusal must cite something.</li>
+    <li><strong>Rule 2</strong>: every cited number must exist among the sources.</li>
+    <li><strong>Rule 3</strong>: every number in the answer (days, prices, percentages) must appear in the text of the sources it cites. <code>re.sub(r"\[\d+\]", "", answer)</code> first removes the citations so "[1]" is not counted as a number.</li>
+    <li><strong>The five test answers</strong> imitate typical model mistakes; the last loop runs the stand-in answerer and the checks over all 30 questions.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Only the supported answer passes.</strong> Citing the wrong source, inventing "45 days", leaving out the citation, or citing a source [7] that does not exist are each caught by one rule.</li>
+    <li><strong>Over the 30 questions, every stand-in answer passes the checks but only 16 contain the right fact.</strong> The stand-in always quotes a real source sentence correctly, so it is always grounded, but it often quotes the wrong sentence. The checks verify that an answer is supported by its sources, not that it answers the question; a real model chooses content far better, and answer quality is measured separately (lesson 4.9).</li>
+    <li><strong>The number rule is simple on purpose.</strong> It would accept "30" if a source said "300"; real checkers match whole numbers with units, and use a model as a judge for statements that are not numbers.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Show citations as links to the exact document and section (the metadata from lesson 4.1 is what makes this possible). Decide what happens when checks fail: retry with the problems listed (lesson 3.3), show the answer with a warning, or fall back to "I don't know". Log every failure with the question and sources, since they are your best material for improving retrieval and prompts. Some APIs offer built-in citation features that return the exact quoted spans; they still need the same checks.</p></div></div>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">An answer is grounded in its sources but wrong. How?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The source itself is wrong or outdated (the 2024 page says 14 days), or the answer quotes a true sentence that does not answer the question. Grounding checks faithfulness to sources; freshness filters (lesson 4.8) and answer evaluation (lesson 4.9) cover the rest.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why give the model an exact refusal sentence?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Without an approved way out, a model asked something the sources do not cover tends to answer anyway, from training data or invention. An exact sentence is also easy for code to detect and count.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Which checks can a program run on every answer without calling a model?</span><span class="chev"></span></summary>
+    <div class="ans"><p>That citations are present and refer to existing sources, that numbers, dates and names in the answer appear in the cited sources, that quoted text matches the source exactly, and that the answer format is valid.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Interview question: "How do you reduce hallucinations in a RAG system?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Retrieve well (good extraction, chunking, hybrid search, reranking); instruct the model to use only the sources, cite them and say "I don't know" otherwise; verify citations and key facts in code; filter outdated and unauthorised sources; and measure faithfulness and correctness on an evaluation set.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Grounded answers use only the retrieved sources and cite them, so people and programs can check them.</p>
+  <ul>
+    <li>Number and label sources in the prompt; rules: only the sources, cite every fact, exact refusal text.</li>
+    <li>Check every answer in code: citations present and valid, numbers found in the cited sources.</li>
+    <li>Grounded is not correct: outdated sources and wrong sentences need other defences.</li>
+    <li>Show citations as links, and log failed checks to improve the system.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>permissions and freshness</strong>. Making sure each user only retrieves what they may read, and only the current version of it.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

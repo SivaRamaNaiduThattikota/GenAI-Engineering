@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>4.5 · Hybrid retrieval</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l4-5" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 4 · Working with your data</span></div>
+  <h1>4.5 Hybrid retrieval</h1>
+  <p>Dense search understands paraphrases but can miss exact terms: an error code, a product name, a plan called "Starter". Keyword search finds exact terms but misses paraphrases. Hybrid retrieval runs both and fuses the results. This lesson implements BM25, the standard keyword ranking, and reciprocal rank fusion, compares all three on the test questions, and looks honestly at where each one fails.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 4</span><span class="chip">1 real run</span><span class="chip">Python + NumPy</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="bm25">
+  <h2><span class="n">1</span>BM25: keyword search done properly</h2>
+  <p>Lesson 4.3's TF-IDF already matched words. <strong>BM25</strong> (Robertson and colleagues, 1990s, "Best Matching 25") is the refined version that search engines such as Elasticsearch and OpenSearch use by default. For each query word found in a chunk it adds a score with three ideas:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Rare words count more (IDF)</div>
+    <p>"E-1042" appears in one chunk and is decisive; "backups" appears in many and says less.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Repetition helps, with diminishing returns</div>
+    <p>A word appearing three times is stronger evidence than once, but not three times as strong; the parameter <span class="im">k₁</span> controls how fast it saturates.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Long chunks are slightly penalised</div>
+    <p>A long chunk contains many words by chance; <span class="im">b</span> controls how much the chunk's length relative to the average discounts its matches.</p></div></div>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">bm25.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> math
+<span class="tk-k">from</span> collections <span class="tk-k">import</span> Counter
+
+<span class="tk-k">from</span> embed <span class="tk-k">import</span> words
+
+
+<span class="tk-k">class</span> <span class="tk-f">BM25</span>:
+    <span class="tk-s">"""The classic keyword ranking function behind search engines like Elasticsearch."""</span>
+
+    <span class="tk-k">def</span> <span class="tk-f">__init__</span>(self, texts, k1=<span class="tk-n">1.5</span>, b=<span class="tk-n">0.75</span>):
+        self.docs = [Counter(words(t)) <span class="tk-k">for</span> t <span class="tk-k">in</span> texts]
+        self.lengths = [<span class="tk-f">sum</span>(d.values()) <span class="tk-k">for</span> d <span class="tk-k">in</span> self.docs]
+        self.avg = <span class="tk-f">sum</span>(self.lengths) / <span class="tk-f">len</span>(self.docs)
+        df = Counter(w <span class="tk-k">for</span> d <span class="tk-k">in</span> self.docs <span class="tk-k">for</span> w <span class="tk-k">in</span> d)
+        n = <span class="tk-f">len</span>(self.docs)
+        self.idf = {w: math.log(<span class="tk-n">1</span> + (n - c + <span class="tk-n">0.5</span>) / (c + <span class="tk-n">0.5</span>)) <span class="tk-k">for</span> w, c <span class="tk-k">in</span> df.items()}
+        self.k1, self.b = k1, b
+
+    <span class="tk-k">def</span> <span class="tk-f">scores</span>(self, query):
+        out = []
+        <span class="tk-k">for</span> d, length <span class="tk-k">in</span> <span class="tk-f">zip</span>(self.docs, self.lengths):
+            s = <span class="tk-n">0.0</span>
+            <span class="tk-k">for</span> w <span class="tk-k">in</span> <span class="tk-f">set</span>(words(query)):
+                <span class="tk-k">if</span> w <span class="tk-k">in</span> d:
+                    tf = d[w]
+                    <span class="tk-c"># more occurrences help, but less and less; long chunks are slightly penalised</span>
+                    s += self.idf[w] * tf * (self.k1 + <span class="tk-n">1</span>) / (tf + self.k1 * (<span class="tk-n">1</span> - self.b + self.b * length / self.avg))
+            out.append(s)
+        <span class="tk-k">return</span> out
+
+
+<span class="tk-k">def</span> <span class="tk-f">rrf</span>(rankings, k=<span class="tk-n">60</span>):
+    <span class="tk-s">"""Reciprocal rank fusion: add 1 / (k + rank) from every ranking, then sort."""</span>
+    total = Counter()
+    <span class="tk-k">for</span> ranking <span class="tk-k">in</span> rankings:
+        <span class="tk-k">for</span> rank, item <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(ranking, start=<span class="tk-n">1</span>):
+            total[item] += <span class="tk-n">1</span> / (k + rank)
+    <span class="tk-k">return</span> [item <span class="tk-k">for</span> item, _ <span class="tk-k">in</span> total.most_common()]</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre></pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>__init__</code></strong> counts the words of every chunk with <code>Counter</code>, stores each chunk's length and the average length, and computes the IDF of every word from <code>df</code>, the number of chunks containing it.</li>
+    <li><strong><code>scores(query)</code></strong> loops over chunks; for each query word present in the chunk it adds IDF × the saturating term-frequency formula. <code>set(words(query))</code> counts each query word once.</li>
+    <li><strong><code>rrf(rankings, k=60)</code></strong> gives every item 1/(k + rank) for each list it appears in, adds them up and sorts by the total with <code>most_common()</code>. 60 is the constant from the original paper (Cormack and colleagues, 2009) and rarely needs changing.</li>
+  </ul>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 250" role="img" aria-label="Two ranked lists of chunks fused into one list by reciprocal rank fusion">
+      <defs><marker id="a45a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <text x="60" y="14" class="h" style="text-anchor:middle">keyword ranking</text>
+      <text x="260" y="14" class="h" style="text-anchor:middle">dense ranking</text>
+      <text x="520" y="14" class="h" style="text-anchor:middle">fused (RRF, k = 60)</text>
+      <rect x="20" y="26" width="80" height="32" rx="9" class="box a"/><text x="60.0" y="46.0" class="mid w">1. chunk A</text>
+      <rect x="20" y="66" width="80" height="32" rx="9" class="box b"/><text x="60.0" y="86.0" class="mid w">2. chunk B</text>
+      <rect x="20" y="106" width="80" height="32" rx="9" class="box g"/><text x="60.0" y="126.0" class="mid w">3. chunk C</text>
+      <rect x="20" y="146" width="80" height="32" rx="9" class="box p"/><text x="60.0" y="166.0" class="mid w">4. chunk D</text>
+      <rect x="220" y="26" width="80" height="32" rx="9" class="box g"/><text x="260.0" y="46.0" class="mid w">1. chunk C</text>
+      <rect x="220" y="66" width="80" height="32" rx="9" class="box o"/><text x="260.0" y="86.0" class="mid w">2. chunk E</text>
+      <rect x="220" y="106" width="80" height="32" rx="9" class="box a"/><text x="260.0" y="126.0" class="mid w">3. chunk A</text>
+      <rect x="220" y="146" width="80" height="32" rx="9" class="box t"/><text x="260.0" y="166.0" class="mid w">4. chunk F</text>
+      <rect x="430" y="22" width="180" height="26" rx="9" class="box a"/><text x="520.0" y="39.0" class="mid w">chunk A: 0.0323</text>
+      <rect x="430" y="52" width="180" height="26" rx="9" class="box g"/><text x="520.0" y="69.0" class="mid w">chunk C: 0.0323</text>
+      <rect x="430" y="82" width="180" height="26" rx="9" class="box b"/><text x="520.0" y="99.0" class="mid w">chunk B: 0.0161</text>
+      <rect x="430" y="112" width="180" height="26" rx="9" class="box o"/><text x="520.0" y="129.0" class="mid w">chunk E: 0.0161</text>
+      <rect x="430" y="142" width="180" height="26" rx="9" class="box p"/><text x="520.0" y="159.0" class="mid w">chunk D: 0.0156</text>
+      <rect x="430" y="172" width="180" height="26" rx="9" class="box t"/><text x="520.0" y="189.0" class="mid w">chunk F: 0.0156</text>
+      <path d="M310 100 L 420 100" class="arr " marker-end="url(#a45a)"/>
+      <text x="0" y="222">A is 1st and 3rd (1/61 + 1/63), C is 3rd and 1st: the same total.</text>
+      <text x="0" y="240">Found by both lists, they beat B and E, which only one list found.</text>
+    </svg></div>
+    <figcaption>Reciprocal rank fusion adds 1 / (60 + rank) from each list. It uses only positions, not scores, so it can combine BM25 scores and cosine similarities that are on completely different scales.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Hybrid retrieval</strong> runs a keyword (sparse) search and a vector (dense) search for the same query and merges the two result lists, usually with <strong>reciprocal rank fusion</strong>, which combines rank positions so that scores on different scales do not need calibrating.</p></div></div>
+</section>
+
+<section class="sec" id="compare">
+  <h2><span class="n">2</span>Comparing keyword, dense and hybrid</h2>
+  <p>Alongside hit@1 and hit@5, this run reports <strong>MRR</strong>, mean reciprocal rank: for each question 1 divided by the position of the first right result (1 for first, 0.5 for second, …), averaged. It rewards getting the answer near the top, not only somewhere in it.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">hybrid.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 47 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">from</span> bm25 <span class="tk-k">import</span> BM25, rrf
+<span class="tk-k">from</span> chunking <span class="tk-k">import</span> by_heading, chunk_all
+<span class="tk-k">from</span> embed <span class="tk-k">import</span> LSA
+<span class="tk-k">from</span> kb <span class="tk-k">import</span> QUESTIONS
+
+chunks = chunk_all(by_heading)
+texts = [c.text <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks]
+bm25 = BM25(texts)
+lsa = LSA().fit(texts, dim=<span class="tk-n">16</span>)
+C = lsa.embed(texts)
+
+
+<span class="tk-k">def</span> <span class="tk-f">keyword</span>(q):
+    <span class="tk-k">return</span> <span class="tk-f">list</span>(np.argsort(-np.array(bm25.scores(q))))
+
+
+<span class="tk-k">def</span> <span class="tk-f">dense</span>(q):
+    <span class="tk-k">return</span> <span class="tk-f">list</span>(np.argsort(-(C @ lsa.embed([q])[<span class="tk-n">0</span>])))
+
+
+<span class="tk-k">def</span> <span class="tk-f">hybrid</span>(q):
+    <span class="tk-k">return</span> rrf([keyword(q)[:<span class="tk-n">20</span>], dense(q)[:<span class="tk-n">20</span>]])
+
+
+<span class="tk-k">def</span> <span class="tk-f">evaluate</span>(search):
+    hit1 = hit5 = rr = <span class="tk-n">0.0</span>
+    <span class="tk-k">for</span> q, doc, _ <span class="tk-k">in</span> QUESTIONS:
+        docs = [chunks[i].doc_id <span class="tk-k">for</span> i <span class="tk-k">in</span> search(q)]
+        hit1 += docs[<span class="tk-n">0</span>] == doc
+        hit5 += doc <span class="tk-k">in</span> docs[:<span class="tk-n">5</span>]
+        rr += <span class="tk-n">1</span> / (docs.index(doc) + <span class="tk-n">1</span>) <span class="tk-k">if</span> doc <span class="tk-k">in</span> docs <span class="tk-k">else</span> <span class="tk-n">0</span>   <span class="tk-c"># reciprocal rank of the first right result</span>
+    n = <span class="tk-f">len</span>(QUESTIONS)
+    <span class="tk-k">return</span> hit1 / n, hit5 / n, rr / n
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    <span class="tk-k">for</span> name, fn <span class="tk-k">in</span> [(<span class="tk-s">"keyword (BM25)"</span>, keyword), (<span class="tk-s">"dense (LSA)"</span>, dense), (<span class="tk-s">"hybrid (RRF)"</span>, hybrid)]:
+        h1, h5, mrr = evaluate(fn)
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name:<span class="tk-s">15s</span>}<span class="tk-s"> hit@1 </span>{h1:<span class="tk-s">4.0%</span>}<span class="tk-s">  hit@5 </span>{h5:<span class="tk-s">4.0%</span>}<span class="tk-s">  MRR </span>{mrr:<span class="tk-s">.2f</span>}<span class="tk-s">"</span>)
+
+    <span class="tk-f">print</span>(<span class="tk-s">"\nwhere the two disagree (top article of each):"</span>)
+    <span class="tk-k">for</span> q, doc, _ <span class="tk-k">in</span> QUESTIONS:
+        k, d = chunks[keyword(q)[<span class="tk-n">0</span>]].doc_id, chunks[dense(q)[<span class="tk-n">0</span>]].doc_id
+        <span class="tk-k">if</span> (k == doc) != (d == doc):
+            <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{q[:<span class="tk-n">44</span>]:<span class="tk-s">44s</span>}<span class="tk-s"> right: </span>{doc:<span class="tk-s">9s</span>}<span class="tk-s"> keyword: </span>{k:<span class="tk-s">12s</span>}<span class="tk-s"> dense: </span>{d}<span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>keyword (BM25)  hit@1  77%  hit@5  90%  MRR 0.84
+dense (LSA)     hit@1  63%  hit@5  90%  MRR 0.76
+hybrid (RRF)    hit@1  73%  hit@5  90%  MRR 0.82
+
+where the two disagree (top article of each):
+  How long does it take to move backups to ano right: regions   keyword: regions      dense: backups
+  How much does the Team plan cost?            right: plans     keyword: discounts    dense: plans
+  How many members can a Starter account have? right: plans     keyword: plans        dense: members
+  Which role can manage billing?               right: members   keyword: members      dense: billing
+  How should I store an API key?               right: api-keys  keyword: api-keys     dense: errors
+  What is the API rate limit per key?          right: api-keys  keyword: api-keys     dense: errors</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 178" role="img" aria-label="Bars of hit at 1 and MRR for keyword, dense and hybrid retrieval">
+      <text x="0" y="14" class="h">hit@1 and MRR on the 30 questions (hybrid.py)</text>
+      <text x="0" y="48" class="v">keyword (BM25)</text>
+      <rect x="140" y="32" width="277.2" height="18" rx="4" class="box a"/><text x="423.2" y="46" style="font-size:11px">hit@1 77%</text>
+      <rect x="140" y="53" width="302.4" height="14" rx="4" class="box b"/><text x="448.4" y="65" style="font-size:11px">MRR 0.84</text>
+      <text x="0" y="94" class="v">dense (LSA)</text>
+      <rect x="140" y="78" width="226.8" height="18" rx="4" class="box a"/><text x="372.8" y="92" style="font-size:11px">hit@1 63%</text>
+      <rect x="140" y="99" width="273.6" height="14" rx="4" class="box b"/><text x="419.6" y="111" style="font-size:11px">MRR 0.76</text>
+      <text x="0" y="140" class="v">hybrid (RRF)</text>
+      <rect x="140" y="124" width="262.8" height="18" rx="4" class="box a"/><text x="408.8" y="138" style="font-size:11px">hit@1 73%</text>
+      <rect x="140" y="145" width="295.2" height="14" rx="4" class="box b"/><text x="441.2" y="157" style="font-size:11px">MRR 0.82</text>
+    </svg></div>
+    <figcaption>Here keyword search wins and fusion lands between the two, because this dense model is weak (lesson 4.3). With a strong neural embedding model the usual result is the reverse: hybrid beats both, because their mistakes differ.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>keyword(q)</code></strong> and <strong><code>dense(q)</code></strong> each return all chunk numbers sorted best first, from BM25 scores and from LSA cosine similarities.</li>
+    <li><strong><code>hybrid(q)</code></strong> fuses the top 20 of each with <code>rrf</code>.</li>
+    <li><strong><code>evaluate(search)</code></strong> takes a search function, maps the ranked chunks to article ids, and accumulates hit@1, hit@5 and the reciprocal rank <code>1 / (docs.index(doc) + 1)</code>.</li>
+    <li><strong>The last loop</strong> prints the questions where exactly one of the two methods ranks the right article first.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>On this corpus keyword search is best</strong> (hit@1 77%, MRR 0.84), dense is behind (63%, 0.76), and hybrid lands between them. The dense model here is LSA trained on 28 short chunks (lesson 4.3), far weaker than a neural embedding model, so fusing it in does not help.</li>
+    <li><strong>All three find the right article in the top 5 for 90% of questions,</strong> so the difference is in the ranking, which is what reranking (lesson 4.6) works on.</li>
+    <li><strong>The disagreements show different kinds of mistakes.</strong> Keyword wins where the question repeats distinctive words of the answer ("API key", "Starter", "role ... billing"). Dense wins on "How much does the Team plan cost?", where BM25 is misled by the internal discounts page, which mentions "Team plan" too; the dense model instead matched the price table.</li>
+    <li><strong>That internal page should never have been a candidate.</strong> The user asking is not in the sales group; lesson 4.8 removes it with a permission filter before ranking.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Why hybrid is still the usual default</div>
+    <p>With real neural embeddings, published evaluations repeatedly find hybrid retrieval better than either part alone, because dense models handle paraphrase and keyword search handles names, codes and rare terms: their failures barely overlap. The lesson here is the method, not the default: run the comparison on your own questions, and if one side is weak, weight the fusion towards the stronger one or fix the weak one first.</p></div></div>
+</section>
+
+<section class="sec" id="practice">
+  <h2><span class="n">3</span>In practice</h2>
+  <ul>
+    <li><strong>Search services do both:</strong> Elasticsearch, OpenSearch, Azure AI Search, Weaviate and Qdrant offer hybrid queries with built-in fusion; with pgvector, combine PostgreSQL full-text search and vector search with RRF in SQL or in code.</li>
+    <li><strong>Keyword search needs language care:</strong> stemming ("kept" and "keep" become one word), synonyms for your domain, and tokenisation that keeps codes like "E-1042" whole.</li>
+    <li><strong>Fuse a generous number of candidates</strong> (20 to 100 from each side), then rerank (lesson 4.6) and pass only the best few to the model.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Give one question type where keyword search beats dense search, and one where it loses.</span><span class="chev"></span></summary>
+    <div class="ans"><p>Beats: exact identifiers and names ("error E-3007", "Starter plan", a product SKU). Loses: paraphrases with no shared words ("How long do you keep copies of my data?" against "Backups are kept for 30 days").</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why fuse ranks instead of adding BM25 scores and cosine similarities?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The scores are on unrelated scales (BM25 is unbounded and depends on the query; cosine is between −1 and 1), so adding them lets one dominate arbitrarily. Ranks are comparable, and RRF needs no tuning.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">MRR is 0.84 and hit@1 is 77%. What does the gap tell you?</span><span class="chev"></span></summary>
+    <div class="ans"><p>When the right article is not first, it is usually close: second or third. Reranking the top few results should turn many of those into firsts.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Interview question: "Should a RAG system use vector search, keyword search or both?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Usually both: hybrid retrieval with rank fusion covers paraphrase and exact terms, which fail in different cases. But decide with retrieval metrics on real questions; weight or fix the weaker side if it drags results down, and add reranking on top.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Keyword and dense search fail in different places; hybrid retrieval combines them.</p>
+  <ul>
+    <li>BM25 weighs rare words, saturates repetitions and normalises for length.</li>
+    <li>Reciprocal rank fusion merges ranked lists by position, so differently scaled scores combine safely.</li>
+    <li>MRR measures how near the top the first right result is.</li>
+    <li>Hybrid is the usual default with strong embeddings; confirm on your own questions.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>reranking</strong>. A second, more careful look at the top candidates to put the best one first.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

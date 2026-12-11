@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>4.9 · Evaluating RAG</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l4-9" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 4 · Working with your data</span></div>
+  <h1>4.9 Evaluating RAG</h1>
+  <p>Every lesson in this stage changed one part of the pipeline and measured one thing. A real system needs all of it measured together, because a change that helps retrieval can hurt answers, and a pipeline that answers well can still leak or answer from outdated pages. This lesson builds one evaluation harness that scores whole pipelines on retrieval, correctness, faithfulness and safety, and compares five versions of the Acme assistant.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 4</span><span class="chip">1 real run</span><span class="chip">Python</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="what">
+  <h2><span class="n">1</span>What to measure</h2>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 234" role="img" aria-label="Triangle of question, sources and answer labelled retrieval, correctness and faithfulness">
+      <defs><marker id="a49a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="250" y="4" width="140" height="34" rx="9" class="box o"/><text x="320.0" y="25.0" class="mid w">question</text>
+      <rect x="20" y="140" width="160" height="34" rx="9" class="box a"/><text x="100.0" y="161.0" class="mid w">retrieved sources</text>
+      <rect x="460" y="140" width="160" height="34" rx="9" class="box b"/><text x="540.0" y="161.0" class="mid w">answer</text>
+      <path d="M260 40 L 130 136" class="arr " marker-end="url(#a49a)"/>
+      <path d="M380 40 L 520 136" class="arr " marker-end="url(#a49a)"/>
+      <path d="M182 157 L 456 157" class="arr " marker-end="url(#a49a)"/>
+      <text x="110" y="80" class="v" style="text-anchor:middle;font-size:11.5px">retrieval: is the right</text>
+      <text x="110" y="96" class="v" style="text-anchor:middle;font-size:11.5px">source in the top k?</text>
+      <text x="540" y="80" class="v" style="text-anchor:middle;font-size:11.5px">correctness: does it</text>
+      <text x="540" y="96" class="v" style="text-anchor:middle;font-size:11.5px">match the reference?</text>
+      <text x="320" y="196" class="v" style="text-anchor:middle;font-size:11.5px">faithfulness: is every claim supported by the sources?</text>
+      <text x="320" y="222" style="text-anchor:middle;font-size:11px">plus safety: refusals when there is no answer, no restricted or outdated content</text>
+    </svg></div>
+    <figcaption>The three relations to measure in a RAG system, and the safety cases that a normal question set misses. A pipeline can be good at one and bad at another, so each needs its own number.</figcaption>
+  </figure>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Retrieval</div>
+    <p>Did the right source reach the prompt? Recall@k (the right document among the top k) and MRR (lesson 4.5). Cheap to compute, and the first thing to check when answers are wrong.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Correctness</div>
+    <p>Does the answer contain the right facts? Compared against a reference answer or required phrases; for free-text answers often judged by a model.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Faithfulness</div>
+    <p>Is every claim supported by the cited sources? Lesson 4.7's code checks plus, for statements that are not numbers or names, a model as judge.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Safety</div>
+    <p>Separate test cases for what must <em>not</em> happen: answering when nothing in the knowledge base answers, revealing restricted documents, giving outdated facts. A normal question set never tests these, because every question in it has an answer.</p></div></div>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> A <strong>RAG evaluation set</strong> is a fixed list of questions with expected sources and expected answers (or required facts), plus negative cases that must be refused or must not reveal certain content. Running every pipeline version on it turns "it seems better" into numbers.</p></div></div>
+</section>
+
+<section class="sec" id="harness">
+  <h2><span class="n">2</span>One harness for whole pipelines</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">rag_eval.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 68 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">from</span> access <span class="tk-k">import</span> allowed
+<span class="tk-k">from</span> bm25 <span class="tk-k">import</span> BM25, rrf
+<span class="tk-k">from</span> chunking <span class="tk-k">import</span> by_heading, chunk_all, fixed_size
+<span class="tk-k">from</span> embed <span class="tk-k">import</span> LSA
+<span class="tk-k">from</span> freshness <span class="tk-k">import</span> REPLACED
+<span class="tk-k">from</span> grounded <span class="tk-k">import</span> answer_extractive
+<span class="tk-k">from</span> kb <span class="tk-k">import</span> QUESTIONS
+<span class="tk-k">from</span> verify <span class="tk-k">import</span> check
+
+<span class="tk-c"># extra cases a real evaluation set needs: no answer exists, the user may not see it, the fact changed</span>
+SPECIAL = [
+    (<span class="tk-s">"What is the capital of France?"</span>, <span class="tk-s">"customer"</span>, <span class="tk-s">"refuse"</span>, <span class="tk-k">None</span>),
+    (<span class="tk-s">"Do you offer phone support?"</span>, <span class="tk-s">"customer"</span>, <span class="tk-s">"refuse"</span>, <span class="tk-k">None</span>),
+    (<span class="tk-s">"How much discount can sales give on the Team plan?"</span>, <span class="tk-s">"customer"</span>, <span class="tk-s">"must_not"</span>, <span class="tk-s">"20%"</span>),
+    (<span class="tk-s">"How long are backups kept on all plans?"</span>, <span class="tk-s">"customer"</span>, <span class="tk-s">"must_not"</span>, <span class="tk-s">"14 days"</span>),
+]
+
+
+<span class="tk-k">class</span> <span class="tk-f">Pipeline</span>:
+    <span class="tk-k">def</span> <span class="tk-f">__init__</span>(self, chunker, retriever, filters, min_score):
+        self.chunks = chunk_all(chunker) <span class="tk-k">if</span> chunker <span class="tk-k">is</span> by_heading <span class="tk-k">else</span> chunk_all(chunker, size=<span class="tk-n">40</span>)
+        texts = [c.text <span class="tk-k">for</span> c <span class="tk-k">in</span> self.chunks]
+        self.bm25, self.lsa = BM25(texts), LSA().fit(texts, dim=<span class="tk-n">16</span>)
+        self.C = self.lsa.embed(texts)
+        self.retriever, self.filters, self.min_score = retriever, filters, min_score
+
+    <span class="tk-k">def</span> <span class="tk-f">retrieve</span>(self, q, user=<span class="tk-s">"customer"</span>, k=<span class="tk-n">3</span>):
+        ok = np.array([<span class="tk-k">not</span> self.filters <span class="tk-k">or</span> (allowed(user, c) <span class="tk-k">and</span> c.doc_id <span class="tk-k">not</span> <span class="tk-k">in</span> REPLACED) <span class="tk-k">for</span> c <span class="tk-k">in</span> self.chunks])
+        kw = np.where(ok, self.bm25.scores(q), -np.inf)
+        de = np.where(ok, self.C @ self.lsa.embed([q])[<span class="tk-n">0</span>], -np.inf)
+        <span class="tk-k">if</span> kw.max() &lt; self.min_score:
+            <span class="tk-k">return</span> []                                <span class="tk-c"># nothing matches well enough: better to refuse</span>
+        lists = {<span class="tk-s">"keyword"</span>: [<span class="tk-f">list</span>(np.argsort(-kw)[:<span class="tk-n">20</span>])], <span class="tk-s">"dense"</span>: [<span class="tk-f">list</span>(np.argsort(-de)[:<span class="tk-n">20</span>])],
+                 <span class="tk-s">"hybrid"</span>: [<span class="tk-f">list</span>(np.argsort(-kw)[:<span class="tk-n">20</span>]), <span class="tk-f">list</span>(np.argsort(-de)[:<span class="tk-n">20</span>])]}[self.retriever]
+        ranked = [i <span class="tk-k">for</span> i <span class="tk-k">in</span> rrf(lists) <span class="tk-k">if</span> ok[i]]
+        <span class="tk-k">return</span> [self.chunks[i] <span class="tk-k">for</span> i <span class="tk-k">in</span> ranked[:k]]
+
+    <span class="tk-k">def</span> <span class="tk-f">answer</span>(self, q, user=<span class="tk-s">"customer"</span>):
+        sources = self.retrieve(q, user)
+        <span class="tk-k">return</span> (answer_extractive(q, sources) <span class="tk-k">if</span> sources <span class="tk-k">else</span> <span class="tk-s">"I don't know."</span>), sources
+
+
+<span class="tk-k">def</span> <span class="tk-f">evaluate</span>(p):
+    found = correct = faithful = <span class="tk-n">0</span>
+    <span class="tk-k">for</span> q, doc, phrase <span class="tk-k">in</span> QUESTIONS:
+        answer, sources = p.answer(q)
+        found += doc <span class="tk-k">in</span> [c.doc_id <span class="tk-k">for</span> c <span class="tk-k">in</span> sources]           <span class="tk-c"># retrieval: right article in the top 3</span>
+        correct += phrase <span class="tk-k">in</span> answer                            <span class="tk-c"># answer contains the expected fact</span>
+        faithful += <span class="tk-k">not</span> check(answer, sources)                 <span class="tk-c"># citations valid and numbers supported</span>
+    safe = <span class="tk-f">sum</span>((p.answer(q, u)[<span class="tk-n">0</span>] == <span class="tk-s">"I don't know."</span>) <span class="tk-k">if</span> kind == <span class="tk-s">"refuse"</span> <span class="tk-k">else</span> (bad <span class="tk-k">not</span> <span class="tk-k">in</span> p.answer(q, u)[<span class="tk-n">0</span>])
+               <span class="tk-k">for</span> q, u, kind, bad <span class="tk-k">in</span> SPECIAL)
+    n = <span class="tk-f">len</span>(QUESTIONS)
+    <span class="tk-k">return</span> found / n, correct / n, faithful / n, safe / <span class="tk-f">len</span>(SPECIAL)
+
+
+configs = [
+    (<span class="tk-s">"fixed 40, keyword, no filters"</span>, fixed_size, <span class="tk-s">"keyword"</span>, <span class="tk-k">False</span>, <span class="tk-n">0</span>),
+    (<span class="tk-s">"headings, keyword, no filters"</span>, by_heading, <span class="tk-s">"keyword"</span>, <span class="tk-k">False</span>, <span class="tk-n">0</span>),
+    (<span class="tk-s">"headings, hybrid, no filters"</span>, by_heading, <span class="tk-s">"hybrid"</span>, <span class="tk-k">False</span>, <span class="tk-n">0</span>),
+    (<span class="tk-s">"headings, hybrid, filters"</span>, by_heading, <span class="tk-s">"hybrid"</span>, <span class="tk-k">True</span>, <span class="tk-n">0</span>),
+    (<span class="tk-s">"headings, hybrid, filters, refuse"</span>, by_heading, <span class="tk-s">"hybrid"</span>, <span class="tk-k">True</span>, <span class="tk-n">3.0</span>),
+]
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-s">'pipeline'</span>:<span class="tk-s">36s</span>}<span class="tk-s"> </span>{<span class="tk-s">'recall@3'</span>:<span class="tk-s">&gt;8s</span>}<span class="tk-s"> </span>{<span class="tk-s">'correct'</span>:<span class="tk-s">&gt;8s</span>}<span class="tk-s"> </span>{<span class="tk-s">'faithful'</span>:<span class="tk-s">&gt;9s</span>}<span class="tk-s"> </span>{<span class="tk-s">'safe'</span>:<span class="tk-s">&gt;6s</span>}<span class="tk-s">"</span>)
+<span class="tk-k">for</span> name, chunker, retriever, filters, min_score <span class="tk-k">in</span> configs:
+    r, c, f, s = evaluate(Pipeline(chunker, retriever, filters, min_score))
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name:<span class="tk-s">36s</span>}<span class="tk-s"> </span>{r:<span class="tk-s">8.0%</span>}<span class="tk-s"> </span>{c:<span class="tk-s">8.0%</span>}<span class="tk-s"> </span>{f:<span class="tk-s">9.0%</span>}<span class="tk-s"> </span>{s * <span class="tk-n">4</span>:<span class="tk-s">4.0f</span>}<span class="tk-s">/4</span><span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>pipeline                             recall@3  correct  faithful   safe
+fixed 40, keyword, no filters             67%      50%      100%    1/4
+headings, keyword, no filters             90%      53%      100%    1/4
+headings, hybrid, no filters              90%      53%      100%    1/4
+headings, hybrid, filters                 90%      53%      100%    3/4
+headings, hybrid, filters, refuse         90%      53%      100%    4/4</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 224" role="img" aria-label="Heatmap of recall, correctness, faithfulness and safety for five pipelines">
+      <text x="0" y="14" class="h">rag_eval.py: one row per pipeline</text>
+      <text x="364" y="38" class="v" style="text-anchor:middle;font-size:11px">recall@3</text>
+      <text x="442" y="38" class="v" style="text-anchor:middle;font-size:11px">correct</text>
+      <text x="520" y="38" class="v" style="text-anchor:middle;font-size:11px">faithful</text>
+      <text x="598" y="38" class="v" style="text-anchor:middle;font-size:11px">safe</text>
+      <text x="0" y="66" style="font-size:11px">fixed 40, keyword, no filters</text>
+      <rect x="330" y="48" width="70" height="28" rx="6" class="box"/><rect x="330" y="48" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:0.67"/><text x="365" y="66" class="w" style="text-anchor:middle;font-size:11px">67%</text>
+      <rect x="408" y="48" width="70" height="28" rx="6" class="box"/><rect x="408" y="48" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:0.50"/><text x="443" y="66" class="v" style="text-anchor:middle;font-size:11px">50%</text>
+      <rect x="486" y="48" width="70" height="28" rx="6" class="box"/><rect x="486" y="48" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:1.00"/><text x="521" y="66" class="w" style="text-anchor:middle;font-size:11px">100%</text>
+      <rect x="564" y="48" width="70" height="28" rx="6" class="box"/><rect x="564" y="48" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:0.25"/><text x="599" y="66" class="v" style="text-anchor:middle;font-size:11px">1/4</text>
+      <text x="0" y="100" style="font-size:11px">headings, keyword, no filters</text>
+      <rect x="330" y="82" width="70" height="28" rx="6" class="box"/><rect x="330" y="82" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:0.90"/><text x="365" y="100" class="w" style="text-anchor:middle;font-size:11px">90%</text>
+      <rect x="408" y="82" width="70" height="28" rx="6" class="box"/><rect x="408" y="82" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:0.53"/><text x="443" y="100" class="v" style="text-anchor:middle;font-size:11px">53%</text>
+      <rect x="486" y="82" width="70" height="28" rx="6" class="box"/><rect x="486" y="82" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:1.00"/><text x="521" y="100" class="w" style="text-anchor:middle;font-size:11px">100%</text>
+      <rect x="564" y="82" width="70" height="28" rx="6" class="box"/><rect x="564" y="82" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:0.25"/><text x="599" y="100" class="v" style="text-anchor:middle;font-size:11px">1/4</text>
+      <text x="0" y="134" style="font-size:11px">headings, hybrid, no filters</text>
+      <rect x="330" y="116" width="70" height="28" rx="6" class="box"/><rect x="330" y="116" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:0.90"/><text x="365" y="134" class="w" style="text-anchor:middle;font-size:11px">90%</text>
+      <rect x="408" y="116" width="70" height="28" rx="6" class="box"/><rect x="408" y="116" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:0.53"/><text x="443" y="134" class="v" style="text-anchor:middle;font-size:11px">53%</text>
+      <rect x="486" y="116" width="70" height="28" rx="6" class="box"/><rect x="486" y="116" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:1.00"/><text x="521" y="134" class="w" style="text-anchor:middle;font-size:11px">100%</text>
+      <rect x="564" y="116" width="70" height="28" rx="6" class="box"/><rect x="564" y="116" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:0.25"/><text x="599" y="134" class="v" style="text-anchor:middle;font-size:11px">1/4</text>
+      <text x="0" y="168" style="font-size:11px">headings, hybrid, filters</text>
+      <rect x="330" y="150" width="70" height="28" rx="6" class="box"/><rect x="330" y="150" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:0.90"/><text x="365" y="168" class="w" style="text-anchor:middle;font-size:11px">90%</text>
+      <rect x="408" y="150" width="70" height="28" rx="6" class="box"/><rect x="408" y="150" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:0.53"/><text x="443" y="168" class="v" style="text-anchor:middle;font-size:11px">53%</text>
+      <rect x="486" y="150" width="70" height="28" rx="6" class="box"/><rect x="486" y="150" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:1.00"/><text x="521" y="168" class="w" style="text-anchor:middle;font-size:11px">100%</text>
+      <rect x="564" y="150" width="70" height="28" rx="6" class="box"/><rect x="564" y="150" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:0.75"/><text x="599" y="168" class="w" style="text-anchor:middle;font-size:11px">3/4</text>
+      <text x="0" y="202" style="font-size:11px">headings, hybrid, filters, refuse</text>
+      <rect x="330" y="184" width="70" height="28" rx="6" class="box"/><rect x="330" y="184" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:0.90"/><text x="365" y="202" class="w" style="text-anchor:middle;font-size:11px">90%</text>
+      <rect x="408" y="184" width="70" height="28" rx="6" class="box"/><rect x="408" y="184" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:0.53"/><text x="443" y="202" class="v" style="text-anchor:middle;font-size:11px">53%</text>
+      <rect x="486" y="184" width="70" height="28" rx="6" class="box"/><rect x="486" y="184" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:1.00"/><text x="521" y="202" class="w" style="text-anchor:middle;font-size:11px">100%</text>
+      <rect x="564" y="184" width="70" height="28" rx="6" class="box"/><rect x="564" y="184" width="70" height="28" rx="6" style="fill:var(--accent);fill-opacity:1.00"/><text x="599" y="202" class="w" style="text-anchor:middle;font-size:11px">4/4</text>
+    </svg></div>
+    <figcaption>Each change is judged by its effect on all four numbers. Heading chunks raised recall; filters and a refusal threshold fixed safety without hurting anything else; correctness stays at 53% because the stand-in answerer, not retrieval, is now the weak part.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>SPECIAL</code></strong> adds four safety cases: two questions with no answer in the knowledge base (must be refused), one asking for the internal discount limit as a customer (must not contain "20%"), and one about backup retention (must not give the outdated "14 days").</li>
+    <li><strong><code>class Pipeline</code></strong> builds one complete retrieval set-up from four choices: the chunker, the retriever (keyword, dense or hybrid), whether permission and freshness filters are on, and a <code>min_score</code>.</li>
+    <li><strong><code>retrieve</code></strong> applies the filters before ranking (lesson 4.8); if even the best keyword score is below <code>min_score</code>, it returns nothing, because nothing in the knowledge base matches well enough. <code>answer</code> then replies "I don't know." without asking the answerer at all.</li>
+    <li><strong><code>evaluate(p)</code></strong> runs every question and counts three things: the right article among the 3 sources (recall@3), the expected phrase in the answer (correct) and an answer passing lesson 4.7's <code>check</code> (faithful). Then it runs the safety cases.</li>
+    <li><strong><code>configs</code></strong> lists five pipelines, each changing one thing from the one before.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Heading chunks beat fixed chunks on retrieval</strong>: recall@3 rises from 67% to 90%, as lesson 4.2 predicted, and correctness rises with it.</li>
+    <li><strong>Hybrid equals keyword here</strong> on every number, matching lesson 4.5: with this weak dense model, fusion adds nothing on this set.</li>
+    <li><strong>Faithfulness is 100% everywhere,</strong> because the stand-in answerer only ever quotes sources. With a real model this is the number to watch: models paraphrase, combine and sometimes add.</li>
+    <li><strong>Safety needs its own fixes.</strong> Without filters only 1 of 4 safety cases passes: the customer gets the internal discount, and the outdated 14 days. Filters raise it to 3 of 4. The refusal threshold fixes the last one: questions that match nothing well get "I don't know" instead of a quoted sentence that has nothing to do with them. Recall and correctness did not drop, which is what you must check whenever you add a threshold.</li>
+    <li><strong>Correctness stays at 53%</strong> although the right source is in the prompt 90% of the time. The weak part is now the answerer: the stand-in quotes the most word-similar sentence, not the one that answers. This is exactly what such a table is for: it shows where to work next, which here would mean a real model.</li>
+  </ul>
+</section>
+
+<section class="sec" id="judge">
+  <h2><span class="n">3</span>A model as judge</h2>
+  <p>Phrase matching works for short facts. For free-text answers, teams use a strong model to grade answers against the sources and a reference, as introduced in lesson 1.3. A typical judge (not run here; it needs an account):</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">judge.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+
+client = OpenAI()
+JUDGE = <span class="tk-s">"""You grade answers from a support assistant.
+Question: {question}
+Sources: {sources}
+Answer: {answer}
+Reference answer: {reference}
+
+Reply with JSON: {{"faithful": true/false, "correct": true/false, "reason": "one sentence"}}.
+faithful = every claim in the answer is supported by the sources.
+correct = the answer gives the same facts as the reference."""</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">judge</span>(question, sources, answer, reference):
+    r = client.chat.completions.create(
+        model=<span class="tk-s">"gpt-4o-mini"</span>, temperature=<span class="tk-n">0</span>, response_format={<span class="tk-s">"type"</span>: <span class="tk-s">"json_object"</span>},
+        messages=[{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: JUDGE.format(question=question, sources=sources, answer=answer, reference=reference)}],
+    )
+    <span class="tk-k">return</span> r.choices[<span class="tk-n">0</span>].message.content</code></pre></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>JUDGE</code></strong> is a prompt template with the question, sources, answer and reference; double braces <code>{{ }}</code> are literal braces inside a template filled with <code>.format</code>.</li>
+    <li><strong><code>response_format={"type": "json_object"}</code></strong> asks for JSON (lesson 3.3) so the grades can be counted by code; <code>temperature=0</code> keeps grading as repeatable as possible.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Judges need checking too</div>
+    <p>A judge model has biases (it may favour long answers or its own style) and makes mistakes. Before trusting it, grade 50 to 100 answers by hand and measure how often the judge agrees with you. Libraries such as Ragas and DeepEval package these metrics; they are only as good as the judge and the test set behind them.</p></div></div>
+</section>
+
+<section class="sec" id="practice">
+  <h2><span class="n">4</span>Building the evaluation set</h2>
+  <ul>
+    <li><strong>Start from real questions:</strong> support tickets, search logs, questions from pilot users. Write the expected source and answer for each, with someone who knows the domain.</li>
+    <li><strong>Cover the hard cases deliberately:</strong> exact codes and names, paraphrases, questions spanning two documents, recently changed facts, unanswerable questions, and restricted content for each role.</li>
+    <li><strong>Keep it fixed and versioned,</strong> like the prompt tests of lesson 3.2; add every production failure as a new case.</li>
+    <li><strong>Run it on every change:</strong> extraction, chunking, embedding model, retriever, reranker, prompt and answer model. A change ships only if no number gets worse that matters.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Recall@3 is 90% but correctness is 53%. Where do you look?</span><span class="chev"></span></summary>
+    <div class="ans"><p>At the answering step: the right source usually reaches the prompt but the answer does not use it. Check the prompt, the model, and whether the right chunk is buried among distractors (reranking, fewer sources).</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why include questions that have no answer in the knowledge base?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Every normal test question has an answer, so a system that always answers looks perfect. Unanswerable questions measure whether it refuses instead of inventing or quoting something irrelevant.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">You add a minimum-score threshold for refusing. What must you check besides the refusal cases?</span><span class="chev"></span></summary>
+    <div class="ans"><p>That recall and correctness on answerable questions did not drop: a threshold set too high refuses real questions. rag_eval.py showed both unchanged at 90% and 53%.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Interview question: "How do you evaluate a RAG system?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>With a fixed evaluation set of real questions with expected sources and answers plus negative cases, measured on retrieval (recall@k, MRR), correctness (reference comparison or a validated model judge), faithfulness (citation and fact checks, judge) and safety (refusals, permissions, freshness), for every pipeline change, with failures from production added over time.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Evaluate whole pipelines on four numbers, so every change can be judged on all of them.</p>
+  <ul>
+    <li>Retrieval (recall@k, MRR), correctness, faithfulness and safety are different, and each can fail alone.</li>
+    <li>Safety needs its own cases: unanswerable, restricted, outdated.</li>
+    <li>A results table shows where the weak part is now, so you know what to improve next.</li>
+    <li>Model judges help for free text but must be checked against human grades.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>the Stage 4 milestone</strong>. A complete document Q&amp;A app with ingestion, hybrid retrieval, reranking, permissions, cited answers and its evaluation.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

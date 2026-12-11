@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>4.8 · Permissions and freshness</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l4-8" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 4 · Working with your data</span></div>
+  <h1>4.8 Permissions and freshness</h1>
+  <p>A company knowledge base is not one pile of text: some documents are for everyone, some for sales, some for engineers; some are current, some replaced, some withdrawn. A RAG system that ignores this leaks internal information and answers from outdated pages, with citations that make the wrong answer look trustworthy. This lesson puts both rules into retrieval itself, and shows why filtering at the end is not enough.</p>
+  <div class="chips"><span class="chip">~40 min</span><span class="chip">Stage 4</span><span class="chip">2 real runs</span><span class="chip">Python + NumPy</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="perm">
+  <h2><span class="n">1</span>Each user retrieves only what they may read</h2>
+  <p>The rule is simple and absolute: <strong>a user must never receive, directly or through an answer, text from a document they are not allowed to open.</strong> The model is no defence: once restricted text is in the prompt, the model may quote it, summarise it, or be manipulated into revealing it (lesson 3.2). So the restriction belongs in retrieval, before the model sees anything.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">access.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">from</span> bm25 <span class="tk-k">import</span> rrf
+<span class="tk-k">from</span> hybrid <span class="tk-k">import</span> C, bm25, chunks, lsa
+<span class="tk-k">from</span> kb <span class="tk-k">import</span> DOCS
+
+meta = {d[<span class="tk-s">"id"</span>]: d <span class="tk-k">for</span> d <span class="tk-k">in</span> DOCS}
+USERS = {<span class="tk-s">"customer"</span>: {<span class="tk-s">"everyone"</span>}, <span class="tk-s">"sales rep"</span>: {<span class="tk-s">"everyone"</span>, <span class="tk-s">"sales"</span>}, <span class="tk-s">"engineer"</span>: {<span class="tk-s">"everyone"</span>, <span class="tk-s">"staff"</span>}}
+
+
+<span class="tk-k">def</span> <span class="tk-f">allowed</span>(user, chunk):
+    <span class="tk-k">return</span> bool(USERS[user] &amp; <span class="tk-f">set</span>(meta[chunk.doc_id][<span class="tk-s">"groups"</span>]))   <span class="tk-c"># any shared group grants access</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">search</span>(q, k=<span class="tk-n">3</span>, keep=<span class="tk-k">lambda</span> c: <span class="tk-k">True</span>):
+    <span class="tk-s">"""Hybrid search over only the chunks that pass `keep`: the filter is applied before ranking."""</span>
+    ok = np.array([keep(c) <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks])
+    kw = np.where(ok, bm25.scores(q), -np.inf)
+    de = np.where(ok, C @ lsa.embed([q])[<span class="tk-n">0</span>], -np.inf)
+    ranked = rrf([[i <span class="tk-k">for</span> i <span class="tk-k">in</span> np.argsort(-kw)[:<span class="tk-n">20</span>] <span class="tk-k">if</span> ok[i]], [i <span class="tk-k">for</span> i <span class="tk-k">in</span> np.argsort(-de)[:<span class="tk-n">20</span>] <span class="tk-k">if</span> ok[i]]])
+    <span class="tk-k">return</span> [chunks[i] <span class="tk-k">for</span> i <span class="tk-k">in</span> ranked[:k]]
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    q = <span class="tk-s">"Can I get a discount on the Team plan?"</span>
+    <span class="tk-f">print</span>(q)
+    <span class="tk-f">print</span>(<span class="tk-s">"  no filter:      "</span>, [c.id <span class="tk-k">for</span> c <span class="tk-k">in</span> search(q)])
+    post = [c <span class="tk-k">for</span> c <span class="tk-k">in</span> search(q) <span class="tk-k">if</span> allowed(<span class="tk-s">"customer"</span>, c)]           <span class="tk-c"># filter after ranking</span>
+    <span class="tk-f">print</span>(<span class="tk-s">"  filter after:   "</span>, [c.id <span class="tk-k">for</span> c <span class="tk-k">in</span> post], <span class="tk-s">f"</span><span class="tk-s">(</span>{<span class="tk-f">len</span>(post)}<span class="tk-s"> left)</span><span class="tk-s">"</span>)
+    <span class="tk-k">for</span> user <span class="tk-k">in</span> USERS:
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{user:<span class="tk-s">10s</span>}<span class="tk-s"> pre:  </span><span class="tk-s">"</span>, [c.id <span class="tk-k">for</span> c <span class="tk-k">in</span> search(q, keep=<span class="tk-k">lambda</span> c, u=user: allowed(u, c))])</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>Can I get a discount on the Team plan?
+  no filter:       ['discounts#0', 'plans#0', 'backups#0']
+  filter after:    ['plans#0', 'backups#0'] (2 left)
+  customer   pre:   ['plans#0', 'backups#0', 'errors#0']
+  sales rep  pre:   ['discounts#0', 'plans#0', 'backups#0']
+  engineer   pre:   ['plans#0', 'backups#0', 'errors#0']</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 196" role="img" aria-label="Two lists: post-filtering removes a forbidden chunk and leaves two results; pre-filtering returns three allowed results">
+      <defs><marker id="a48a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <text x="0" y="14" class="h">Filter after ranking</text>
+      <text x="340" y="14" class="h">Filter before ranking</text>
+      <rect x="0" y="30" width="120" height="30" rx="9" class="box r"/><text x="60.0" y="49.0" class="mid w">discounts#0</text><text x="130" y="50" style="font-size:11px">removed: sales only</text>
+      <rect x="0" y="70" width="120" height="30" rx="9" class="box g"/><text x="60.0" y="89.0" class="mid w">plans#0</text><text x="130" y="90" style="font-size:11px"></text>
+      <rect x="0" y="110" width="120" height="30" rx="9" class="box g"/><text x="60.0" y="129.0" class="mid w">backups#0</text><text x="130" y="130" style="font-size:11px"></text>
+      <rect x="340" y="30" width="120" height="30" rx="9" class="box g"/><text x="400.0" y="49.0" class="mid w">plans#0</text>
+      <rect x="340" y="70" width="120" height="30" rx="9" class="box g"/><text x="400.0" y="89.0" class="mid w">backups#0</text>
+      <rect x="340" y="110" width="120" height="30" rx="9" class="box g"/><text x="400.0" y="129.0" class="mid w">errors#0</text>
+      <text x="0" y="168" style="font-size:11.5px">Only 2 results left, and the forbidden</text>
+      <text x="0" y="184" style="font-size:11.5px">chunk was retrieved before being dropped.</text>
+      <text x="340" y="168" style="font-size:11.5px">A full top 3, and the forbidden chunk</text>
+      <text x="340" y="184" style="font-size:11.5px">was never a candidate at all.</text>
+    </svg></div>
+    <figcaption>The same customer question from access.py. Filtering after ranking wastes slots and still lets restricted text pass through the system; filtering before ranking keeps it out of every step.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>USERS</code></strong> gives each user a set of groups; every document lists the groups allowed to read it (in <code>kb.py</code>).</li>
+    <li><strong><code>allowed(user, chunk)</code></strong>: <code>&amp;</code> is the intersection of two sets; access is granted if the user and the document share at least one group.</li>
+    <li><strong><code>search(q, k, keep)</code></strong> computes BM25 and dense scores for all chunks, then sets the score of every chunk that fails <code>keep</code> to minus infinity <em>before</em> ranking, so only allowed chunks can enter either ranking or the fusion.</li>
+    <li><strong>The demo</strong> runs the same question with no filter, with a filter applied after ranking, and with the filter applied before ranking for three users. <code>lambda c, u=user: ...</code> fixes the current <code>user</code> inside each small function.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Without a filter, a customer's question ranks the internal discount policy first</strong>, including how much discount sales may give without approval. An assistant would have told the customer the company's negotiation limits.</li>
+    <li><strong>Filtering afterwards removes it but leaves only 2 results,</strong> and the restricted text was already retrieved, logged and possibly cached along the way.</li>
+    <li><strong>Filtering before ranking gives each user a full, allowed top 3:</strong> the customer and the engineer get public pages, the sales rep also gets the discount policy, which they are entitled to.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Copy permissions from the source systems (SharePoint, Confluence, Google Drive) into each chunk's metadata at ingestion time (lesson 4.1), and keep them in sync when permissions change. Vector databases and search services support filters on metadata fields for exactly this. When permissions are too complex to copy, check access against the source system for each candidate before it enters the prompt. Never build one shared index for everyone and hope the prompt keeps secrets.</p></div></div>
+</section>
+
+<section class="sec" id="fresh">
+  <h2><span class="n">2</span>Only the current version</h2>
+  <p>Old versions of documents are dangerous precisely because they are so similar to the current ones: they rank just as high (lesson 4.4's 2024 page ranked first). Three mechanisms keep answers current:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Replace, do not add</div>
+    <p>When a document is updated, re-chunk it and delete its old chunks from the index in the same step, keyed by document id.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Mark what has been superseded</div>
+    <p>Where old versions must stay (for audit, or because two systems publish copies), record which document replaces which, and exclude replaced ones by default.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Delete everywhere</div>
+    <p>A withdrawn document must disappear from the index, the caches and any stored prompts; deletion requests for personal data require it by law in many places.</p></div></div>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">freshness.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">from</span> access <span class="tk-k">import</span> allowed, meta, search
+<span class="tk-k">from</span> grounded <span class="tk-k">import</span> answer_extractive
+
+REPLACED = {<span class="tk-s">"backups-2024"</span>: <span class="tk-s">"backups"</span>}               <span class="tk-c"># old version -&gt; the document that replaced it</span>
+deleted = <span class="tk-f">set</span>()                                      <span class="tk-c"># documents removed from the knowledge base</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">current</span>(chunk):
+    <span class="tk-k">return</span> chunk.doc_id <span class="tk-k">not</span> <span class="tk-k">in</span> REPLACED <span class="tk-k">and</span> chunk.doc_id <span class="tk-k">not</span> <span class="tk-k">in</span> deleted
+
+
+<span class="tk-k">def</span> <span class="tk-f">ask</span>(q, user=<span class="tk-s">"customer"</span>, keep_current=<span class="tk-k">True</span>):
+    sources = search(q, keep=<span class="tk-k">lambda</span> c: allowed(user, c) <span class="tk-k">and</span> (current(c) <span class="tk-k">or</span> <span class="tk-k">not</span> keep_current))
+    <span class="tk-k">return</span> answer_extractive(q, sources), [c.id <span class="tk-k">for</span> c <span class="tk-k">in</span> sources]
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    q = <span class="tk-s">"How long are backups kept on all plans?"</span>
+    <span class="tk-k">for</span> label, flag <span class="tk-k">in</span> [(<span class="tk-s">"all versions"</span>, <span class="tk-k">False</span>), (<span class="tk-s">"current only"</span>, <span class="tk-k">True</span>)]:
+        answer, ids = ask(q, keep_current=flag)
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span>{label:<span class="tk-s">13s</span>}<span class="tk-s"> sources </span>{ids}<span class="tk-s">\n              answer: </span>{answer}<span class="tk-s">"</span>)
+
+    <span class="tk-f">print</span>(<span class="tk-s">"\nupdated dates:"</span>, {d: meta[d][<span class="tk-s">"updated"</span>] <span class="tk-k">for</span> d <span class="tk-k">in</span> (<span class="tk-s">"backups"</span>, <span class="tk-s">"backups-2024"</span>)})
+
+    deleted.add(<span class="tk-s">"export"</span>)                                <span class="tk-c"># a document is withdrawn</span>
+    answer, ids = ask(<span class="tk-s">"Can I undo deleting a project?"</span>)
+    <span class="tk-f">print</span>(<span class="tk-s">"\nafter deleting 'export':"</span>, ids)
+    <span class="tk-f">print</span>(<span class="tk-s">"  answer:"</span>, answer)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>all versions  sources ['backups-2024#0', 'backups#0', 'backups#1']
+              answer: Backups are kept for 14 days on all plans. [1]
+current only  sources ['backups#0', 'backups#1', 'export#1']
+              answer: Backups are kept for 30 days on the Team plan, 7 days on Starter and 90 days on Enterprise. [1]
+
+updated dates: {'backups': '2026-09-01', 'backups-2024': '2024-03-15'}
+
+after deleting 'export': ['plans#1', 'backups#2', 'regions#1']
+  answer: When a project goes over its storage limit, uploads are blocked but reading and deleting still work. [1]</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>REPLACED</code></strong> maps an old document id to the one that replaced it; <code>deleted</code> is a set of withdrawn document ids.</li>
+    <li><strong><code>current(chunk)</code></strong> is true unless the chunk's document was replaced or deleted.</li>
+    <li><strong><code>ask(q, user, keep_current)</code></strong> combines both filters in one <code>keep</code> function, permission and freshness, and passes the result to the stand-in answerer from lesson 4.7.</li>
+    <li><strong><code>deleted.add("export")</code></strong> withdraws a document; the next search simply cannot see it.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>With all versions, the 2024 page is source [1] and the answer is "14 days on all plans",</strong> correctly cited, fully grounded, and wrong today. Lesson 4.7's checks pass, because they verify faithfulness to sources, not their age.</li>
+    <li><strong>With current versions only,</strong> the answer is the 2026 policy: 30 days on Team, 7 on Starter, 90 on Enterprise.</li>
+    <li><strong>After deleting the export article,</strong> its chunks are never retrieved. The stand-in then quotes a loosely related sentence about storage limits: with the real source gone, a model must say "I don't know", and checking that it does belongs in the evaluation set (lesson 4.9).</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why is "the system prompt tells the model not to reveal internal documents" not a permission system?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Once restricted text is in the prompt, the model can be tricked or simply err into revealing it (prompt injection, summaries, paraphrase). Permissions must stop restricted text from being retrieved for that user at all.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">What are the two problems with filtering after ranking?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Results are lost (2 left instead of 3, sometimes 0) because forbidden chunks took the slots, and restricted text has already passed through retrieval, logs and caches.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">An answer cites a real, current-looking source but gives a value from last year. What went wrong, and which check would have caught it?</span><span class="chev"></span></summary>
+    <div class="ans"><p>An outdated version is still in the index. Grounding checks pass because the answer matches its source. Fix the index (replace or mark superseded documents) and add test questions about recently changed facts to the evaluation set.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Interview question: "How do you handle access control in RAG?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Store each document's allowed groups (copied from the source system) in chunk metadata, filter by the user's groups inside the search before ranking, keep permissions in sync, re-check against the source for complex rules, and test it: evaluation cases where a user must not get an answer from restricted documents.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Permissions and freshness are retrieval filters, not prompt instructions.</p>
+  <ul>
+    <li>Copy document permissions into chunk metadata and filter by the user's groups before ranking.</li>
+    <li>Filtering after ranking loses results and still exposes restricted text to the pipeline.</li>
+    <li>Replace old chunks on update, exclude superseded versions, delete withdrawn documents everywhere.</li>
+    <li>Outdated sources produce grounded, cited, wrong answers: only index hygiene prevents them.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>evaluating RAG</strong>. Measuring retrieval and answers together, so every change to the pipeline can be judged.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

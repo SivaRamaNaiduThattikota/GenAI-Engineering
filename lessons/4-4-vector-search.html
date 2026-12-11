@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>4.4 · Vector search</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l4-4" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 4 · Working with your data</span></div>
+  <h1>4.4 Vector search</h1>
+  <p>Once every chunk has a vector, retrieval is a search problem: given a query vector, find the stored vectors closest to it, quickly, among only the chunks this request may use. This lesson builds a small vector index with metadata filters and persistence, then measures on 100,000 vectors how approximate search trades a little accuracy for speed, which is what vector databases do at scale.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 4</span><span class="chip">2 real runs</span><span class="chip">Python + NumPy</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="index">
+  <h2><span class="n">1</span>An index is vectors plus metadata</h2>
+  <p>A vector on its own is useless in an answer: you need the chunk's text, its source for the citation, its date, and who may read it. A <strong>vector index</strong> stores each vector next to that metadata and answers queries of the form "the k nearest vectors, among those whose metadata passes this filter".</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">vector_index.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 57 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> json
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+
+<span class="tk-k">class</span> <span class="tk-f">VectorIndex</span>:
+    <span class="tk-s">"""Vectors plus the metadata of the chunk each one came from, with filtered top-k search."""</span>
+
+    <span class="tk-k">def</span> <span class="tk-f">__init__</span>(self):
+        self.vectors = np.zeros((<span class="tk-n">0</span>, <span class="tk-n">0</span>))
+        self.meta = []
+
+    <span class="tk-k">def</span> <span class="tk-f">add</span>(self, vectors, meta):
+        self.vectors = vectors <span class="tk-k">if</span> <span class="tk-k">not</span> <span class="tk-f">len</span>(self.meta) <span class="tk-k">else</span> np.vstack([self.vectors, vectors])
+        self.meta += meta
+
+    <span class="tk-k">def</span> <span class="tk-f">search</span>(self, query, k=<span class="tk-n">5</span>, where=<span class="tk-k">None</span>):
+        scores = self.vectors @ query                     <span class="tk-c"># cosine, since all vectors have length 1</span>
+        <span class="tk-k">if</span> where:                                         <span class="tk-c"># metadata filter: excluded chunks can never be returned</span>
+            allowed = np.array([where(m) <span class="tk-k">for</span> m <span class="tk-k">in</span> self.meta])
+            scores = np.where(allowed, scores, -np.inf)
+        top = np.argsort(-scores)[:k]
+        <span class="tk-k">return</span> [(<span class="tk-f">float</span>(scores[i]), self.meta[i]) <span class="tk-k">for</span> i <span class="tk-k">in</span> top <span class="tk-k">if</span> scores[i] &gt; -np.inf]
+
+    <span class="tk-k">def</span> <span class="tk-f">save</span>(self, path):
+        np.save(path + <span class="tk-s">".npy"</span>, self.vectors)
+        <span class="tk-k">with</span> <span class="tk-f">open</span>(path + <span class="tk-s">".json"</span>, <span class="tk-s">"w"</span>, encoding=<span class="tk-s">"utf-8"</span>) <span class="tk-k">as</span> f:
+            json.dump(self.meta, f)
+
+    @classmethod
+    <span class="tk-k">def</span> <span class="tk-f">load</span>(cls, path):
+        index = cls()
+        index.vectors = np.load(path + <span class="tk-s">".npy"</span>)
+        index.meta = json.load(<span class="tk-f">open</span>(path + <span class="tk-s">".json"</span>, encoding=<span class="tk-s">"utf-8"</span>))
+        <span class="tk-k">return</span> index
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    <span class="tk-k">from</span> chunking <span class="tk-k">import</span> by_heading, chunk_all
+    <span class="tk-k">from</span> embed <span class="tk-k">import</span> LSA
+    <span class="tk-k">from</span> kb <span class="tk-k">import</span> DOCS
+
+    updated = {d[<span class="tk-s">"id"</span>]: d[<span class="tk-s">"updated"</span>] <span class="tk-k">for</span> d <span class="tk-k">in</span> DOCS}
+    chunks = chunk_all(by_heading)
+    model = LSA().fit([c.text <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks], dim=<span class="tk-n">16</span>)
+    index = VectorIndex()
+    index.add(model.embed([c.text <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks]),
+              [{<span class="tk-s">"id"</span>: c.id, <span class="tk-s">"doc"</span>: c.doc_id, <span class="tk-s">"updated"</span>: updated[c.doc_id], <span class="tk-s">"text"</span>: c.text} <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks])
+    index.save(<span class="tk-s">"kb_index"</span>)
+    index = VectorIndex.load(<span class="tk-s">"kb_index"</span>)              <span class="tk-c"># what a running service does at start-up</span>
+    <span class="tk-f">print</span>(<span class="tk-s">"loaded"</span>, index.vectors.shape, <span class="tk-s">"vectors with"</span>, <span class="tk-f">len</span>(index.meta), <span class="tk-s">"metadata records"</span>)
+
+    q = model.embed([<span class="tk-s">"How long are backups kept?"</span>])[<span class="tk-n">0</span>]
+    <span class="tk-k">for</span> name, where <span class="tk-k">in</span> [(<span class="tk-s">"no filter"</span>, <span class="tk-k">None</span>), (<span class="tk-s">"updated in 2026 only"</span>, <span class="tk-k">lambda</span> m: m[<span class="tk-s">"updated"</span>] &gt;= <span class="tk-s">"2026-01-01"</span>)]:
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\n</span>{name}<span class="tk-s">:</span><span class="tk-s">"</span>)
+        <span class="tk-k">for</span> score, m <span class="tk-k">in</span> index.search(q, k=<span class="tk-n">3</span>, where=where):
+            <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{score:<span class="tk-s">.2f</span>}<span class="tk-s">  </span>{m[<span class="tk-s">'id'</span>]:<span class="tk-s">16s</span>}<span class="tk-s"> updated </span>{m[<span class="tk-s">'updated'</span>]}<span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>loaded (28, 16) vectors with 28 metadata records
+
+no filter:
+  0.99  backups-2024#0   updated 2024-03-15
+  0.94  backups#0        updated 2026-09-01
+  0.56  backups#1        updated 2026-09-01
+
+updated in 2026 only:
+  0.94  backups#0        updated 2026-09-01
+  0.56  backups#1        updated 2026-09-01
+  0.39  export#1         updated 2026-02-18</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>add(vectors, meta)</code></strong> appends vectors with <code>np.vstack</code> (stack rows) and their metadata dictionaries in the same order, so row <code>i</code> and <code>meta[i]</code> always belong together.</li>
+    <li><strong><code>search(query, k, where)</code></strong>: one matrix product scores every vector. <code>where</code> is an optional function that receives a metadata dictionary and returns <code>True</code> to allow it; disallowed scores become minus infinity, so they can never be in the top k.</li>
+    <li><strong><code>save</code> / <code>load</code></strong> write the vectors with <code>np.save</code> and the metadata as JSON, so a service can load the index at start-up instead of re-embedding everything. <code>@classmethod</code> makes <code>load</code> callable on the class itself: <code>VectorIndex.load(path)</code>.</li>
+    <li><strong>The demo</strong> indexes the 28 chunks with their article's update date, saves and reloads the index, then searches with no filter and with "updated in 2026 only", written as <code>lambda m: m["updated"] &gt;= "2026-01-01"</code> (ISO dates compare correctly as strings).</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Without a filter, the outdated 2024 page ranks first</strong> (0.99), above the current policy. It is about exactly the same topic, so similarity cannot tell them apart; the 2024 text says 14 days, the current one 30. An assistant would confidently give the old answer.</li>
+    <li><strong>With the date filter, the current page is first</strong> and the old one cannot appear at all. Metadata, not similarity, is what keeps outdated and unauthorised content out (lesson 4.8 goes further).</li>
+    <li><strong>The reloaded index has the same 28 vectors and records,</strong> so search results do not depend on re-running the embedding.</li>
+  </ul>
+</section>
+
+<section class="sec" id="ann">
+  <h2><span class="n">2</span>Exact and approximate search</h2>
+  <p>Comparing the query with every vector (exact or "flat" search) is one matrix product: fine for thousands of chunks, costly for tens of millions. <strong>Approximate nearest neighbour</strong> (ANN) indexes avoid looking at most vectors. The simplest, the <strong>inverted file</strong> (IVF), clusters the vectors once and searches only the clusters nearest to the query:</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 266" role="img" aria-label="Clusters of points around centres; a query searches only its two nearest clusters">
+      <circle cx="114.9" cy="24.0" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="79.2" cy="59.8" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="60.0" cy="66.1" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="25.6" cy="65.8" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="51.0" cy="129.8" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="75.0" cy="63.7" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="63.8" cy="58.0" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="46.8" cy="63.0" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="80.6" cy="65.7" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="91.1" cy="66.4" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="70.5" cy="97.8" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="82.0" cy="60.9" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="66.0" cy="79.7" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="112.6" cy="65.1" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="70" cy="70" r="7" class="box " style="stroke-width:2"/>
+      <circle cx="184.6" cy="68.0" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="170.5" cy="44.7" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="209.4" cy="60.4" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="192.0" cy="62.1" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="127.8" cy="68.4" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="168.9" cy="20.0" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="196.1" cy="62.6" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="180.2" cy="30.6" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="190.6" cy="49.1" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="220.9" cy="63.5" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="194.3" cy="70.0" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="185.5" cy="33.3" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="202.8" cy="60.5" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="185.3" cy="35.9" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="190" cy="50" r="7" class="box " style="stroke-width:2"/>
+      <circle cx="325.0" cy="45.1" r="3.5" class="box a" style=""/>
+      <circle cx="335.2" cy="98.8" r="3.5" class="box a" style=""/>
+      <circle cx="283.9" cy="91.1" r="3.5" class="box a" style=""/>
+      <circle cx="298.8" cy="103.6" r="3.5" class="box a" style=""/>
+      <circle cx="275.2" cy="73.5" r="3.5" class="box a" style=""/>
+      <circle cx="335.6" cy="110.8" r="3.5" class="box a" style=""/>
+      <circle cx="272.5" cy="81.0" r="3.5" class="box a" style=""/>
+      <circle cx="327.2" cy="79.0" r="3.5" class="box a" style=""/>
+      <circle cx="355.0" cy="68.6" r="3.5" class="box a" style=""/>
+      <circle cx="327.8" cy="71.1" r="3.5" class="box a" style=""/>
+      <circle cx="350.9" cy="89.6" r="3.5" class="box a" style=""/>
+      <circle cx="311.8" cy="59.1" r="3.5" class="box a" style=""/>
+      <circle cx="357.0" cy="103.6" r="3.5" class="box a" style=""/>
+      <circle cx="336.6" cy="110.5" r="3.5" class="box a" style=""/>
+      <circle cx="320" cy="90" r="7" class="box o" style="stroke-width:2"/>
+      <circle cx="117.7" cy="178.5" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="92.4" cy="175.6" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="140.1" cy="163.7" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="96.9" cy="184.2" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="114.9" cy="200.4" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="82.5" cy="158.9" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="109.9" cy="211.8" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="126.7" cy="193.9" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="103.0" cy="195.3" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="104.6" cy="204.7" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="92.5" cy="192.4" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="107.6" cy="199.8" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="114.9" cy="235.9" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="143.0" cy="216.9" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="110" cy="190" r="7" class="box " style="stroke-width:2"/>
+      <circle cx="205.1" cy="193.9" r="3.5" class="box a" style=""/>
+      <circle cx="236.6" cy="209.6" r="3.5" class="box a" style=""/>
+      <circle cx="199.9" cy="221.1" r="3.5" class="box a" style=""/>
+      <circle cx="273.5" cy="176.6" r="3.5" class="box a" style=""/>
+      <circle cx="228.5" cy="185.6" r="3.5" class="box a" style=""/>
+      <circle cx="251.0" cy="211.5" r="3.5" class="box a" style=""/>
+      <circle cx="295.1" cy="196.4" r="3.5" class="box a" style=""/>
+      <circle cx="266.9" cy="202.8" r="3.5" class="box a" style=""/>
+      <circle cx="288.7" cy="213.4" r="3.5" class="box a" style=""/>
+      <circle cx="280.1" cy="180.6" r="3.5" class="box a" style=""/>
+      <circle cx="245.8" cy="185.4" r="3.5" class="box a" style=""/>
+      <circle cx="283.1" cy="211.8" r="3.5" class="box a" style=""/>
+      <circle cx="243.3" cy="191.9" r="3.5" class="box a" style=""/>
+      <circle cx="260.7" cy="187.4" r="3.5" class="box a" style=""/>
+      <circle cx="250" cy="200" r="7" class="box o" style="stroke-width:2"/>
+      <circle cx="359.5" cy="218.7" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="434.2" cy="205.6" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="367.8" cy="188.9" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="350.6" cy="219.4" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="398.7" cy="210.2" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="387.3" cy="212.1" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="383.1" cy="182.5" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="369.9" cy="212.0" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="362.8" cy="201.4" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="362.0" cy="204.0" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="398.8" cy="202.7" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="376.6" cy="224.6" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="394.2" cy="240.5" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="334.0" cy="225.4" r="3.5" class="box " style="fill:var(--label3)"/>
+      <circle cx="380" cy="210" r="7" class="box " style="stroke-width:2"/>
+      <path d="M292 150 l -8 0 m 8 0 l 8 0 m -8 0 l 0 -8 m 0 8 l 0 8" style="stroke:var(--red);stroke-width:3"/>
+      <text x="304" y="146" class="v" style="font-size:11.5px">query</text>
+      <line x1="292" y1="150" x2="320" y2="90" class="grid" style="stroke:var(--orange)"/>
+      <line x1="292" y1="150" x2="250" y2="200" class="grid" style="stroke:var(--orange)"/>
+      <text x="450" y="60" style="font-size:11.5px">Each vector belongs to</text>
+      <text x="450" y="76" style="font-size:11.5px">its nearest centre (a list).</text>
+      <text x="450" y="104" style="font-size:11.5px">A query compares itself with</text>
+      <text x="450" y="120" style="font-size:11.5px">the centres, then searches</text>
+      <text x="450" y="136" style="font-size:11.5px">only the nearest lists</text>
+      <text x="450" y="152" style="font-size:11.5px">(here 2 of 6, in blue).</text>
+      <text x="0" y="256">A true neighbour in a list that is not searched is missed: that is the recall cost.</text>
+    </svg></div>
+    <figcaption>Inverted-file (IVF) search, the idea behind many vector indexes: cluster once, search a few clusters per query.</figcaption>
+  </figure>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">ann.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 43 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> time
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+rng = np.random.default_rng(<span class="tk-n">0</span>)
+N, D, K = <span class="tk-n">100_000</span>, <span class="tk-n">64</span>, <span class="tk-n">10</span>                            <span class="tk-c"># vectors, dimensions, results wanted</span>
+
+<span class="tk-c"># fake embeddings with structure: 500 topics, each vector near one topic centre</span>
+centres = rng.normal(size=(<span class="tk-n">500</span>, D))
+X = centres[rng.integers(<span class="tk-n">0</span>, <span class="tk-n">500</span>, N)] + <span class="tk-n">0.6</span> * rng.normal(size=(N, D))
+X /= np.linalg.norm(X, axis=<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>)
+queries = X[rng.choice(N, <span class="tk-n">200</span>, replace=<span class="tk-k">False</span>)] + <span class="tk-n">0.3</span> * rng.normal(size=(<span class="tk-n">200</span>, D))
+queries /= np.linalg.norm(queries, axis=<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">exact</span>(q):                                        <span class="tk-c"># compare with every vector</span>
+    <span class="tk-k">return</span> np.argpartition(-(X @ q), K)[:K]
+
+
+t0 = time.perf_counter()
+truth = [<span class="tk-f">set</span>(exact(q)) <span class="tk-k">for</span> q <span class="tk-k">in</span> queries]
+t_exact = (time.perf_counter() - t0) / <span class="tk-f">len</span>(queries)
+
+<span class="tk-c"># IVF: group the vectors into lists around 256 centres (a few rounds of k-means), search only the nearest lists</span>
+L = <span class="tk-n">256</span>
+cent = X[rng.choice(N, L, replace=<span class="tk-k">False</span>)]
+<span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">5</span>):
+    assign = np.argmax(X @ cent.T, axis=<span class="tk-n">1</span>)
+    cent = np.array([X[assign == j].mean(axis=<span class="tk-n">0</span>) <span class="tk-k">if</span> (assign == j).any() <span class="tk-k">else</span> cent[j] <span class="tk-k">for</span> j <span class="tk-k">in</span> <span class="tk-f">range</span>(L)])
+    cent /= np.linalg.norm(cent, axis=<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>)
+lists = [np.where(assign == j)[<span class="tk-n">0</span>] <span class="tk-k">for</span> j <span class="tk-k">in</span> <span class="tk-f">range</span>(L)]
+
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">exact search: </span>{t_exact * <span class="tk-n">1000</span>:<span class="tk-s">.2f</span>}<span class="tk-s"> ms per query, compares all </span>{N:<span class="tk-s">,</span>}<span class="tk-s"> vectors</span><span class="tk-s">"</span>)
+<span class="tk-k">for</span> nprobe <span class="tk-k">in</span> (<span class="tk-n">1</span>, <span class="tk-n">4</span>, <span class="tk-n">16</span>, <span class="tk-n">64</span>):
+    t0 = time.perf_counter()
+    found = []
+    <span class="tk-k">for</span> q <span class="tk-k">in</span> queries:
+        probe = np.argpartition(-(cent @ q), nprobe)[:nprobe]       <span class="tk-c"># the nearest lists</span>
+        cand = np.concatenate([lists[j] <span class="tk-k">for</span> j <span class="tk-k">in</span> probe])
+        found.append(<span class="tk-f">set</span>(cand[np.argpartition(-(X[cand] @ q), <span class="tk-f">min</span>(K, <span class="tk-f">len</span>(cand) - <span class="tk-n">1</span>))[:K]]))
+    t = (time.perf_counter() - t0) / <span class="tk-f">len</span>(queries)
+    recall = np.mean([<span class="tk-f">len</span>(f &amp; tr) / K <span class="tk-k">for</span> f, tr <span class="tk-k">in</span> <span class="tk-f">zip</span>(found, truth)])
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">IVF, </span>{nprobe:<span class="tk-s">2d</span>}<span class="tk-s"> of </span>{L}<span class="tk-s"> lists: </span>{t * <span class="tk-n">1000</span>:<span class="tk-s">5.2f</span>}<span class="tk-s"> ms per query, recall@</span>{K}<span class="tk-s"> </span>{recall:<span class="tk-s">.0%</span>}<span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>exact search: 4.83 ms per query, compares all 100,000 vectors
+IVF,  1 of 256 lists:  0.13 ms per query, recall@10 37%
+IVF,  4 of 256 lists:  1.82 ms per query, recall@10 62%
+IVF, 16 of 256 lists:  6.17 ms per query, recall@10 85%
+IVF, 64 of 256 lists: 23.13 ms per query, recall@10 98%</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 232" role="img" aria-label="Line chart of recall at 10 rising with the number of lists searched">
+      <line x1="60" y1="186" x2="440" y2="186" class="ax"/>
+      <line x1="60" y1="26" x2="60" y2="186" class="ax"/>
+      <line x1="60.0" y1="26" x2="60.0" y2="186" class="grid"/><text x="60.0" y="202" class="mid" style="font-size:11px">0</text>
+      <line x1="186.7" y1="26" x2="186.7" y2="186" class="grid"/><text x="186.7" y="202" class="mid" style="font-size:11px">2</text>
+      <line x1="313.3" y1="26" x2="313.3" y2="186" class="grid"/><text x="313.3" y="202" class="mid" style="font-size:11px">4</text>
+      <line x1="440.0" y1="26" x2="440.0" y2="186" class="grid"/><text x="440.0" y="202" class="mid" style="font-size:11px">6</text>
+      <line x1="60" y1="186.0" x2="440" y2="186.0" class="grid"/><text x="54" y="190.0" style="text-anchor:end;font-size:11px">0</text>
+      <line x1="60" y1="146.0" x2="440" y2="146.0" class="grid"/><text x="54" y="150.0" style="text-anchor:end;font-size:11px">25</text>
+      <line x1="60" y1="106.0" x2="440" y2="106.0" class="grid"/><text x="54" y="110.0" style="text-anchor:end;font-size:11px">50</text>
+      <line x1="60" y1="66.0" x2="440" y2="66.0" class="grid"/><text x="54" y="70.0" style="text-anchor:end;font-size:11px">75</text>
+      <line x1="60" y1="26.0" x2="440" y2="26.0" class="grid"/><text x="54" y="30.0" style="text-anchor:end;font-size:11px">100</text>
+      <text x="440" y="218" style="text-anchor:end;font-size:11.5px">lists searched (2^x of 256)</text>
+      <text x="60" y="16" style="font-size:11.5px">recall@10 %</text>
+      <path d="M60.0 126.8 L186.7 86.8 L313.3 50.0 L440.0 29.2" style="fill:none;stroke:var(--accent);stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round"/>
+      <circle cx="60.0" cy="126.8" r="4" class="box a"/><text x="66.0" y="140.8" style="font-size:10.5px">1 lists: 37%</text>
+      <circle cx="186.7" cy="86.8" r="4" class="box a"/><text x="192.7" y="100.8" style="font-size:10.5px">4 lists: 62%</text>
+      <circle cx="313.3" cy="50.0" r="4" class="box a"/><text x="319.3" y="64.0" style="font-size:10.5px">16 lists: 85%</text>
+      <circle cx="440.0" cy="29.2" r="4" class="box a"/><text x="446.0" y="43.2" style="font-size:10.5px">64 lists: 98%</text>
+      <text x="470" y="60" class="v" style="font-size:11.5px">More lists searched:</text>
+      <text x="470" y="78" style="font-size:11.5px">higher recall, slower.</text>
+      <text x="470" y="104" style="font-size:11.5px">The setting is a dial</text>
+      <text x="470" y="120" style="font-size:11.5px">between speed and</text>
+      <text x="470" y="136" style="font-size:11.5px">finding every neighbour.</text>
+    </svg></div>
+    <figcaption>From ann.py on 100,000 vectors. Searching 1 of 256 lists finds only about a third of the true top 10; 64 lists find nearly all.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>The data</strong>: 100,000 random vectors of 64 numbers grouped around 500 topic centres, imitating real embeddings, which cluster by topic. The 200 queries are noisy copies of stored vectors.</li>
+    <li><strong><code>exact(q)</code></strong> scores all vectors; <code>np.argpartition(-scores, K)[:K]</code> finds the top 10 without fully sorting 100,000 numbers. The exact results are the "truth" for measuring recall.</li>
+    <li><strong>Building the IVF</strong>: pick 256 starting centres, then five rounds of k-means: assign every vector to its most similar centre (<code>argmax(X @ cent.T)</code>), move each centre to the mean of its vectors. <code>lists</code> holds the vector numbers of each cluster.</li>
+    <li><strong>Searching</strong>: compare the query with the 256 centres, take the <code>nprobe</code> nearest, gather their vectors as candidates, and search exactly among those only.</li>
+    <li><strong><code>recall</code></strong>: for each query, the share of the true top 10 that the approximate search found, averaged.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Searching 1 list of 256 is the fastest and finds only about a third</strong> of the true top 10: true neighbours often sit just across a cluster border.</li>
+    <li><strong>Recall rises with the lists searched:</strong> 62% at 4, 85% at 16, 98% at 64. The number of lists probed is the dial between speed and accuracy, and every ANN index has a dial like it.</li>
+    <li><strong>The timings here understate the gain.</strong> Exact search is one fast NumPy operation, while this IVF runs a Python loop per query. Libraries written in C++ (FAISS, and the engines inside vector databases) make approximate search many times faster than exact at millions of vectors.</li>
+  </ul>
+  <div class="callout c-extra"><div class="ci">+</div><div><div class="ct">Extra · HNSW</div>
+    <p>The most common index in vector databases today is <strong>HNSW</strong> (hierarchical navigable small world graphs, Malkov and Yashunin, 2016): every vector is linked to some of its neighbours in a layered graph, and a search walks the graph towards the query, starting from a coarse top layer. It is fast and accurate but uses more memory than IVF; its dials are the number of links per vector and how widely each search explores.</p></div></div>
+</section>
+
+<section class="sec" id="dbs">
+  <h2><span class="n">3</span>Where vectors live in practice</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">In the database you already have</div>
+    <p><strong>pgvector</strong> adds a vector column type and ANN indexes (IVF and HNSW) to PostgreSQL, so vectors sit next to the rest of your data and filters are ordinary SQL <code>WHERE</code> clauses. Many cloud databases and search services (Azure AI Search, OpenSearch, Elasticsearch) offer the same.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Dedicated vector databases</div>
+    <p>Qdrant, Weaviate, Milvus, Pinecone and Chroma specialise in vector search with filtering, replication and scaling. Worth it for very large indexes or heavy query loads.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">A library in your process</div>
+    <p>FAISS, or simply NumPy as above, for up to a few hundred thousand vectors, batch jobs and prototypes.</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>With pgvector a retrieval query is literally SQL: <code>SELECT id, text FROM chunks WHERE updated &gt;= '2026-01-01' AND 'everyone' = ANY(groups) ORDER BY embedding &lt;=&gt; :query_vector LIMIT 5;</code> where <code>&lt;=&gt;</code> is the cosine-distance operator. The ANN index plays the role a B-tree index plays for <code>ORDER BY</code> on a normal column.</p></div></div>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why store metadata next to each vector?</span><span class="chev"></span></summary>
+    <div class="ans"><p>To return the text and source for citations, and to filter by date, document or permission inside the search, so outdated or forbidden chunks can never be returned (the 2024 page ranked first without a filter).</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">What does "recall@10 of 85%" mean for an approximate index?</span><span class="chev"></span></summary>
+    <div class="ans"><p>On average it returns 85% of the 10 vectors an exact search would return; the other 15% of true neighbours are missed, usually because they sit in clusters (or graph regions) the search did not visit.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">You have 20,000 chunks. Do you need a vector database?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Not for speed: exact search over 20,000 vectors is a few milliseconds. Choose by operations instead: if you already run PostgreSQL, pgvector keeps everything in one place; a dedicated database pays off at much larger scale or load.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Interview question: "How does an IVF index trade accuracy for speed?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>It clusters vectors once; at query time it compares the query with the cluster centres and searches only the nearest few clusters. Fewer clusters searched is faster but misses neighbours near cluster borders; the number probed tunes recall against latency.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Vector search returns the nearest stored vectors, among those allowed by metadata filters.</p>
+  <ul>
+    <li>An index stores vectors with metadata; filters keep outdated and unauthorised chunks out.</li>
+    <li>Exact search is one matrix product and fine for small corpora.</li>
+    <li>ANN indexes (IVF, HNSW) search a fraction of the vectors; recall depends on a speed dial.</li>
+    <li>pgvector, search services, vector databases or a library: choose by scale and operations.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>hybrid retrieval</strong>. Combining keyword search with vector search, so exact terms like error codes are never missed.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

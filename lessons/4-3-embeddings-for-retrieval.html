@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>4.3 · Embeddings for retrieval</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l4-3" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 4 · Working with your data</span></div>
+  <h1>4.3 Embeddings for retrieval</h1>
+  <p>Lesson 2.2 introduced text embeddings: one vector per text, made so that similar meanings get similar vectors. Retrieval uses them to find the chunks closest to a question. This lesson builds a small but real embedding model from scratch (TF-IDF followed by SVD), embeds the knowledge base, measures how often the right article comes first, and is honest about what such a model can and cannot do compared with the neural models you would use in production.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 4</span><span class="chip">2 real runs</span><span class="chip">Python + NumPy</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="idea">
+  <h2><span class="n">1</span>Search by meaning</h2>
+  <p>A question and the chunk that answers it often share few words: "How long do you keep copies of my data?" against "Backups are kept for 30 days". Keyword search needs shared words; <strong>dense retrieval</strong> compares embeddings instead. Every chunk is embedded once and stored; at question time the question is embedded with the same model, and the chunks with the highest cosine similarity (lesson 2.2) are returned.</p>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Dense retrieval</strong> finds the chunks whose embedding vectors are most similar to the query's embedding, using an embedding model trained so that a question and its answer land close together. It is "dense" because every number of the vector is used, unlike keyword vectors that are mostly zeros.</p></div></div>
+  <p>Production systems call a neural embedding model through an API or run one locally. This code is the shape of such a call; it needs an account and is not run here:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">real_embed.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+
+client = OpenAI()                                    <span class="tk-c"># reads OPENAI_API_KEY</span>
+resp = client.embeddings.create(
+    model=<span class="tk-s">"text-embedding-3-small"</span>,                  <span class="tk-c"># 1,536 numbers per text</span>
+    input=[<span class="tk-s">"Backups are kept for 30 days on the Team plan."</span>, <span class="tk-s">"How long do you keep copies of my data?"</span>],
+)
+vectors = [d.embedding <span class="tk-k">for</span> d <span class="tk-k">in</span> resp.data]
+<span class="tk-f">print</span>(<span class="tk-f">len</span>(vectors), <span class="tk-f">len</span>(vectors[<span class="tk-n">0</span>]), resp.usage.total_tokens)</code></pre></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>client.embeddings.create(model=..., input=[...])</code></strong> sends a list of texts to the embeddings endpoint and gets one vector per text back, in the same order.</li>
+    <li><strong><code>d.embedding</code></strong> is a list of 1,536 floats for this model; <code>usage.total_tokens</code> is what you pay for (embedding prices are far lower than chat prices).</li>
+  </ul>
+  <p>Without an account, the rest of the lesson uses a model we can build and inspect ourselves.</p>
+</section>
+
+<section class="sec" id="lsa">
+  <h2><span class="n">2</span>An embedding model you can build</h2>
+  <p><strong>Latent semantic analysis</strong> (LSA, 1990) was the first widely used text-embedding method and still works as a teaching model. It has two steps:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">TF-IDF: count words, weight rare ones</div>
+    <p>Each text becomes a vector with one entry per vocabulary word: how often the word appears (term frequency), times how rare it is across all texts (inverse document frequency, IDF). "backup" in a backup article counts; "the" counts for nothing.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">SVD: compress to the main directions</div>
+    <p>The singular value decomposition finds the directions along which word counts vary together ("backup", "restore", "days" tend to appear together). Keeping only the strongest few directions turns a vector of hundreds of word counts into a short dense vector, in which texts that use related words land close even if they share few exact words.</p></div></div>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">embed.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 55 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""A small, real embedding model: TF-IDF followed by SVD (latent semantic analysis)."""</span>
+<span class="tk-k">import</span> re
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+STOP = <span class="tk-f">set</span>(<span class="tk-s">"a an the of to in on for and or is are be can i my we you your our it its this that with by at as do does how what "</span>
+           <span class="tk-s">"when where which who will from if than then there their them they me so not no all any has have get"</span>.split())
+
+
+<span class="tk-k">def</span> <span class="tk-f">words</span>(text):
+    <span class="tk-k">return</span> [w <span class="tk-k">for</span> w <span class="tk-k">in</span> re.findall(<span class="tk-s">r"[a-z0-9$%-]+"</span>, text.lower()) <span class="tk-k">if</span> w <span class="tk-k">not</span> <span class="tk-k">in</span> STOP]
+
+
+<span class="tk-k">class</span> <span class="tk-f">LSA</span>:
+    <span class="tk-k">def</span> <span class="tk-f">fit</span>(self, texts, dim=<span class="tk-n">32</span>):
+        vocab = <span class="tk-f">sorted</span>({w <span class="tk-k">for</span> t <span class="tk-k">in</span> texts <span class="tk-k">for</span> w <span class="tk-k">in</span> words(t)})
+        self.ix = {w: i <span class="tk-k">for</span> i, w <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(vocab)}
+        counts = np.zeros((<span class="tk-f">len</span>(texts), <span class="tk-f">len</span>(vocab)))
+        <span class="tk-k">for</span> r, t <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(texts):
+            <span class="tk-k">for</span> w <span class="tk-k">in</span> words(t):
+                counts[r, self.ix[w]] += <span class="tk-n">1</span>
+        df = (counts &gt; <span class="tk-n">0</span>).sum(axis=<span class="tk-n">0</span>)
+        self.idf = np.log((<span class="tk-n">1</span> + <span class="tk-f">len</span>(texts)) / (<span class="tk-n">1</span> + df)) + <span class="tk-n">1</span>        <span class="tk-c"># rare words weigh more</span>
+        X = counts * self.idf
+        X /= np.linalg.norm(X, axis=<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>) + <span class="tk-n">1e-9</span>
+        U, S, Vt = np.linalg.svd(X, full_matrices=<span class="tk-k">False</span>)        <span class="tk-c"># find the main directions of word co-occurrence</span>
+        self.P = Vt[:dim].T                                      <span class="tk-c"># (vocabulary, dim): projects word counts to dim numbers</span>
+        <span class="tk-k">return</span> self
+
+    <span class="tk-k">def</span> <span class="tk-f">tfidf</span>(self, text):
+        v = np.zeros(<span class="tk-f">len</span>(self.ix))
+        <span class="tk-k">for</span> w <span class="tk-k">in</span> words(text):
+            <span class="tk-k">if</span> w <span class="tk-k">in</span> self.ix:
+                v[self.ix[w]] += <span class="tk-n">1</span>
+        v *= self.idf
+        <span class="tk-k">return</span> v / (np.linalg.norm(v) + <span class="tk-n">1e-9</span>)
+
+    <span class="tk-k">def</span> <span class="tk-f">embed</span>(self, texts):
+        E = np.array([self.tfidf(t) <span class="tk-k">for</span> t <span class="tk-k">in</span> texts]) @ self.P
+        <span class="tk-k">return</span> E / (np.linalg.norm(E, axis=<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>) + <span class="tk-n">1e-9</span>)   <span class="tk-c"># length 1, so dot product = cosine</span>
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    <span class="tk-k">from</span> chunking <span class="tk-k">import</span> by_heading, chunk_all
+
+    chunks = chunk_all(by_heading)
+    model = LSA().fit([c.text <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks], dim=<span class="tk-n">16</span>)
+    C = model.embed([c.text <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks])
+    <span class="tk-f">print</span>(<span class="tk-s">"chunk vectors:"</span>, C.shape)
+    <span class="tk-k">for</span> q <span class="tk-k">in</span> [<span class="tk-s">"How long do you keep copies of my data?"</span>, <span class="tk-s">"My upload fails with E-1042"</span>, <span class="tk-s">"Who may change billing details?"</span>]:
+        scores = C @ model.embed([q])[<span class="tk-n">0</span>]
+        best = np.argsort(-scores)[:<span class="tk-n">3</span>]
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\n</span>{q}<span class="tk-s">"</span>)
+        <span class="tk-k">for</span> i <span class="tk-k">in</span> best:
+            <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{scores[i]:<span class="tk-s">.2f</span>}<span class="tk-s">  </span>{chunks[i].id:<span class="tk-s">12s</span>}<span class="tk-s"> </span>{chunks[i].section}<span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>chunk vectors: (28, 16)
+
+How long do you keep copies of my data?
+  0.85  backups#2    Restoring a backup
+  0.58  export#0     Exporting a project
+  0.56  export#1     Deleting a project
+
+My upload fails with E-1042
+  0.79  plans#1      Storage over the limit
+  0.75  errors#0     E-1042 storage quota exceeded
+  0.69  billing#2    Failed payments
+
+Who may change billing details?
+  0.82  billing#1    Invoices and VAT
+  0.74  billing#0    Changing your plan
+  0.62  billing#2    Failed payments</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 268" role="img" aria-label="Scatter of chunk embeddings coloured by article, with a query point">
+      <circle cx="430.0" cy="31.6" r="6" style="fill:var(--orange);fill-opacity:.85"/>
+      <circle cx="333.5" cy="48.9" r="6" style="fill:var(--orange);fill-opacity:.85"/>
+      <circle cx="367.1" cy="84.7" r="6" style="fill:var(--orange);fill-opacity:.85"/>
+      <circle cx="421.2" cy="20.0" r="6" style="fill:var(--green);fill-opacity:.85"/>
+      <circle cx="350.0" cy="125.2" r="6" style="fill:var(--mint);fill-opacity:.85"/>
+      <circle cx="363.7" cy="103.8" r="6" style="fill:var(--mint);fill-opacity:.85"/>
+      <circle cx="328.9" cy="250.0" r="6" style="fill:var(--purple);fill-opacity:.85"/>
+      <circle cx="294.5" cy="248.9" r="6" style="fill:var(--purple);fill-opacity:.85"/>
+      <circle cx="335.9" cy="235.6" r="6" style="fill:var(--purple);fill-opacity:.85"/>
+      <circle cx="338.5" cy="140.3" r="6" style="fill:var(--yellow);fill-opacity:.85"/>
+      <circle cx="355.2" cy="172.8" r="6" style="fill:var(--yellow);fill-opacity:.85"/>
+      <circle cx="326.9" cy="144.4" r="6" style="fill:var(--pink);fill-opacity:.85"/>
+      <circle cx="254.5" cy="137.7" r="6" style="fill:var(--pink);fill-opacity:.85"/>
+      <circle cx="220.9" cy="132.4" r="6" style="fill:var(--pink);fill-opacity:.85"/>
+      <circle cx="30.0" cy="91.6" r="6" style="fill:var(--blue);fill-opacity:.85"/>
+      <circle cx="64.9" cy="94.5" r="6" style="fill:var(--blue);fill-opacity:.85"/>
+      <circle cx="70.2" cy="126.4" r="6" style="fill:var(--blue);fill-opacity:.85"/>
+      <circle cx="346.4" cy="186.2" r="6" style="fill:var(--teal);fill-opacity:.85"/>
+      <circle cx="324.1" cy="158.8" r="6" style="fill:var(--teal);fill-opacity:.85"/>
+      <circle cx="31.8" cy="106.0" r="6" style="fill:var(--teal);fill-opacity:.85"/>
+      <circle cx="318.1" cy="141.0" r="6" style="fill:var(--blue-ink);fill-opacity:.85"/>
+      <circle cx="306.3" cy="146.3" r="6" style="fill:var(--blue-ink);fill-opacity:.85"/>
+      <circle cx="353.1" cy="104.7" r="6" style="fill:var(--indigo);fill-opacity:.85"/>
+      <circle cx="408.4" cy="57.7" r="6" style="fill:var(--indigo);fill-opacity:.85"/>
+      <circle cx="366.2" cy="165.3" r="6" style="fill:var(--orange-ink);fill-opacity:.85"/>
+      <circle cx="350.9" cy="149.6" r="6" style="fill:var(--orange-ink);fill-opacity:.85"/>
+      <circle cx="350.8" cy="143.9" r="6" style="fill:var(--gray);fill-opacity:.85"/>
+      <circle cx="300.3" cy="149.5" r="6" style="fill:var(--red);fill-opacity:.85"/>
+      <path d="M336.9 229.9 L 352.9 229.9 M 344.9 221.9 L 344.9 237.9" style="stroke:var(--label);stroke-width:2.5"/><text x="354.9" y="221.9" class="v" style="font-size:11px">query: E-1042</text>
+      <circle cx="474" cy="22" r="5" style="fill:var(--blue)"/><text x="484" y="26" style="font-size:11px">api-keys</text>
+      <circle cx="474" cy="39" r="5" style="fill:var(--orange)"/><text x="484" y="43" style="font-size:11px">backups</text>
+      <circle cx="474" cy="56" r="5" style="fill:var(--green)"/><text x="484" y="60" style="font-size:11px">backups-2024</text>
+      <circle cx="474" cy="73" r="5" style="fill:var(--purple)"/><text x="484" y="77" style="font-size:11px">billing</text>
+      <circle cx="474" cy="90" r="5" style="fill:var(--red)"/><text x="484" y="94" style="font-size:11px">discounts</text>
+      <circle cx="474" cy="107" r="5" style="fill:var(--teal)"/><text x="484" y="111" style="font-size:11px">errors</text>
+      <circle cx="474" cy="124" r="5" style="fill:var(--indigo)"/><text x="484" y="128" style="font-size:11px">export</text>
+      <circle cx="474" cy="141" r="5" style="fill:var(--pink)"/><text x="484" y="145" style="font-size:11px">members</text>
+      <circle cx="474" cy="158" r="5" style="fill:var(--yellow)"/><text x="484" y="162" style="font-size:11px">plans</text>
+      <circle cx="474" cy="175" r="5" style="fill:var(--mint)"/><text x="484" y="179" style="font-size:11px">regions</text>
+      <circle cx="474" cy="192" r="5" style="fill:var(--gray)"/><text x="484" y="196" style="font-size:11px">runbook</text>
+      <circle cx="474" cy="209" r="5" style="fill:var(--blue-ink)"/><text x="484" y="213" style="font-size:11px">security</text>
+      <circle cx="474" cy="226" r="5" style="fill:var(--orange-ink)"/><text x="484" y="230" style="font-size:11px">status</text>
+    </svg></div>
+    <figcaption>The 28 chunk vectors from embed.py, squeezed from 16 dimensions to 2 for the picture (so distances are only approximate). Chunks of the same article tend to sit together; the cross marks where the E-1042 question lands.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>words(text)</code></strong> lowercases, keeps letters, digits and a few symbols (so "e-1042" and "$49" survive), and drops very common words listed in <code>STOP</code>.</li>
+    <li><strong><code>fit(texts, dim)</code></strong> builds the vocabulary, counts every word in every text into <code>counts</code>, and computes <code>idf</code> from <code>df</code>, the number of texts each word appears in. <code>X</code> is the weighted count matrix, each row scaled to length 1.</li>
+    <li><strong><code>np.linalg.svd(X)</code></strong> splits X into U, S and Vt. The first <code>dim</code> rows of Vt are the strongest directions; <code>self.P</code> keeps them as a projection from word space to <code>dim</code> numbers.</li>
+    <li><strong><code>embed(texts)</code></strong>: TF-IDF vector of each text times <code>P</code>, then scaled to length 1, so a plain dot product is the cosine (lesson 2.2).</li>
+    <li><strong>The demo</strong> chunks the knowledge base by headings (lesson 4.2), embeds all 28 chunks, and prints the top 3 for three questions: <code>C @ q</code> scores every chunk at once, <code>np.argsort(-scores)</code> sorts best first.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>28 chunks become a (28, 16) table</strong>: 16 numbers per chunk.</li>
+    <li><strong>"My upload fails with E-1042" finds two right chunks:</strong> "Storage over the limit" first and the E-1042 error entry second. The first one shares no rare code with the question; LSA linked "upload" with the storage-limit text, which is the compression doing its job.</li>
+    <li><strong>"Who may change billing details?" finds three billing chunks, but not the answer.</strong> The answer ("Admins can also manage billing") is in the Roles section of the members article. The search matched the topic, billing, rather than the question, who: a classic retrieval failure that reranking (lesson 4.6) targets.</li>
+    <li><strong>"How long do you keep copies of my data?" fails.</strong> The best matches are about restoring, exporting and deleting, not about how long backups are kept: "copies" and "keep" never co-occur with "backups … kept for 30 days" in 28 short chunks, so LSA cannot learn they mean the same. A neural embedding model, trained on billions of sentence pairs, handles exactly this kind of paraphrase.</li>
+  </ul>
+</section>
+
+<section class="sec" id="measure">
+  <h2><span class="n">3</span>Measuring retrieval</h2>
+  <p>The 30 test questions make retrieval measurable. <strong>hit@1</strong> is the share of questions whose best chunk comes from the article with the answer; <strong>hit@5</strong> whether that article is anywhere in the top 5. Random vectors give the floor.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">embed_eval.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">from</span> chunking <span class="tk-k">import</span> by_heading, chunk_all
+<span class="tk-k">from</span> embed <span class="tk-k">import</span> LSA
+<span class="tk-k">from</span> kb <span class="tk-k">import</span> QUESTIONS
+
+
+<span class="tk-k">def</span> <span class="tk-f">hit_rates</span>(chunks, embed_chunks, embed_query, k=<span class="tk-n">5</span>):
+    C = embed_chunks([c.text <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks])
+    hit1 = hitk = <span class="tk-n">0</span>
+    <span class="tk-k">for</span> q, doc, _ <span class="tk-k">in</span> QUESTIONS:
+        order = np.argsort(-(C @ embed_query(q)))
+        docs = [chunks[i].doc_id <span class="tk-k">for</span> i <span class="tk-k">in</span> order[:k]]
+        hit1 += docs[<span class="tk-n">0</span>] == doc                       <span class="tk-c"># the best chunk comes from the right article</span>
+        hitk += doc <span class="tk-k">in</span> docs                          <span class="tk-c"># the right article is somewhere in the top k</span>
+    <span class="tk-k">return</span> hit1 / <span class="tk-f">len</span>(QUESTIONS), hitk / <span class="tk-f">len</span>(QUESTIONS)
+
+
+rng = np.random.default_rng(<span class="tk-n">0</span>)
+<span class="tk-k">for</span> with_title <span class="tk-k">in</span> (<span class="tk-k">True</span>, <span class="tk-k">False</span>):
+    chunks = chunk_all(by_heading, with_title=with_title)
+    label = <span class="tk-s">"with titles"</span> <span class="tk-k">if</span> with_title <span class="tk-k">else</span> <span class="tk-s">"no titles  "</span>
+    texts = [c.text <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks]
+    R = rng.normal(size=(<span class="tk-f">len</span>(texts), <span class="tk-n">16</span>))
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{label}<span class="tk-s">  random vectors:       hit@1 </span>{hit_rates(chunks, <span class="tk-k">lambda</span> t: R, <span class="tk-k">lambda</span> q: rng.normal(size=<span class="tk-n">16</span>))[<span class="tk-n">0</span>]:<span class="tk-s">4.0%</span>}<span class="tk-s">"</span>)
+    tf = LSA().fit(texts)
+    h1, h5 = hit_rates(chunks, <span class="tk-k">lambda</span> t: np.array([tf.tfidf(x) <span class="tk-k">for</span> x <span class="tk-k">in</span> t]), tf.tfidf)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{label}<span class="tk-s">  TF-IDF words only:    hit@1 </span>{h1:<span class="tk-s">4.0%</span>}<span class="tk-s">  hit@5 </span>{h5:<span class="tk-s">4.0%</span>}<span class="tk-s">"</span>)
+    <span class="tk-k">for</span> dim <span class="tk-k">in</span> (<span class="tk-n">8</span>, <span class="tk-n">16</span>):
+        m = LSA().fit(texts, dim=dim)
+        h1, h5 = hit_rates(chunks, m.embed, <span class="tk-k">lambda</span> q: m.embed([q])[<span class="tk-n">0</span>])
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span>{label}<span class="tk-s">  LSA, </span>{dim:<span class="tk-s">2d</span>}<span class="tk-s"> dimensions:   hit@1 </span>{h1:<span class="tk-s">4.0%</span>}<span class="tk-s">  hit@5 </span>{h5:<span class="tk-s">4.0%</span>}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>with titles  random vectors:       hit@1   3%
+with titles  TF-IDF words only:    hit@1  73%  hit@5  90%
+with titles  LSA,  8 dimensions:   hit@1  60%  hit@5  90%
+with titles  LSA, 16 dimensions:   hit@1  63%  hit@5  90%
+no titles    random vectors:       hit@1  10%
+no titles    TF-IDF words only:    hit@1  50%  hit@5  77%
+no titles    LSA,  8 dimensions:   hit@1  50%  hit@5  73%
+no titles    LSA, 16 dimensions:   hit@1  43%  hit@5  73%</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 244" role="img" aria-label="Bars of hit-at-1 for random vectors, TF-IDF and LSA, with and without chunk titles">
+      <text x="0" y="14" class="h">hit@1: the best chunk comes from the right article</text>
+      <text x="0" y="44" class="v" style="font-size:11px">with titles, random vectors</text>
+      <rect x="250" y="30" width="9.9" height="18" rx="4" class="box a"/><text x="265.9" y="44" style="font-size:11px">3%</text>
+      <text x="0" y="70" class="v" style="font-size:11px">with titles, TF-IDF words only</text>
+      <rect x="250" y="56" width="240.9" height="18" rx="4" class="box a"/><text x="496.9" y="70" style="font-size:11px">73%</text>
+      <text x="0" y="96" class="v" style="font-size:11px">with titles, LSA,  8 dimensions</text>
+      <rect x="250" y="82" width="198.0" height="18" rx="4" class="box a"/><text x="454.0" y="96" style="font-size:11px">60%</text>
+      <text x="0" y="122" class="v" style="font-size:11px">with titles, LSA, 16 dimensions</text>
+      <rect x="250" y="108" width="207.9" height="18" rx="4" class="box a"/><text x="463.9" y="122" style="font-size:11px">63%</text>
+      <text x="0" y="148" style="font-size:11px">no titles, random vectors</text>
+      <rect x="250" y="134" width="33.0" height="18" rx="4" class="box o"/><text x="289.0" y="148" style="font-size:11px">10%</text>
+      <text x="0" y="174" style="font-size:11px">no titles, TF-IDF words only</text>
+      <rect x="250" y="160" width="165.0" height="18" rx="4" class="box o"/><text x="421.0" y="174" style="font-size:11px">50%</text>
+      <text x="0" y="200" style="font-size:11px">no titles, LSA,  8 dimensions</text>
+      <rect x="250" y="186" width="165.0" height="18" rx="4" class="box o"/><text x="421.0" y="200" style="font-size:11px">50%</text>
+      <text x="0" y="226" style="font-size:11px">no titles, LSA, 16 dimensions</text>
+      <rect x="250" y="212" width="141.9" height="18" rx="4" class="box o"/><text x="397.9" y="226" style="font-size:11px">43%</text>
+    </svg></div>
+    <figcaption>From embed_eval.py. Titles in the chunks raise every method by more than 20 points. On this tiny corpus, LSA does not beat plain word matching; neural embedding models trained on huge data are what make dense search strong.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>hit_rates(chunks, embed_chunks, embed_query, k)</code></strong> takes the two embedding functions as arguments, so the same evaluation works for random vectors, TF-IDF and LSA. It embeds the chunks once, then for every question sorts the chunks by similarity and checks the article ids of the top 1 and top <code>k</code>.</li>
+    <li><strong><code>lambda t: R</code></strong> is a tiny anonymous function that ignores its input and returns fixed random vectors: the baseline.</li>
+    <li><strong><code>lambda t: np.array([tf.tfidf(x) for x in t])</code></strong> uses the TF-IDF vectors directly, without the SVD: pure word matching.</li>
+    <li><strong>The outer loop</strong> repeats everything with and without the "Article &gt; Section" title prefix from lesson 4.2.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Random vectors land near 1 in 13</strong>, as expected with 13 articles. Every real method is far above that.</li>
+    <li><strong>Titles matter most:</strong> with "Article &gt; Section" prefixes, hit@1 is 60 to 73%; without them 43 to 50%. The prefix adds the subject words that short chunks lack.</li>
+    <li><strong>LSA does not beat word matching here.</strong> With only 28 tiny chunks, there is too little text to learn which words mean the same; the compression mostly throws information away (8 dimensions are worse than 16). On large corpora LSA helps, and neural models help much more.</li>
+    <li><strong>hit@5 is around 90% with titles</strong>: the right article is usually somewhere in the top five, even when not first. Lessons 4.5 and 4.6 improve the ranking.</li>
+  </ul>
+</section>
+
+<section class="sec" id="choosing">
+  <h2><span class="n">4</span>Choosing a real embedding model</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Quality on your data</div>
+    <p>Public benchmarks such as MTEB (the Massive Text Embedding Benchmark) rank models on many retrieval tasks; use them to shortlist, then measure hit rates on your own questions, exactly as above. Languages matter: check multilingual performance if users write in several languages.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Dimensions, cost and speed</div>
+    <p>Typical models give 384 to 3,072 numbers per text. More dimensions mean more storage and slower search; some models let you shorten their vectors with little loss. Embedding a corpus is a one-time cost per model; queries are embedded on every search.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Query and document roles</div>
+    <p>Some models expect a prefix telling them whether a text is a query or a passage (for example "query: " and "passage: " for the E5 family). Using the wrong form, or none, measurably lowers quality; follow the model card.</p></div></div>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">One model per index</div>
+    <p>As lesson 2.2 warned: vectors from different models are not comparable. Changing the embedding model means re-embedding every chunk, so record the model name and version with the index.</p></div></div>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">What do TF-IDF and SVD each contribute to LSA?</span><span class="chev"></span></summary>
+    <div class="ans"><p>TF-IDF turns text into weighted word counts where rare, informative words count most. SVD compresses those counts into a few directions of words that occur together, so related texts get close vectors even with few shared words.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why did "How long do you keep copies of my data?" fail, and what would fix it?</span><span class="chev"></span></summary>
+    <div class="ans"><p>LSA learns relations only from co-occurrence in its own small corpus, where "copies" and "keep" never appear with the backup-retention text. A neural embedding model trained on large paraphrase data, or adding keyword search for "backups" style terms, would fix it.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">What is hit@5, and why is it reported next to hit@1?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The share of questions whose answer article is among the top 5 results. Since several chunks go into the prompt, top-5 presence decides whether the model can answer at all; hit@1 shows how good the ranking is.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Interview question: "How would you pick an embedding model for a RAG system?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Shortlist from MTEB for the languages and domain, check constraints (data residency, cost, dimensions, max input length), then measure hit@k and similar metrics on real questions from the users with your own chunking. Use the model's query/passage conventions and record its version with the index.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Dense retrieval embeds chunks once and questions on demand, and returns the chunks with the closest vectors.</p>
+  <ul>
+    <li>LSA (TF-IDF + SVD) is a small real embedding model; neural models are far better at paraphrase.</li>
+    <li>Measure retrieval with known answers: hit@1 for ranking, hit@k for whether the answer is available at all.</li>
+    <li>Context in chunks (titles) can matter more than the model.</li>
+    <li>Choose models on your data; follow query/passage conventions; one model per index.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>vector search</strong>. Storing the vectors and finding the nearest ones fast, with filters.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>
