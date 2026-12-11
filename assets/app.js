@@ -70,8 +70,12 @@ const COURSE = [
     title: 'Context limits',
     desc: 'What a context window really is, budgeting tokens in code, attention dilution measured, lost in the middle, and strategies when the text does not fit.',
     keys: 'context window context length token budget input output limit truncation attention dilution lost in the middle needle in a haystack effective context long context rag chunking summarisation sliding window' },
-  { id: 'l3-1', stage: 3, num: '3.1', soon: true, title: 'Your first API call',
-    desc: 'Calling a hosted model from Python: keys, requests, responses, errors and cost, built up from nothing.' },
+  { id: 'l3-1', stage: 3, num: '3.1', file: 'lessons/3-1-first-api-call.html', mins: 45,
+    title: 'Your first API call',
+    desc: 'HTTP, JSON, endpoints and keys from nothing; real calls to a local model server by hand and with the openai SDK; status codes, cost and statelessness.',
+    keys: 'api http request response post get endpoint url base_url localhost port header body json status code 200 400 401 404 429 500 sdk openai chat completions api key environment variable .env bearer authorization rate limit usage cost retry' },
+  { id: 'l3-2', stage: 3, num: '3.2', soon: true, title: 'Prompting and context construction',
+    desc: 'What goes into the messages, in what order, and how to test whether one prompt is better than another.' },
 ];
 
 (function () {

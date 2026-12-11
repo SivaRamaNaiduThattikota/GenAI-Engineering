@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3.1 · Your first API call</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l3-1" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 3 · Working with models</span></div>
+  <h1>3.1 Your first API call</h1>
+  <p>Stage 2 opened the model up. Stage 3 is about using one from your own code, and that always starts with an API call: your program sends a request over the network, and a server that runs the model sends back an answer. This lesson builds every piece from nothing (HTTP, JSON, keys, status codes, tokens and cost) and makes real calls, first by hand and then with the official Python SDK.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 3</span><span class="chip">8 real runs</span><span class="chip">Python + openai SDK</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="what">
+  <h2><span class="n">1</span>What an API is</h2>
+  <p>An <strong>API</strong> (application programming interface) is a set of operations that one program offers to other programs, with exact rules for how to ask and what comes back. A <strong>web API</strong> offers them over the network: another computer is waiting for requests, does the work and replies. Hosted LLMs are used this way. The model runs on the provider's GPUs; your code only sends text and receives text.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Calling an LLM API is like running a stored procedure on a remote database server. You name the procedure (the <strong>endpoint</strong>), pass parameters (the <strong>request body</strong>), log in (the <strong>API key</strong> plays the role of your credentials), and get back either a result set (the <strong>response body</strong>) or an error number (the <strong>status code</strong>). Power BI's Web connector does the same thing when it pulls data from a REST API.</p></div></div>
+  <p>Four words come up constantly, so here they are once, precisely:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Client and server</div>
+    <p>The <strong>client</strong> is the program that asks: your Python script. The <strong>server</strong> is the program that answers: the provider's API. One server handles many clients at once.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">HTTP</div>
+    <p>The language that clients and servers on the web use to talk: the same one your browser uses to load pages. A client sends an HTTP <strong>request</strong>; the server sends back an HTTP <strong>response</strong>. Every request has a <strong>method</strong>, a verb saying what kind of action it is: <code>GET</code> means "give me something", <code>POST</code> means "here is some data, process it". Model calls use POST, because you send a prompt.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Endpoint</div>
+    <p>One specific operation of an API, identified by its address. <code>/v1/chat/completions</code> is the endpoint for "generate the next assistant message"; other endpoints list models or create embeddings.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Headers and body</div>
+    <p>A request carries <strong>headers</strong>, short labelled facts about the message (what format the body is in, who is calling), and a <strong>body</strong>, the actual content. A response has the same parts plus a <strong>status code</strong>, a number saying whether it worked.</p></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 212" role="img" aria-label="Diagram of an HTTP request with method, URL, headers and body, and a response with status, headers and body">
+      <defs><marker id="a31a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="70" width="120" height="60" rx="9" class="box o"/><text x="60.0" y="96.5" class="mid w">your program</text><text x="60.0" y="111.5" class="mid w">(the client)</text>
+      <rect x="520" y="70" width="120" height="60" rx="9" class="box a"/><text x="580.0" y="96.5" class="mid w">the API server</text><text x="580.0" y="111.5" class="mid w">(runs the model)</text>
+      <path d="M124 84 L 516 84" class="arr " marker-end="url(#a31a)"/>
+      <path d="M516 118 L 124 118" class="arr " marker-end="url(#a31a)"/>
+      <text x="320" y="20" class="h" style="text-anchor:middle">REQUEST</text>
+      <text x="140" y="38" class="v" style="font-size:11px">1. method + URL:  POST http://127.0.0.1:8000/v1/chat/completions</text>
+      <text x="140" y="54" style="font-size:11px">2. headers: Content-Type: application/json · Authorization: Bearer sk-…</text>
+      <text x="140" y="70" style="font-size:11px">3. body (JSON): {"model": "tiny-1", "messages": [ … ], "max_tokens": 20}</text>
+      <text x="320" y="150" class="h" style="text-anchor:middle">RESPONSE</text>
+      <text x="140" y="168" class="v" style="font-size:11px">1. status code: 200 OK  (or 401, 404, 429 …)</text>
+      <text x="140" y="184" style="font-size:11px">2. headers: Content-Type: application/json</text>
+      <text x="140" y="200" style="font-size:11px">3. body (JSON): {"choices": [ … ], "usage": { … }}</text>
+    </svg></div>
+    <figcaption>One API call is one HTTP request and one HTTP response. Each has the same three parts: a first line (method and address, or status), headers (information about the message) and a body (the content, here JSON).</figcaption>
+  </figure>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 196" role="img" aria-label="A URL split into scheme, host, port and path, each explained">
+      <rect x="0.0" y="10" width="46.8" height="32" rx="7" class="box o"/>
+      <text x="23.4" y="31" class="tk w" style="font-size:13px">http</text>
+      <text x="67.6" y="31" class="tk" style="font-size:13px">://</text>
+      <rect x="88.4" y="10" width="92.8" height="32" rx="7" class="box a"/>
+      <text x="134.8" y="31" class="tk w" style="font-size:13px">127.0.0.1</text>
+      <rect x="183.2" y="10" width="56.0" height="32" rx="7" class="box b"/>
+      <text x="211.2" y="31" class="tk w" style="font-size:13px">:8000</text>
+      <rect x="241.2" y="10" width="194.0" height="32" rx="7" class="box g"/>
+      <text x="338.2" y="31" class="tk w" style="font-size:13px">/v1/chat/completions</text>
+      <rect x="0" y="55" width="12" height="12" rx="3" class="box o"/><text x="20" y="66" class="v">scheme</text><text x="84" y="66">how to talk: http, or https (encrypted)</text>
+      <rect x="0" y="77" width="12" height="12" rx="3" class="box a"/><text x="20" y="88" class="v">host</text><text x="84" y="88">which machine: here "this computer"</text>
+      <rect x="0" y="99" width="12" height="12" rx="3" class="box b"/><text x="20" y="110" class="v">port</text><text x="84" y="110">which program on it</text>
+      <rect x="0" y="121" width="12" height="12" rx="3" class="box g"/><text x="20" y="132" class="v">path</text><text x="84" y="132">which operation: the endpoint</text>
+      <text x="0" y="166">A real provider differs only in the scheme and the host, for example</text>
+      <text x="0" y="184" class="tk" style="text-anchor:start;font-size:11.5px">https://api.openai.com/v1/chat/completions</text>
+    </svg></div>
+    <figcaption>The parts of the address used in this lesson. "Base URL" means everything up to /v1; SDKs add the endpoint path for you.</figcaption>
+  </figure>
+  <p><code>127.0.0.1</code> (also called <code>localhost</code>) is a special address meaning "this same computer", and the <strong>port</strong> number picks which program on that computer receives the request. Real providers use <code>https</code>, the encrypted version of HTTP, so nobody between you and them can read your prompts or your key.</p>
+</section>
+
+<section class="sec" id="json">
+  <h2><span class="n">2</span>JSON: the format of every request and response</h2>
+  <p>Programs written in different languages need a shared text format for data. Almost every web API uses <strong>JSON</strong> (JavaScript Object Notation). If you know Python, you already know it: JSON objects look like dictionaries, JSON arrays like lists. Python's built-in <code>json</code> module converts in both directions.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">json_basics.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> json
+
+request = {
+    <span class="tk-s">"model"</span>: <span class="tk-s">"tiny-1"</span>,
+    <span class="tk-s">"messages"</span>: [{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"the cat"</span>}],
+    <span class="tk-s">"max_tokens"</span>: <span class="tk-n">20</span>,
+    <span class="tk-s">"temperature"</span>: <span class="tk-n">0</span>,
+    <span class="tk-s">"stream"</span>: <span class="tk-k">False</span>,
+}
+
+text = json.dumps(request)                           <span class="tk-c"># Python object -&gt; JSON text (what travels over the network)</span>
+<span class="tk-f">print</span>(type(text).__name__, <span class="tk-f">len</span>(text), <span class="tk-s">"characters"</span>)
+<span class="tk-f">print</span>(text)
+
+back = json.loads(text)                              <span class="tk-c"># JSON text -&gt; Python object again</span>
+<span class="tk-f">print</span>(back[<span class="tk-s">"messages"</span>][<span class="tk-n">0</span>][<span class="tk-s">"content"</span>], back == request)
+
+<span class="tk-f">print</span>(json.dumps({<span class="tk-s">"none"</span>: <span class="tk-k">None</span>, <span class="tk-s">"yes"</span>: <span class="tk-k">True</span>, <span class="tk-s">"tuple"</span>: (<span class="tk-n">1</span>, <span class="tk-n">2</span>)}))   <span class="tk-c"># Python's None/True/tuple become null/true/array</span>
+
+<span class="tk-k">try</span>:
+    json.loads(<span class="tk-s">"{'model': 'tiny-1'}"</span>)                <span class="tk-c"># single quotes are Python, not JSON</span>
+<span class="tk-k">except</span> json.JSONDecodeError <span class="tk-k">as</span> e:
+    <span class="tk-f">print</span>(<span class="tk-s">"not JSON:"</span>, e)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>str 126 characters
+{"model": "tiny-1", "messages": [{"role": "user", "content": "the cat"}], "max_tokens": 20, "temperature": 0, "stream": false}
+the cat True
+{"none": null, "yes": true, "tuple": [1, 2]}
+not JSON: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)</pre></div></div>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong><code>json.dumps</code> turns the dictionary into one string</strong> of 126 characters. That string is what actually travels over the network; the server cannot receive a Python object, only text (as bytes).</li>
+    <li><strong><code>json.loads</code> turns text back into Python,</strong> and the result equals the original (<code>True</code>).</li>
+    <li><strong>A few spellings differ:</strong> Python's <code>None</code>, <code>True</code> and tuples become <code>null</code>, <code>true</code> and arrays. Python's <code>False</code> in <code>"stream": False</code> became <code>false</code>.</li>
+    <li><strong>JSON is strict.</strong> Keys and strings need double quotes; the single-quoted text is valid Python but not JSON, and parsing fails. Many "my request was rejected" bugs are a body that is not valid JSON.</li>
+  </ul>
+</section>
+
+<section class="sec" id="server">
+  <h2><span class="n">3</span>A model server on your own machine</h2>
+  <p>To make real calls without spending money or needing an account, this lesson uses a small server that runs on your computer and follows exactly the format of real chat APIs (the "chat completions" format that OpenAI introduced and that many other providers and local tools also accept). The model behind it is the tiny next-word model from lesson 2.5, so it writes short, odd sentences, but every request, header, status code, error and token count is real HTTP. Save it as <code>server.py</code> next to <code>tiny_model.py</code> from lesson 2.5. You do not need to understand every line; section 6 explains the important checks.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">server.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-s">"""A stand-in LLM server on your own machine. It speaks the same request and response format
+as real chat APIs, but the "model" behind it is the tiny next-word model from lesson 2.5."""</span>
+<span class="tk-k">import</span> json
+<span class="tk-k">import</span> threading
+<span class="tk-k">import</span> time
+<span class="tk-k">import</span> uuid
+<span class="tk-k">from</span> http.server <span class="tk-k">import</span> BaseHTTPRequestHandler, ThreadingHTTPServer
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">from</span> tiny_model <span class="tk-k">import</span> END, ix, next_token_probs, vocab
+
+API_KEY = <span class="tk-s">"sk-local-test"</span>
+MODELS = {<span class="tk-s">"tiny-1"</span>}
+CONTEXT_WINDOW = <span class="tk-n">200</span>                                 <span class="tk-c"># in tokens; this toy counts one word as one token</span>
+RATE_LIMIT = <span class="tk-n">5</span>                                       <span class="tk-c"># requests per key per 10 seconds</span>
+recent = []
+
+
+<span class="tk-k">def</span> <span class="tk-f">generate</span>(text, max_tokens, temperature, seed):
+    rng = np.random.default_rng(seed)
+    words = [w <span class="tk-k">for</span> w <span class="tk-k">in</span> text.lower().replace(<span class="tk-s">"?"</span>, <span class="tk-s">" "</span>).replace(<span class="tk-s">"."</span>, <span class="tk-s">" "</span>).split() <span class="tk-k">if</span> w <span class="tk-k">in</span> ix] <span class="tk-k">or</span> [<span class="tk-s">"the"</span>]
+    out = []
+    <span class="tk-k">while</span> <span class="tk-f">len</span>(out) &lt; max_tokens:
+        p = next_token_probs(ix[words[-<span class="tk-n">1</span>]])
+        <span class="tk-k">if</span> temperature == <span class="tk-n">0</span>:
+            t = <span class="tk-f">int</span>(p.argmax())
+        <span class="tk-k">else</span>:
+            q = p ** (<span class="tk-n">1</span> / temperature)
+            t = <span class="tk-f">int</span>(rng.choice(<span class="tk-f">len</span>(p), p=q / q.sum()))
+        <span class="tk-k">if</span> t == END:
+            <span class="tk-k">return</span> out, <span class="tk-s">"stop"</span>
+        out.append(vocab[t])
+        words.append(vocab[t])
+    <span class="tk-k">return</span> out, <span class="tk-s">"length"</span>
+
+
+<span class="tk-k">class</span> <span class="tk-f">Handler</span>(BaseHTTPRequestHandler):
+    <span class="tk-k">def</span> <span class="tk-f">send_json</span>(self, status, body, headers=<span class="tk-k">None</span>):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header(<span class="tk-s">"Content-Type"</span>, <span class="tk-s">"application/json"</span>)
+        <span class="tk-k">for</span> k, v <span class="tk-k">in</span> (headers <span class="tk-k">or</span> {}).items():
+            self.send_header(k, v)
+        self.send_header(<span class="tk-s">"Content-Length"</span>, <span class="tk-f">str</span>(<span class="tk-f">len</span>(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    <span class="tk-k">def</span> <span class="tk-f">error</span>(self, status, message, kind, headers=<span class="tk-k">None</span>):
+        self.send_json(status, {<span class="tk-s">"error"</span>: {<span class="tk-s">"message"</span>: message, <span class="tk-s">"type"</span>: kind}}, headers)
+
+    <span class="tk-k">def</span> <span class="tk-f">do_POST</span>(self):
+        <span class="tk-k">if</span> self.path != <span class="tk-s">"/v1/chat/completions"</span>:
+            <span class="tk-k">return</span> self.error(<span class="tk-n">404</span>, <span class="tk-s">f"</span><span class="tk-s">No endpoint </span>{self.path}<span class="tk-s">"</span>, <span class="tk-s">"not_found"</span>)
+        <span class="tk-k">if</span> self.headers.get(<span class="tk-s">"Authorization"</span>) != <span class="tk-s">f"</span><span class="tk-s">Bearer </span>{API_KEY}<span class="tk-s">"</span>:
+            <span class="tk-k">return</span> self.error(<span class="tk-n">401</span>, <span class="tk-s">"Invalid API key"</span>, <span class="tk-s">"authentication_error"</span>)
+        now = time.time()
+        recent[:] = [t <span class="tk-k">for</span> t <span class="tk-k">in</span> recent <span class="tk-k">if</span> now - t &lt; <span class="tk-n">10</span>]
+        <span class="tk-k">if</span> <span class="tk-f">len</span>(recent) &gt;= RATE_LIMIT:
+            <span class="tk-k">return</span> self.error(<span class="tk-n">429</span>, <span class="tk-s">"Rate limit reached, try again later"</span>, <span class="tk-s">"rate_limit_error"</span>, {<span class="tk-s">"Retry-After"</span>: <span class="tk-s">"10"</span>})
+        recent.append(now)
+        <span class="tk-k">try</span>:
+            req = json.loads(self.rfile.read(<span class="tk-f">int</span>(self.headers.get(<span class="tk-s">"Content-Length"</span>, <span class="tk-n">0</span>))))
+        <span class="tk-k">except</span> json.JSONDecodeError:
+            <span class="tk-k">return</span> self.error(<span class="tk-n">400</span>, <span class="tk-s">"Body is not valid JSON"</span>, <span class="tk-s">"invalid_request_error"</span>)
+        <span class="tk-k">if</span> req.get(<span class="tk-s">"model"</span>) <span class="tk-k">not</span> <span class="tk-k">in</span> MODELS:
+            <span class="tk-k">return</span> self.error(<span class="tk-n">404</span>, <span class="tk-s">f"</span><span class="tk-s">Model </span>{req.get(<span class="tk-s">'model'</span>)!r}<span class="tk-s"> does not exist</span><span class="tk-s">"</span>, <span class="tk-s">"not_found"</span>)
+        messages = req.get(<span class="tk-s">"messages"</span>) <span class="tk-k">or</span> []
+        prompt_tokens = <span class="tk-f">sum</span>(<span class="tk-f">len</span>(m.get(<span class="tk-s">"content"</span>, <span class="tk-s">""</span>).split()) + <span class="tk-n">3</span> <span class="tk-k">for</span> m <span class="tk-k">in</span> messages)   <span class="tk-c"># 3 for the role markers</span>
+        max_tokens = <span class="tk-f">int</span>(req.get(<span class="tk-s">"max_tokens"</span>, <span class="tk-n">50</span>))
+        <span class="tk-k">if</span> prompt_tokens + max_tokens &gt; CONTEXT_WINDOW:
+            <span class="tk-k">return</span> self.error(<span class="tk-n">400</span>, <span class="tk-s">f"</span>{prompt_tokens}<span class="tk-s"> prompt tokens + max_tokens </span>{max_tokens}<span class="tk-s"> exceeds the context window of </span>{CONTEXT_WINDOW}<span class="tk-s">"</span>,
+                              <span class="tk-s">"invalid_request_error"</span>)
+        last_user = <span class="tk-f">next</span>((m[<span class="tk-s">"content"</span>] <span class="tk-k">for</span> m <span class="tk-k">in</span> <span class="tk-f">reversed</span>(messages) <span class="tk-k">if</span> m.get(<span class="tk-s">"role"</span>) == <span class="tk-s">"user"</span>), <span class="tk-s">""</span>)
+        words, reason = generate(last_user, max_tokens, <span class="tk-f">float</span>(req.get(<span class="tk-s">"temperature"</span>, <span class="tk-n">1.0</span>)), req.get(<span class="tk-s">"seed"</span>))
+        self.send_json(<span class="tk-n">200</span>, {
+            <span class="tk-s">"id"</span>: <span class="tk-s">"chatcmpl-"</span> + uuid.uuid4().hex[:<span class="tk-n">12</span>], <span class="tk-s">"object"</span>: <span class="tk-s">"chat.completion"</span>, <span class="tk-s">"created"</span>: <span class="tk-f">int</span>(now), <span class="tk-s">"model"</span>: req[<span class="tk-s">"model"</span>],
+            <span class="tk-s">"choices"</span>: [{<span class="tk-s">"index"</span>: <span class="tk-n">0</span>, <span class="tk-s">"message"</span>: {<span class="tk-s">"role"</span>: <span class="tk-s">"assistant"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">" "</span>.join(words)}, <span class="tk-s">"finish_reason"</span>: reason}],
+            <span class="tk-s">"usage"</span>: {<span class="tk-s">"prompt_tokens"</span>: prompt_tokens, <span class="tk-s">"completion_tokens"</span>: <span class="tk-f">len</span>(words), <span class="tk-s">"total_tokens"</span>: prompt_tokens + <span class="tk-f">len</span>(words)},
+        })
+
+    <span class="tk-k">def</span> <span class="tk-f">log_message</span>(self, *args):                    <span class="tk-c"># keep the console quiet</span>
+        <span class="tk-k">pass</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">start</span>(port=<span class="tk-n">8000</span>):
+    <span class="tk-s">"""Run the server in the background of the current Python process."""</span>
+    srv = ThreadingHTTPServer((<span class="tk-s">"127.0.0.1"</span>, port), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=<span class="tk-k">True</span>).start()
+    <span class="tk-k">return</span> srv
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    <span class="tk-f">print</span>(<span class="tk-s">"Serving on http://127.0.0.1:8000  (Ctrl+C to stop)"</span>)
+    ThreadingHTTPServer((<span class="tk-s">"127.0.0.1"</span>, <span class="tk-n">8000</span>), Handler).serve_forever()</code></pre></div>
+  <p>It checks the key, a rate limit, the JSON, the model name and the context window, in that order, and only then generates. Real servers do the same checks before spending GPU time.</p>
+</section>
+
+<section class="sec" id="raw">
+  <h2><span class="n">4</span>The first call, by hand</h2>
+  <p>Before using a library, make the call with only Python's standard library, so every part of the request is visible. The script starts the server in the background, builds the request (method, URL, two headers, a JSON body), sends it, and prints the response.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">call_raw.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> json
+<span class="tk-k">import</span> urllib.request
+
+<span class="tk-k">import</span> server
+
+server.start()                                       <span class="tk-c"># the stand-in API, running inside this script</span>
+
+url = <span class="tk-s">"http://127.0.0.1:8000/v1/chat/completions"</span>
+body = {
+    <span class="tk-s">"model"</span>: <span class="tk-s">"tiny-1"</span>,
+    <span class="tk-s">"messages"</span>: [{<span class="tk-s">"role"</span>: <span class="tk-s">"system"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"You are a helpful assistant."</span>},
+                 {<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"Tell me about the cat"</span>}],
+    <span class="tk-s">"max_tokens"</span>: <span class="tk-n">20</span>,
+    <span class="tk-s">"temperature"</span>: <span class="tk-n">0</span>,
+}
+req = urllib.request.Request(
+    url,
+    data=json.dumps(body).encode(<span class="tk-s">"utf-8"</span>),           <span class="tk-c"># the body: JSON text, as bytes</span>
+    headers={<span class="tk-s">"Content-Type"</span>: <span class="tk-s">"application/json"</span>,     <span class="tk-c"># "the body is JSON"</span>
+             <span class="tk-s">"Authorization"</span>: <span class="tk-s">"Bearer sk-local-test"</span>},   <span class="tk-c"># who is calling</span>
+    method=<span class="tk-s">"POST"</span>,
+)
+<span class="tk-k">with</span> urllib.request.urlopen(req) <span class="tk-k">as</span> resp:
+    <span class="tk-f">print</span>(<span class="tk-s">"status:"</span>, resp.status, resp.reason)
+    <span class="tk-f">print</span>(<span class="tk-s">"content type:"</span>, resp.headers[<span class="tk-s">"Content-Type"</span>])
+    reply = json.loads(resp.read())
+
+<span class="tk-f">print</span>(json.dumps(reply, indent=<span class="tk-n">2</span>))
+<span class="tk-f">print</span>(<span class="tk-s">"the answer:"</span>, reply[<span class="tk-s">"choices"</span>][<span class="tk-n">0</span>][<span class="tk-s">"message"</span>][<span class="tk-s">"content"</span>])</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>status: 200 OK
+content type: application/json
+{
+  "id": "chatcmpl-456596e8c97b",
+  "object": "chat.completion",
+  "created": 1796991052,
+  "model": "tiny-1",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "is very lazy"
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 16,
+    "completion_tokens": 3,
+    "total_tokens": 19
+  }
+}
+the answer: is very lazy</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 306" role="img" aria-label="The JSON response with the content, finish reason and usage fields highlighted">
+      <text x="8" y="16" class="tk" style="text-anchor:start;font-size:11.5px;white-space:pre" xml:space="preserve">{</text>
+      <text x="8" y="32" class="tk" style="text-anchor:start;font-size:11.5px;white-space:pre" xml:space="preserve">  "id": "chatcmpl-…",</text>
+      <text x="8" y="48" class="tk" style="text-anchor:start;font-size:11.5px;white-space:pre" xml:space="preserve">  "model": "tiny-1",</text>
+      <text x="8" y="64" class="tk" style="text-anchor:start;font-size:11.5px;white-space:pre" xml:space="preserve">  "choices": [</text>
+      <text x="8" y="80" class="tk" style="text-anchor:start;font-size:11.5px;white-space:pre" xml:space="preserve">    {</text>
+      <text x="8" y="96" class="tk" style="text-anchor:start;font-size:11.5px;white-space:pre" xml:space="preserve">      "message": {</text>
+      <text x="8" y="112" class="tk" style="text-anchor:start;font-size:11.5px;white-space:pre" xml:space="preserve">        "role": "assistant",</text>
+      <rect x="0" y="116" width="300" height="16" rx="3" class="box a" style="fill-opacity:.25"/>
+      <text x="316" y="128" class="v" style="font-size:11.5px">the answer text</text>
+      <text x="8" y="128" class="tk" style="text-anchor:start;font-size:11.5px;white-space:pre" xml:space="preserve">        "content": "is very lazy"</text>
+      <text x="8" y="144" class="tk" style="text-anchor:start;font-size:11.5px;white-space:pre" xml:space="preserve">      },</text>
+      <rect x="0" y="148" width="300" height="16" rx="3" class="box o" style="fill-opacity:.25"/>
+      <text x="316" y="160" class="v" style="font-size:11.5px">why it stopped (lesson 2.5): check it</text>
+      <text x="8" y="160" class="tk" style="text-anchor:start;font-size:11.5px;white-space:pre" xml:space="preserve">      "finish_reason": "stop"</text>
+      <text x="8" y="176" class="tk" style="text-anchor:start;font-size:11.5px;white-space:pre" xml:space="preserve">    }</text>
+      <text x="8" y="192" class="tk" style="text-anchor:start;font-size:11.5px;white-space:pre" xml:space="preserve">  ],</text>
+      <text x="8" y="208" class="tk" style="text-anchor:start;font-size:11.5px;white-space:pre" xml:space="preserve">  "usage": {</text>
+      <rect x="0" y="212" width="300" height="16" rx="3" class="box g" style="fill-opacity:.25"/>
+      <text x="316" y="224" class="v" style="font-size:11.5px">what you pay for: input tokens…</text>
+      <text x="8" y="224" class="tk" style="text-anchor:start;font-size:11.5px;white-space:pre" xml:space="preserve">    "prompt_tokens": 16,</text>
+      <rect x="0" y="228" width="300" height="16" rx="3" class="box g" style="fill-opacity:.25"/>
+      <text x="316" y="240" class="v" style="font-size:11.5px">…and output tokens</text>
+      <text x="8" y="240" class="tk" style="text-anchor:start;font-size:11.5px;white-space:pre" xml:space="preserve">    "completion_tokens": 3,</text>
+      <text x="8" y="256" class="tk" style="text-anchor:start;font-size:11.5px;white-space:pre" xml:space="preserve">    "total_tokens": 19</text>
+      <text x="8" y="272" class="tk" style="text-anchor:start;font-size:11.5px;white-space:pre" xml:space="preserve">  }</text>
+      <text x="8" y="288" class="tk" style="text-anchor:start;font-size:11.5px;white-space:pre" xml:space="preserve">}</text>
+    </svg></div>
+    <figcaption>The response from call_raw.py, with the three fields applications use most. "choices" is a list because you can ask for several answers at once (the n parameter); with one answer it is choices[0].</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Status 200 OK</strong> means the request succeeded. Always check the status before reading the body.</li>
+    <li><strong>The body is JSON</strong> (the Content-Type header says so) and becomes a normal Python dictionary after <code>json.loads</code>.</li>
+    <li><strong>The answer is nested:</strong> <code>reply["choices"][0]["message"]["content"]</code> is "is very lazy". The model saw the last word it knew, "cat", and continued as in lesson 2.5.</li>
+    <li><strong><code>finish_reason</code> is "stop":</strong> the model ended by itself. With "length" the answer would be cut off (lesson 2.5).</li>
+    <li><strong><code>usage</code> counts the tokens:</strong> 16 in, 3 out. The 16 includes the system message and a few tokens per message for the role markers, which you pay for too (lesson 2.1, chat templates). This toy server counts one word as one token; a real one uses the model's tokenizer.</li>
+    <li><strong>The <code>id</code> and <code>created</code> fields change every call:</strong> a unique identifier for the response and a timestamp. Log the id; it is what a provider's support team asks for.</li>
+  </ul>
+</section>
+
+<section class="sec" id="sdk">
+  <h2><span class="n">5</span>The same call with the SDK</h2>
+  <p>Writing headers and parsing JSON by hand gets repetitive. An <strong>SDK</strong> (software development kit) is the provider's own Python library that does it for you: it builds the request, adds the key, sends it, checks the status, parses the JSON into Python objects and turns errors into exceptions. Install it with <code>pip install openai</code>. The <code>base_url</code> setting tells it where to send requests, so the same library can talk to the local server, to OpenAI, or to any provider and tool that offers the same format (for example local model servers such as Ollama and vLLM).</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">call_sdk.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> os
+
+<span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+
+<span class="tk-k">import</span> server
+
+server.start()
+
+client = OpenAI(
+    base_url=<span class="tk-s">"http://127.0.0.1:8000/v1"</span>,             <span class="tk-c"># where to send requests (a real provider's URL goes here)</span>
+    api_key=os.environ.get(<span class="tk-s">"TINY_API_KEY"</span>, <span class="tk-s">"sk-local-test"</span>),
+)
+resp = client.chat.completions.create(
+    model=<span class="tk-s">"tiny-1"</span>,
+    messages=[{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"I drink"</span>}],
+    max_tokens=<span class="tk-n">5</span>,
+    temperature=<span class="tk-n">0</span>,
+)
+<span class="tk-f">print</span>(type(resp).__name__)
+<span class="tk-f">print</span>(<span class="tk-s">"answer:       "</span>, resp.choices[<span class="tk-n">0</span>].message.content)
+<span class="tk-f">print</span>(<span class="tk-s">"finish reason:"</span>, resp.choices[<span class="tk-n">0</span>].finish_reason)
+<span class="tk-f">print</span>(<span class="tk-s">"usage:        "</span>, resp.usage.prompt_tokens, <span class="tk-s">"in,"</span>, resp.usage.completion_tokens, <span class="tk-s">"out"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>ChatCompletion
+answer:        tea at the dog chased
+finish reason: length
+usage:         5 in, 5 out</pre></div></div>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The result is a <code>ChatCompletion</code> object,</strong> not a dictionary, so fields are attributes: <code>resp.choices[0].message.content</code> instead of <code>["choices"][0]["message"]["content"]</code>. Your editor can autocomplete them.</li>
+    <li><strong>"tea at the dog chased", finish reason "length":</strong> <code>max_tokens=5</code> cut the answer at 5 tokens, and <code>usage</code> confirms 5 out.</li>
+    <li><strong>A few lines replace the manual request.</strong> The HTTP sent is the same as in section 4; the SDK just writes it for you.</li>
+  </ul>
+  <p>Against a real provider, only the address and the key change. This version is not run here, because it needs an account and costs money:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">real_provider.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+
+client = OpenAI()                                    <span class="tk-c"># no arguments: reads the OPENAI_API_KEY environment variable</span>
+resp = client.chat.completions.create(
+    model=<span class="tk-s">"gpt-4o-mini"</span>,                             <span class="tk-c"># use a current model name from the provider's model list</span>
+    messages=[{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"Explain an API in one sentence."</span>}],
+    max_tokens=<span class="tk-n">60</span>,
+)
+<span class="tk-f">print</span>(resp.choices[<span class="tk-n">0</span>].message.content)
+<span class="tk-f">print</span>(resp.usage)</code></pre></div>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">The request fields you will set most</div>
+    <p><code>model</code> (which model; names change as providers release new ones), <code>messages</code> (the conversation as a list of role and content pairs, lesson 1.3), <code>max_tokens</code> (output limit; newer OpenAI models call it <code>max_completion_tokens</code>), <code>temperature</code> and <code>top_p</code> (lesson 2.8), <code>stop</code> (stop sequences, lesson 2.5) and <code>seed</code>. Everything else has defaults.</p></div></div>
+</section>
+
+<section class="sec" id="errors">
+  <h2><span class="n">6</span>When the call fails</h2>
+  <p>Calls fail for a handful of reasons, and the status code says which. The script below triggers each one on purpose. Retries are switched off (<code>max_retries=0</code>) so every error is visible.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">errors.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> openai
+<span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+
+<span class="tk-k">import</span> server
+
+server.start()
+URL = <span class="tk-s">"http://127.0.0.1:8000/v1"</span>
+good = OpenAI(base_url=URL, api_key=<span class="tk-s">"sk-local-test"</span>, max_retries=<span class="tk-n">0</span>)   <span class="tk-c"># retries off, to see every error</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">ask</span>(client, **kw):
+    args = {<span class="tk-s">"model"</span>: <span class="tk-s">"tiny-1"</span>, <span class="tk-s">"messages"</span>: [{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"the dog"</span>}], <span class="tk-s">"max_tokens"</span>: <span class="tk-n">5</span>, <span class="tk-s">"temperature"</span>: <span class="tk-n">0</span>, **kw}
+    <span class="tk-k">try</span>:
+        r = client.chat.completions.create(**args)
+        <span class="tk-k">return</span> <span class="tk-s">f"</span><span class="tk-s">200 OK  -&gt; </span>{r.choices[<span class="tk-n">0</span>].message.content!r}<span class="tk-s">"</span>
+    <span class="tk-k">except</span> openai.APIStatusError <span class="tk-k">as</span> e:               <span class="tk-c"># the server answered, with an error status</span>
+        <span class="tk-k">return</span> <span class="tk-s">f"</span>{e.status_code}<span class="tk-s"> </span>{type(e).__name__}<span class="tk-s">: </span>{e.body[<span class="tk-s">'message'</span>] <span class="tk-k">if</span> <span class="tk-f">isinstance</span>(e.body, dict) <span class="tk-k">else</span> e.body}<span class="tk-s">"</span>
+    <span class="tk-k">except</span> openai.APIConnectionError <span class="tk-k">as</span> e:           <span class="tk-c"># no answer at all: wrong address, network down</span>
+        <span class="tk-k">return</span> <span class="tk-s">f"</span><span class="tk-s">no response, </span>{type(e).__name__}<span class="tk-s">"</span>
+
+
+<span class="tk-f">print</span>(<span class="tk-s">"wrong key:     "</span>, ask(OpenAI(base_url=URL, api_key=<span class="tk-s">"sk-wrong"</span>, max_retries=<span class="tk-n">0</span>)))
+<span class="tk-f">print</span>(<span class="tk-s">"wrong model:   "</span>, ask(good, model=<span class="tk-s">"tiny-2"</span>))
+<span class="tk-f">print</span>(<span class="tk-s">"too long:      "</span>, ask(good, max_tokens=<span class="tk-n">500</span>))
+<span class="tk-f">print</span>(<span class="tk-s">"wrong address: "</span>, ask(OpenAI(base_url=<span class="tk-s">"http://127.0.0.1:8001/v1"</span>, api_key=<span class="tk-s">"x"</span>, max_retries=<span class="tk-n">0</span>, timeout=<span class="tk-n">3</span>)))
+<span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">6</span>):
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">request </span>{i + <span class="tk-n">1</span>}<span class="tk-s">:     </span><span class="tk-s">"</span>, ask(good))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>wrong key:      401 AuthenticationError: Invalid API key
+wrong model:    404 NotFoundError: Model 'tiny-2' does not exist
+too long:       400 BadRequestError: 5 prompt tokens + max_tokens 500 exceeds the context window of 200
+wrong address:  no response, APIConnectionError
+request 1:      200 OK  -&gt; 'chased the dog chased the'
+request 2:      200 OK  -&gt; 'chased the dog chased the'
+request 3:      200 OK  -&gt; 'chased the dog chased the'
+request 4:      429 RateLimitError: Rate limit reached, try again later
+request 5:      429 RateLimitError: Rate limit reached, try again later
+request 6:      429 RateLimitError: Rate limit reached, try again later</pre></div></div>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>401: wrong key.</strong> The server could not identify you. Retrying will never help; fix the key.</li>
+    <li><strong>404: wrong model name</strong> (or wrong address path). Typos in the model name are the classic cause, as are models the provider has retired.</li>
+    <li><strong>400: the request itself is wrong.</strong> Here 5 prompt tokens plus <code>max_tokens=500</code> exceed the 200-token window (lesson 2.9). Invalid JSON or unknown parameters also give 400. The message says what to fix.</li>
+    <li><strong>No response at all:</strong> nothing listens on port 8001, so there is no status code, and the SDK raises <code>APIConnectionError</code> instead. The same happens when the network is down or a company proxy blocks the address.</li>
+    <li><strong>429: rate limit.</strong> Three calls succeed, then the limit of 5 requests per 10 seconds is reached. The two rejected requests above (wrong model, too long) passed the key check and counted too. The response carries a <code>Retry-After</code> header saying how many seconds to wait.</li>
+  </ul>
+  <div class="tbl"><table>
+    <thead><tr><th>Status</th><th>Meaning</th><th>Whose problem</th><th>Retry?</th></tr></thead>
+    <tbody>
+    <tr><td>200</td><td>Success</td><td>-</td><td>-</td></tr>
+    <tr><td>400</td><td>Bad request: invalid JSON, parameters or length</td><td>Yours</td><td>No, fix the request</td></tr>
+    <tr><td>401 / 403</td><td>Not authenticated / not allowed</td><td>Yours</td><td>No, fix the key or permissions</td></tr>
+    <tr><td>404</td><td>Unknown endpoint or model</td><td>Yours</td><td>No</td></tr>
+    <tr><td>429</td><td>Too many requests or tokens per minute, or quota used up</td><td>Temporary (or billing)</td><td>Yes, after waiting</td></tr>
+    <tr><td>500 / 502 / 503</td><td>Server error or overloaded</td><td>The provider's</td><td>Yes, after waiting</td></tr>
+    <tr><td>no response</td><td>Network, address, proxy or timeout</td><td>Either</td><td>Sometimes</td></tr>
+    </tbody></table></div>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">The SDK already retries</div>
+    <p>By default the OpenAI SDK retries 429, 5xx and connection errors twice, waiting longer each time and honouring <code>Retry-After</code>. That is good for occasional failures, but it also means a call can quietly take much longer than one request. A later lesson in this stage builds retries, timeouts and backoff properly.</p></div></div>
+</section>
+
+<section class="sec" id="keys">
+  <h2><span class="n">7</span>API keys: what they are and where they live</h2>
+  <p>An <strong>API key</strong> is a long secret string that identifies your account. The server reads it from the <code>Authorization</code> header (the word <code>Bearer</code> followed by the key) and bills every token to that account. Anyone who has your key can spend your money and read whatever your account can access, so keys must never appear in code, notebooks, screenshots or git repositories. Leaked keys on public GitHub are found and abused by automated scanners within minutes.</p>
+  <p>Keep the key in an <strong>environment variable</strong>: a named value that the operating system gives to every program started from that terminal. In PowerShell:</p>
+  <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">PowerShell</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-c"># for this terminal session only</span>
+$env:OPENAI_API_KEY = "sk-..."
+
+<span class="tk-c"># saved for every new terminal (close and reopen it afterwards)</span>
+setx OPENAI_API_KEY "sk-..."</code></pre></div>
+  <p>Or keep it in a file named <code>.env</code> in the project folder, load it with the <code>python-dotenv</code> package (<code>from dotenv import load_dotenv; load_dotenv()</code>), and add <code>.env</code> to <code>.gitignore</code> so git never commits it. The code then only knows the variable's <em>name</em>:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">keys.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> os
+
+
+<span class="tk-k">def</span> <span class="tk-f">get_key</span>(name):
+    key = os.environ.get(name)                       <span class="tk-c"># read from the environment, never from the code</span>
+    <span class="tk-k">if</span> <span class="tk-k">not</span> key:
+        <span class="tk-k">raise</span> SystemExit(<span class="tk-s">f"</span>{name}<span class="tk-s"> is not set. Set it in your terminal or .env file, not in this script.</span><span class="tk-s">"</span>)
+    <span class="tk-k">return</span> key
+
+
+os.environ[<span class="tk-s">"TINY_API_KEY"</span>] = <span class="tk-s">"sk-local-test"</span>         <span class="tk-c"># only for this demo; normally set outside Python</span>
+key = get_key(<span class="tk-s">"TINY_API_KEY"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"key found, starts with"</span>, key[:<span class="tk-n">6</span>], <span class="tk-s">"and is"</span>, <span class="tk-f">len</span>(key), <span class="tk-s">"characters"</span>)   <span class="tk-c"># never print the whole key</span>
+
+os.environ.pop(<span class="tk-s">"TINY_API_KEY"</span>)
+<span class="tk-k">try</span>:
+    get_key(<span class="tk-s">"TINY_API_KEY"</span>)
+<span class="tk-k">except</span> SystemExit <span class="tk-k">as</span> e:
+    <span class="tk-f">print</span>(<span class="tk-s">"missing:"</span>, e)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>key found, starts with sk-loc and is 13 characters
+missing: TINY_API_KEY is not set. Set it in your terminal or .env file, not in this script.</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 198" role="img" aria-label="Diagram: API key goes from terminal or .env to the environment, to the SDK, to the Authorization header, never into the code">
+      <defs><marker id="a31d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="30" width="176" height="46" rx="9" class="box o"/><text x="88.0" y="49.5" class="mid w">terminal or .env file</text><text x="88.0" y="64.5" class="mid w">TINY_API_KEY=sk-…</text>
+      <path d="M178 53 L 196 53" class="arr " marker-end="url(#a31d)"/>
+      <rect x="198" y="30" width="120" height="46" rx="9" class="box "/><text x="258.0" y="49.5" class="mid v">environment</text><text x="258.0" y="64.5" class="mid v">of the process</text>
+      <path d="M320 53 L 338 53" class="arr " marker-end="url(#a31d)"/>
+      <rect x="340" y="30" width="146" height="46" rx="9" class="box a"/><text x="413.0" y="49.5" class="mid w">os.environ / SDK</text><text x="413.0" y="64.5" class="mid w">reads it at start</text>
+      <path d="M488 53 L 506 53" class="arr " marker-end="url(#a31d)"/>
+      <rect x="508" y="30" width="132" height="46" rx="9" class="box b"/><text x="574.0" y="49.5" class="mid w">Authorization</text><text x="574.0" y="64.5" class="mid w">header</text>
+      <rect x="190" y="112" width="270" height="46" rx="9" class="box r"/><text x="325.0" y="131.5" class="mid w">your code and your git repository</text><text x="325.0" y="146.5" class="mid w">never contain the key</text>
+      <text x="0" y="186">The key lives outside the code. The code only knows the variable's name.</text>
+    </svg></div>
+    <figcaption>Where an API key should travel. Add .env to .gitignore so the file is never committed; anyone who has the key can spend your money.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The key is read from <code>os.environ</code>,</strong> so the script contains only its name. The script can be shared and committed safely.</li>
+    <li><strong>Only a prefix is printed</strong> ("sk-loc", 13 characters). Logs end up in many places; never log a whole key.</li>
+    <li><strong>A missing key fails early with a clear message,</strong> instead of a confusing 401 later. The OpenAI SDK does the same when <code>OPENAI_API_KEY</code> is not set.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Use a separate key per project, so one can be revoked without breaking the others, and set a monthly spending limit in the provider's console. Keys issued by an employer are for the employer's projects only. In production, keys live in a secrets manager (Azure Key Vault, AWS Secrets Manager and similar), not in files.</p></div></div>
+</section>
+
+<section class="sec" id="cost">
+  <h2><span class="n">8</span>What a call costs</h2>
+  <p>Providers bill per token, with separate prices for input and output tokens (lesson 2.5 explained why output costs more). The <code>usage</code> field of every response gives the exact counts, so cost is simple arithmetic:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">cost.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+
+<span class="tk-k">import</span> server
+
+server.start()
+client = OpenAI(base_url=<span class="tk-s">"http://127.0.0.1:8000/v1"</span>, api_key=<span class="tk-s">"sk-local-test"</span>, max_retries=<span class="tk-n">0</span>)
+
+PRICE_IN, PRICE_OUT = <span class="tk-n">2.50</span>, <span class="tk-n">10.00</span>                    <span class="tk-c"># illustrative dollars per million tokens</span>
+
+question = <span class="tk-s">"Summarise our backup policy for a customer: how long are backups kept and where"</span>
+r = client.chat.completions.create(model=<span class="tk-s">"tiny-1"</span>, max_tokens=<span class="tk-n">40</span>, temperature=<span class="tk-n">0</span>,
+                                   messages=[{<span class="tk-s">"role"</span>: <span class="tk-s">"system"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"You are a support assistant. "</span> * <span class="tk-n">20</span>},
+                                             {<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: question}])
+u = r.usage
+cost = u.prompt_tokens * PRICE_IN / <span class="tk-n">1e6</span> + u.completion_tokens * PRICE_OUT / <span class="tk-n">1e6</span>
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{u.prompt_tokens}<span class="tk-s"> input + </span>{u.completion_tokens}<span class="tk-s"> output tokens = $</span>{cost:<span class="tk-s">.6f</span>}<span class="tk-s"> for this call</span><span class="tk-s">"</span>)
+
+calls_per_day = <span class="tk-n">2_000</span>
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">at </span>{calls_per_day:<span class="tk-s">,</span>}<span class="tk-s"> calls a day: $</span>{cost * calls_per_day * <span class="tk-n">30</span>:<span class="tk-s">.2f</span>}<span class="tk-s"> a month</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">share of the cost from input tokens: </span>{u.prompt_tokens * PRICE_IN / <span class="tk-n">1e6</span> / cost:<span class="tk-s">.0%</span>}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>120 input + 40 output tokens = $0.000700 for this call
+at 2,000 calls a day: $42.00 a month
+share of the cost from input tokens: 43%</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 134" role="img" aria-label="Two stacked bars: input and output share of tokens, and of cost">
+      <text x="0" y="14" class="h">One call: 120 input tokens and 40 output tokens</text>
+      <text x="0" y="46" class="v">tokens</text>
+      <rect x="80" y="32" width="405.0" height="24" rx="4" class="box a"/><text x="282.5" y="48" class="w" style="text-anchor:middle;font-size:11px">input 120</text>
+      <rect x="485.0" y="32" width="135.0" height="24" rx="4" class="box o"/><text x="552.5" y="48" class="w" style="text-anchor:middle;font-size:11px">output 40</text>
+      <text x="0" y="86" class="v">cost</text>
+      <rect x="80" y="72" width="231.4" height="24" rx="4" class="box a"/><text x="195.7" y="88" class="w" style="text-anchor:middle;font-size:11px">input 43%</text>
+      <rect x="311.4" y="72" width="308.6" height="24" rx="4" class="box o"/><text x="465.7" y="88" class="w" style="text-anchor:middle;font-size:11px">output 57%</text>
+      <text x="0" y="122">Output is a quarter of the tokens but more than half of the cost: each costs 4 times as much.</text>
+    </svg></div>
+    <figcaption>From cost.py, with illustrative prices of $2.50 per million input tokens and $10 per million output tokens. Real prices differ by model and change often; the ratio is typical.</figcaption>
+  </figure>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>One call costs $0.0007</strong> with these illustrative prices. Single calls are cheap; volume is what adds up: at 2,000 calls a day, $42 a month.</li>
+    <li><strong>The answer hit the limit:</strong> 40 output tokens, exactly <code>max_tokens</code>. Without a limit, a model can write far more, and output tokens cost 4 times as much here.</li>
+    <li><strong>The repeated system prompt is most of the input.</strong> 120 input tokens, mostly the long system message, sent again with every call. This is where prompt caching (lesson 1.3) and shorter prompts save money.</li>
+  </ul>
+  <p>Record <code>usage</code> for every call in your logs from day one. It is the only reliable way to know what a feature costs and to catch a bug that suddenly sends ten times more text.</p>
+</section>
+
+<section class="sec" id="stateless">
+  <h2><span class="n">9</span>Each call starts from nothing</h2>
+  <p>Lesson 1.3 said the model is stateless: it remembers nothing between calls, and "chat memory" is the application resending the conversation. Here is that in code:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">stateless.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+
+<span class="tk-k">import</span> server
+
+server.start()
+client = OpenAI(base_url=<span class="tk-s">"http://127.0.0.1:8000/v1"</span>, api_key=<span class="tk-s">"sk-local-test"</span>, max_retries=<span class="tk-n">0</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">chat</span>(messages):
+    r = client.chat.completions.create(model=<span class="tk-s">"tiny-1"</span>, messages=messages, max_tokens=<span class="tk-n">8</span>, temperature=<span class="tk-n">0</span>)
+    <span class="tk-k">return</span> r.choices[<span class="tk-n">0</span>].message.content, r.usage.prompt_tokens
+
+
+history = [{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"the cat"</span>}]
+answer, used = chat(history)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">turn 1: </span>{answer!r:<span class="tk-s">24s</span>}<span class="tk-s"> prompt tokens </span>{used}<span class="tk-s">"</span>)
+
+history.append({<span class="tk-s">"role"</span>: <span class="tk-s">"assistant"</span>, <span class="tk-s">"content"</span>: answer})   <span class="tk-c"># the app keeps the conversation...</span>
+history.append({<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"and the dog"</span>})
+answer, used = chat(history)                                 <span class="tk-c"># ...and sends all of it every time</span>
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">turn 2: </span>{answer!r:<span class="tk-s">24s</span>}<span class="tk-s"> prompt tokens </span>{used}<span class="tk-s">"</span>)
+
+answer, used = chat([{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"and the dog"</span>}])   <span class="tk-c"># only the new message</span>
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">turn 2 without history: </span>{answer!r}<span class="tk-s"> prompt tokens </span>{used}<span class="tk-s">  (the server never saw turn 1)</span><span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>turn 1: 'is very lazy'           prompt tokens 5
+turn 2: 'chased the dog chased the dog chased the' prompt tokens 17
+turn 2 without history: 'chased the dog chased the dog chased the' prompt tokens 6  (the server never saw turn 1)</pre></div></div>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Turn 2 sends 17 prompt tokens, against 5 for turn 1:</strong> the first question, the first answer and the new message all go again. Every turn of a chat costs more than the last.</li>
+    <li><strong>Without the history, the server only sees "and the dog"</strong> (6 tokens). Nothing of turn 1 exists for it anymore.</li>
+    <li>This tiny model only looks at the last message, so its answers are the same either way. A real model would use the earlier turns, which is exactly why you must send them.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Name the three parts of an HTTP request and what each contains in a chat API call.</span><span class="chev"></span></summary>
+    <div class="ans"><p>The method and URL (POST to the chat completions endpoint), the headers (Content-Type: application/json and Authorization: Bearer with the key), and the body (JSON with model, messages and settings such as max_tokens).</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Your script gets a 401 error. A colleague suggests retrying three times. Good idea?</span><span class="chev"></span></summary>
+    <div class="ans"><p>No. 401 means the key is missing, wrong or revoked, and that does not change between attempts. Check that the environment variable is set in the terminal that runs the script and that the key is valid. Retries are for 429, 5xx and connection errors.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Where in the response is the answer text, and which two other fields should your code always read?</span><span class="chev"></span></summary>
+    <div class="ans"><p>choices[0].message.content. Also finish_reason (to detect cut-off answers, "length") and usage (input and output tokens, for cost tracking).</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Why can the same SDK code talk to OpenAI, a local Ollama server and this lesson's server?</span><span class="chev"></span></summary>
+    <div class="ans"><p>They all accept the same request and response format on the same endpoint path. The SDK only needs a different base_url and key; the HTTP it sends is identical.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q5</span><span class="q">You find an API key in a notebook committed to a public repository last week. What do you do?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Revoke the key in the provider's console immediately and create a new one; deleting the file is not enough, because it stays in git history and may already have been copied. Check the usage page for unexpected spending, move the new key to an environment variable or .env file listed in .gitignore.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q6</span><span class="q">Interview question: "How would you estimate the monthly cost of an LLM feature before launch?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Measure input and output tokens per call on realistic examples (from usage), multiply by the model's prices, then by expected calls per day and 30. Include the system prompt, history and retrieved context in the input, add retries, and set max_tokens to bound the output. Then log usage in production to compare.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>An LLM API call is one HTTP POST with a JSON body, answered by one JSON response. Everything else is details you now know by name.</p>
+  <ul>
+    <li>A request has a method and URL, headers (content type, Authorization with the key) and a JSON body (model, messages, settings).</li>
+    <li>A response has a status code and a JSON body: the answer in choices[0].message.content, plus finish_reason and usage.</li>
+    <li>The SDK builds the same request; base_url decides which server receives it.</li>
+    <li>Status codes say who must act: 400, 401, 404 are yours to fix; 429 and 5xx are worth retrying after a wait.</li>
+    <li>Keys live in environment variables or a git-ignored .env file, never in code.</li>
+    <li>Cost = input tokens × input price + output tokens × output price, read from usage on every call.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>prompting and context construction</strong>. What to put in the messages, in what order, and how to test whether a prompt is better.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>
