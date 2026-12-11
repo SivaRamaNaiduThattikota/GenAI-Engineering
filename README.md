@@ -31,6 +31,7 @@ Live site: https://sivaramanaiduthattikota.github.io/GenAI-Engineering/
 - 3.7 Model selection
 - 3.8 Local models
 - 3.9 Milestone: a reliable assistant
+- 4.1 Document processing
 
 ## Running locally
 

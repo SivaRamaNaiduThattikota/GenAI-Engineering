@@ -59,7 +59,7 @@ long_answer = <span class="tk-f">dict</span>(model=<span class="tk-s">"tiny-1"</
         <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">timeout </span>{limit}<span class="tk-s">s: answered in </span>{time.perf_counter() - t0:<span class="tk-s">.2f</span>}<span class="tk-s">s, </span>{r.usage.completion_tokens}<span class="tk-s"> tokens</span><span class="tk-s">"</span>)
     <span class="tk-k">except</span> openai.APITimeoutError:
         <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">timeout </span>{limit}<span class="tk-s">s: gave up after </span>{time.perf_counter() - t0:<span class="tk-s">.2f</span>}<span class="tk-s">s (APITimeoutError)</span><span class="tk-s">"</span>)</code></pre>
-    <div class="out"><span class="ol">Output · real run</span><pre>timeout 5.0s: answered in 2.70s, 80 tokens
+    <div class="out"><span class="ol">Output · real run</span><pre>timeout 5.0s: answered in 2.71s, 80 tokens
 timeout 1.0s: gave up after 1.01s (APITimeoutError)</pre></div></div>
   <h3>How the code works</h3>
   <ul>
@@ -81,7 +81,7 @@ timeout 1.0s: gave up after 1.01s (APITimeoutError)</pre></div></div>
   <h2><span class="n">3</span>Retrying with backoff and jitter</h2>
   <p>A good retry waits before trying again, waits longer each time, and waits a <em>random</em> amount. Waiting gives the service time to recover; growing waits avoid hammering it; randomness matters because failures are shared: if a provider hiccups, thousands of clients fail in the same second, and if they all retry exactly 1 second later they cause a second spike. The server below fails half of all requests with 503.</p>
     <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">backoff.py</span><button class="copy">Copy</button></div>
-<pre><code><span class="tk-k">import</span> random
+<details class="fold"><summary><span class="fc">Show the code · 45 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> random
 <span class="tk-k">import</span> time
 
 <span class="tk-k">import</span> openai
@@ -125,9 +125,9 @@ request = <span class="tk-f">dict</span>(model=<span class="tk-s">"tiny-1"</span
             used.append(n)
         <span class="tk-k">except</span> openai.APIStatusError:
             <span class="tk-k">pass</span>
-    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{label:<span class="tk-s">17s</span>}<span class="tk-s">: </span>{ok}<span class="tk-s">/40 succeeded, </span>{<span class="tk-f">sum</span>(used) + (<span class="tk-n">40</span> - ok) * attempts}<span class="tk-s"> requests sent, </span>{time.perf_counter() - t0:<span class="tk-s">.1f</span>}<span class="tk-s">s</span><span class="tk-s">"</span>)</code></pre>
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{label:<span class="tk-s">17s</span>}<span class="tk-s">: </span>{ok}<span class="tk-s">/40 succeeded, </span>{<span class="tk-f">sum</span>(used) + (<span class="tk-n">40</span> - ok) * attempts}<span class="tk-s"> requests sent, </span>{time.perf_counter() - t0:<span class="tk-s">.1f</span>}<span class="tk-s">s</span><span class="tk-s">"</span>)</code></pre></details>
     <div class="out"><span class="ol">Output · real run</span><pre>upper limit of the wait before each retry: [0.1, 0.2, 0.4, 0.8, 1.6] seconds
-no retries       : 14/40 succeeded, 40 requests sent, 2.8s
+no retries       : 14/40 succeeded, 40 requests sent, 2.9s
 up to 5 attempts : 40/40 succeeded, 58 requests sent, 8.4s</pre></div></div>
     <figure class="fig">
     <div class="sv"><svg viewBox="0 0 640 208" role="img" aria-label="Bars of maximum wait doubling from 0.1 to 1.6 seconds with a random actual wait inside each">
@@ -171,7 +171,7 @@ up to 5 attempts : 40/40 succeeded, 58 requests sent, 8.4s</pre></div></div>
       <text x="0" y="14" class="h">40 calls to a server that fails half of all requests</text>
       <text x="0" y="50" class="v">no retries</text>
       <rect x="140" y="34" width="133.0" height="20" rx="4" class="box g"/><text x="279.0" y="49" style="font-size:11px">14/40 succeeded</text>
-      <rect x="140" y="58" width="152.0" height="16" rx="4" class="box o"/><text x="298.0" y="71" style="font-size:11px">40 requests, 2.8s</text>
+      <rect x="140" y="58" width="152.0" height="16" rx="4" class="box o"/><text x="298.0" y="71" style="font-size:11px">40 requests, 2.9s</text>
       <text x="0" y="106" class="v">up to 5 attempts</text>
       <rect x="140" y="90" width="380.0" height="20" rx="4" class="box g"/><text x="526.0" y="105" style="font-size:11px">40/40 succeeded</text>
       <rect x="140" y="114" width="220.4" height="16" rx="4" class="box o"/><text x="366.4" y="127" style="font-size:11px">58 requests, 8.4s</text>
@@ -220,7 +220,7 @@ backup = OpenAI(base_url=<span class="tk-s">"http://127.0.0.1:8000/v1"</span>, a
 
 who, text, seconds = answer([{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"the cat"</span>}])
 <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">answered by </span>{who}<span class="tk-s"> in </span>{seconds:<span class="tk-s">.2f</span>}<span class="tk-s">s: </span>{text!r}<span class="tk-s">"</span>)</code></pre>
-    <div class="out"><span class="ol">Output · real run</span><pre>primary failed after 7.4s, SDK retries included: APITimeoutError
+    <div class="out"><span class="ol">Output · real run</span><pre>primary failed after 7.5s, SDK retries included: APITimeoutError
 answered by backup in 0.19s: 'is very lazy'</pre></div></div>
   <h3>How the code works</h3>
   <ul>

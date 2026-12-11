@@ -143,6 +143,13 @@ seed 8: ['car', 'station', 'car', 'floor', 'mouse', 'car']</pre></div></div>
     </svg></div>
     <figcaption>The next-word probabilities after "the" from temperature.py, at three temperatures. Low T sharpens the distribution towards "dog"; high T flattens it, giving rare words more chances (entropy rises from 2.53 to 3.59 bits).</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>logits_after(word)</code></strong>: the model's raw scores for the next word; the other scripts import it.</li>
+    <li><strong><code>softmax(z, T)</code></strong>: divides by the temperature before the usual softmax.</li>
+    <li><strong><code>entropy(p)</code></strong>: <code>-(p * np.log2(p)).sum()</code> over non-zero probabilities, in bits.</li>
+    <li><strong>The seed loop</strong>: draws six words with <code>rng.choice</code> from new generators seeded 7, 7 and 8.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>The ranking never changes, only the gaps.</strong> "dog" is first at every temperature. At T = 0.5 it gets 0.32, at 1.5 only 0.15.</li>
@@ -293,6 +300,13 @@ after "i":  top token drink 0.67
     </svg></div>
     <figcaption>From truncation.py. After "the" the distribution is flat, and top-p and min-p keep 11 and 13 words while top-k keeps 5. After "i" it is peaked, and top-p and min-p keep only the 2 plausible words while top-k still keeps 5, including near-zero ones.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>top_k(p, k)</code></strong>: the indices of the k largest probabilities (<code>np.argsort(-p)</code> sorts from largest).</li>
+    <li><strong><code>top_p(p, threshold)</code></strong>: sorts, takes the running total with <code>np.cumsum</code>, and <code>np.searchsorted</code> finds where it first reaches the threshold.</li>
+    <li><strong><code>min_p(p, ratio)</code></strong>: every token with probability at least ratio × the top probability.</li>
+    <li><strong><code>show(...)</code></strong>: zeros the removed tokens, renormalises the rest so they sum to 1, and prints the survivors.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>Flat distribution ("the"):</strong> top-k 5 keeps only 5 of the many reasonable nouns; top-p 0.9 keeps 11 and min-p 0.1 keeps 13. The adaptive methods preserve real variety.</li>
@@ -345,6 +359,12 @@ after "i":  top token drink 0.67
 'the dog'  no penalty:     the dog chased the dog chased the dog chased the dog chased the dog
 'the dog'  presence 2.0:   the dog chased the dog slept on the cat is very lazy
 'the dog'  frequency 1.0:  the dog chased the dog slept on the cat is very lazy</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>counts</code></strong>: a <code>Counter</code> of how often each word has been generated so far.</li>
+    <li><strong><code>z[i] -= frequency * c + presence</code></strong>: lowers each used word's logit: by the frequency penalty times its count, plus the presence penalty once.</li>
+    <li><strong><code>np.argmax(z)</code></strong>: greedy choice on the penalised logits.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>Without a penalty both prompts loop</strong> until the 12-token limit.</li>
@@ -357,7 +377,7 @@ after "i":  top token drink 0.67
   <h2><span class="n">5</span>Beam search: the most likely whole sequence</h2>
   <p>Greedy picks the best <em>next</em> token, which is not the same as the best <em>sequence</em>. <strong>Beam search</strong> keeps the <span class="im">w</span> best partial sequences (the "beam") at every step, expands each by its best next tokens, and keeps the <span class="im">w</span> best by total log-probability. Because multiplying many probabilities favours short sequences, a <strong>length normalisation</strong> divides the score by the length.</p>
     <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">beam.py</span><button class="copy">Copy</button></div>
-<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+<details class="fold"><summary><span class="fc">Show the code · 43 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
 
 <span class="tk-k">from</span> temperature <span class="tk-k">import</span> logits_after, softmax
 <span class="tk-k">from</span> tiny_model <span class="tk-k">import</span> END, ix, vocab
@@ -399,7 +419,7 @@ after "i":  top token drink 0.67
 <span class="tk-k">for</span> prompt <span class="tk-k">in</span> (<span class="tk-s">"i drink"</span>, <span class="tk-s">"she"</span>, <span class="tk-s">"on"</span>):
     <span class="tk-k">for</span> label, (w, lp, done) <span class="tk-k">in</span> [(<span class="tk-s">"greedy"</span>, greedy(prompt)), (<span class="tk-s">"beam 3"</span>, beam_search(prompt)),
                                  (<span class="tk-s">"beam 3, length-normalised"</span>, beam_search(prompt, alpha=<span class="tk-n">1.0</span>))]:
-        <span class="tk-f">print</span>(<span class="tk-s">f"</span>{label:<span class="tk-s">26s</span>}<span class="tk-s"> </span>{<span class="tk-s">' '</span>.join(w)!r:<span class="tk-s">38s</span>}<span class="tk-s"> log-prob </span>{lp:<span class="tk-s">6.2f</span>}<span class="tk-s">  </span>{<span class="tk-s">'finished'</span> <span class="tk-k">if</span> done <span class="tk-k">else</span> <span class="tk-s">'cut at 8 tokens'</span>}<span class="tk-s">"</span>)</code></pre>
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span>{label:<span class="tk-s">26s</span>}<span class="tk-s"> </span>{<span class="tk-s">' '</span>.join(w)!r:<span class="tk-s">38s</span>}<span class="tk-s"> log-prob </span>{lp:<span class="tk-s">6.2f</span>}<span class="tk-s">  </span>{<span class="tk-s">'finished'</span> <span class="tk-k">if</span> done <span class="tk-k">else</span> <span class="tk-s">'cut at 8 tokens'</span>}<span class="tk-s">"</span>)</code></pre></details>
     <div class="out"><span class="ol">Output · real run</span><pre>greedy                     'i drink tea at the dog chased the dog chased' log-prob  -9.48  cut at 8 tokens
 beam 3                     'i drink coffee every morning'         log-prob  -2.08  finished
 beam 3, length-normalised  'i drink coffee every morning'         log-prob  -2.08  finished
@@ -437,6 +457,13 @@ beam 3, length-normalised  'on the bus needs more fuel'           log-prob  -3.4
     </svg></div>
     <figcaption>Greedy picks "dog" after "the" (the single best word, 0.20) and gets stuck. Beam search keeps 3 partial answers alive at each step and finds that "bus", a slightly less likely word, leads to a short complete sentence.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>logp_next(word)</code></strong>: log-probabilities of the next word; adding logs multiplies probabilities.</li>
+    <li><strong><code>greedy(...)</code></strong>: always the single best next word, adding up the log-probabilities.</li>
+    <li><strong><code>beam_search(...)</code></strong>: keeps a list of (words, total log-prob, finished) beams; each step expands every unfinished beam by its <code>width</code> best next words and keeps the <code>width</code> best by score.</li>
+    <li><strong><code>score = lambda c: c[1] / (len(c[0]) ** alpha)</code></strong>: with <code>alpha=1</code> the total is divided by the length (length normalisation); with 0 it is the plain total.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>Greedy gets stuck where beam search does not.</strong> From "i drink" greedy loops (log-probability −9.48, cut at 8 tokens), while beam search finds "i drink coffee every morning" at −2.08, about 1,600 times more likely as a whole.</li>
@@ -452,7 +479,7 @@ beam 3, length-normalised  'on the bus needs more fuel'           log-prob  -3.4
   <h2><span class="n">6</span>Constrained decoding: guaranteeing a format</h2>
   <p>Applications often need output in an exact format: JSON with certain fields, one label out of five, a valid date. Asking nicely in the prompt usually works and sometimes does not. <strong>Constrained decoding</strong> makes it certain: at each step, a grammar (or JSON schema) lists which tokens may come next, and every other token's logit is set to −∞ before sampling. Where the format allows only one token (a brace, a field name), nothing is sampled at all.</p>
     <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">constrained.py</span><button class="copy">Copy</button></div>
-<pre><code><span class="tk-k">import</span> json
+<details class="fold"><summary><span class="fc">Show the code · 43 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> json
 
 <span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
 
@@ -494,7 +521,7 @@ p = softmax(logits_after(<span class="tk-s">"drink"</span>))
 allowed = SCHEMA[<span class="tk-s">"drink"</span>]
 <span class="tk-f">print</span>(<span class="tk-s">"P(next) after 'drink':"</span>, {w: <span class="tk-f">round</span>(<span class="tk-f">float</span>(p[ix[w]]), <span class="tk-n">3</span>) <span class="tk-k">for</span> w <span class="tk-k">in</span> allowed})
 q = p[[ix[w] <span class="tk-k">for</span> w <span class="tk-k">in</span> allowed]] / p[[ix[w] <span class="tk-k">for</span> w <span class="tk-k">in</span> allowed]].sum()
-<span class="tk-f">print</span>(<span class="tk-s">"after the mask:      "</span>, {w: <span class="tk-f">round</span>(<span class="tk-f">float</span>(v), <span class="tk-n">3</span>) <span class="tk-k">for</span> w, v <span class="tk-k">in</span> <span class="tk-f">zip</span>(allowed, q)})</code></pre>
+<span class="tk-f">print</span>(<span class="tk-s">"after the mask:      "</span>, {w: <span class="tk-f">round</span>(<span class="tk-f">float</span>(v), <span class="tk-n">3</span>) <span class="tk-k">for</span> w, v <span class="tk-k">in</span> <span class="tk-f">zip</span>(allowed, q)})</code></pre></details>
     <div class="out"><span class="ol">Output · real run</span><pre>unconstrained: {"pet": "dog", "drink": "coffee"}  {"pet": "ball", "drink": "coffee"}   match the schema: 75 of 200
 constrained  : {"pet": "cat", "drink": "tea"}  {"pet": "cat", "drink": "coffee"}   match the schema: 200 of 200
 P(next) after 'drink': {'tea': 0.499, 'coffee': 0.499, 'milk': 0.0, 'water': 0.0}
@@ -537,6 +564,12 @@ after the mask:       {'tea': 0.5, 'coffee': 0.5, 'milk': 0.0, 'water': 0.0}</pr
     </svg></div>
     <figcaption>Constrained decoding for the "pet" field in constrained.py. Without the mask, 125 of 200 outputs broke the schema ("ball", "station"); with it, 200 of 200 matched.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>pick(context, allowed)</code></strong>: builds a mask of −∞ everywhere except the allowed words, adds it to the logits and samples: disallowed words get probability 0.</li>
+    <li><strong><code>SCHEMA</code> and <code>fill(...)</code></strong>: the allowed values per field; <code>fill</code> writes the braces and field names itself and lets the model choose only the values.</li>
+    <li><strong>The check</strong>: <code>json.loads(o)[f] in opts</code> confirms every value is one the schema allows, for 200 outputs per mode.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>Unconstrained, 75 of 200 outputs match the schema.</strong> The JSON is well formed (the code writes the braces), but the model happily fills "pet" with "ball", "car" or "station", because those are likely after "the".</li>
@@ -608,6 +641,11 @@ after 'my': {'cat': 0.498, 'dog': 0.498, 'car': 0.0}</pre></div></div>
     </svg></div>
     <figcaption>From logprobs.py. Each bar's length is how surprising the word was. "milk" and "water" cost about 0.7 each; "fuel" costs 19.23 and makes that sentence about 10⁸ times less likely.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>sentence_logprob(text)</code></strong>: for each word, the log of the probability the model gave it after the previous word, and their sum.</li>
+    <li><strong>The last lines</strong>: read the probabilities of three labels directly from the distribution after "my".</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>A single surprising token dominates.</strong> The three sentences share their first four words; "fuel" alone costs −19.23 and makes the total −22.82 against −4.28.</li>

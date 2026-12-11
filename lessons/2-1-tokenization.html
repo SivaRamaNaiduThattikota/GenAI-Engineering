@@ -274,6 +274,14 @@ merge 6: 'n' + 'e' (seen 6x)
 ('low', 'e', 'r', '&lt;/w&gt;')
 ('ne', 'w', 'est&lt;/w&gt;')
 ('w', 'i', 'd', 'est&lt;/w&gt;')</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>corpus</code></strong>: a dictionary of words and how often each appears; real tokenizers count billions of words the same way.</li>
+    <li><strong><code>tuple(w) + ("&lt;/w&gt;",)</code></strong>: <code>tuple("low")</code> splits a word into characters, <code>("l", "o", "w")</code>, and the end-of-word marker is added so "low" at the end of a word can be told apart from "low" inside "lower".</li>
+    <li><strong><code>pair_counts(words)</code></strong>: <code>zip(symbols, symbols[1:])</code> pairs every symbol with the next one; each pair is counted as many times as its word appears. <code>Counter</code> is a dictionary that counts.</li>
+    <li><strong><code>merge(words, pair)</code></strong>: walks through each word with an index <code>i</code>; where the chosen pair appears, the two symbols are joined into one and <code>i</code> jumps by 2, otherwise the symbol is copied.</li>
+    <li><strong>The final loop</strong>: six times: find the most common pair with <code>most_common(1)[0]</code>, merge it everywhere, print it. Each merge becomes one new vocabulary entry.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>Merges 1–3</strong> build <code>est&lt;/w&gt;</code>: "es" appears 9 times (6 in newest + 3 in widest), so it wins first. The tokenizer has discovered the suffix "-est" purely from counting.</li>
@@ -478,6 +486,12 @@ token_vector = embedding_table[token_id]   <span class="tk-c"># one row, length 
 {'text': 'Hello, world!', 'whitespace_words': 2, 'unicode_code_points': 13, 'utf8_bytes': 13}
 {'text': 'customer_transaction_reconciliation_status', 'whitespace_words': 1, 'unicode_code_points': 42, 'utf8_bytes': 42}
 {'text': 'నమస్కారం', 'whitespace_words': 1, 'unicode_code_points': 8, 'utf8_bytes': 24}</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>text.split()</code></strong>: splits on spaces: the "words" a person would count.</li>
+    <li><strong><code>len(text)</code></strong>: counts Unicode code points (characters as Python sees them).</li>
+    <li><strong><code>text.encode("utf-8")</code></strong>: turns the text into bytes, the form every tokenizer actually starts from; <code>len</code> of that is the byte count.</li>
+  </ul>
   <p>What each column measures:</p>
   <ul>
     <li><strong>whitespace_words</strong>: pieces separated by spaces. The identifier is "1 word" even though it is 42 characters long.</li>
@@ -501,6 +515,12 @@ new = tiktoken.get_encoding(<span class="tk-s">"o200k_base"</span>)
     ids = new.encode(text)
     pieces = [new.decode([i]) <span class="tk-k">for</span> i <span class="tk-k">in</span> ids]
     <span class="tk-f">print</span>(<span class="tk-f">repr</span>(text), <span class="tk-s">"cl100k:"</span>, <span class="tk-f">len</span>(old.encode(text)), <span class="tk-s">"o200k:"</span>, <span class="tk-f">len</span>(ids), pieces)</code></pre></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>tiktoken.get_encoding(...)</code></strong>: loads a real tokenizer: <code>cl100k_base</code> (GPT-4 era) and <code>o200k_base</code> (GPT-4o era). The first run downloads the vocabulary file.</li>
+    <li><strong><code>new.encode(text)</code></strong>: returns the list of token IDs; <code>len(ids)</code> is the token count you are billed for.</li>
+    <li><strong><code>[new.decode([i]) for i in ids]</code></strong>: turns each ID back into its piece of text, so you can see where the tokenizer cut.</li>
+  </ul>
   <p>The first run downloads the tokenizer files. On a corporate network that inspects HTTPS, the download can fail with a certificate error; installing <code>truststore</code> and calling <code>truststore.inject_into_ssl()</code> before importing tiktoken makes Python use the Windows certificate store. Results from a real run:</p>
   <div class="tbl"><table>
     <thead><tr><th>Text</th><th>cl100k</th><th>o200k</th><th>o200k pieces</th></tr></thead>

@@ -66,7 +66,7 @@
 <section class="sec" id="code">
   <h2><span class="n">2</span>The assistant</h2>
     <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">assistant.py</span><button class="copy">Copy</button></div>
-<pre><code><span class="tk-s">"""Stage 3 milestone: a small support assistant that uses everything from lessons 3.1 to 3.8."""</span>
+<details class="fold"><summary><span class="fc">Show the code · 117 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""Stage 3 milestone: a small support assistant that uses everything from lessons 3.1 to 3.8."""</span>
 <span class="tk-k">import</span> hashlib
 <span class="tk-k">import</span> random
 <span class="tk-k">import</span> time
@@ -182,7 +182,7 @@ TOOL_WORDS = {<span class="tk-s">"order"</span>, <span class="tk-s">"weather"</s
     <span class="tk-k">def</span> <span class="tk-f">save_logs</span>(self, path):
         <span class="tk-k">with</span> <span class="tk-f">open</span>(path, <span class="tk-s">"w"</span>, encoding=<span class="tk-s">"utf-8"</span>) <span class="tk-k">as</span> f:
             <span class="tk-k">for</span> log <span class="tk-k">in</span> self.logs:
-                f.write(log.model_dump_json() + <span class="tk-s">"\n"</span>)             <span class="tk-c"># one JSON object per line ("JSON Lines")</span></code></pre></div>
+                f.write(log.model_dump_json() + <span class="tk-s">"\n"</span>)             <span class="tk-c"># one JSON object per line ("JSON Lines")</span></code></pre></details></div>
   <h3>How the code works</h3>
   <ul>
     <li><strong><code>SYSTEM</code> and <code>PROMPT_VERSION</code></strong>: the fixed system message and its fingerprint (lesson 3.2). The fingerprint goes into every log record.</li>
@@ -233,7 +233,7 @@ user:      Where is my order number 12X45?
 assistant: According to the tool: error: invalid arguments: String should match pattern '^\d{5}$'
 
 7 logged calls, 4 needed retries, total cost $0.001878, prompt version 0acca14b
-first log line: {"model":"tiny-1","prompt_version":"0acca14b","attempts":2,"seconds":0.161,"prompt_tokens":33,"completion_tokens":12,"cost_usd":0.0002025,"finish_reason":"tool_calls"}</pre></div></div>
+first log line: {"model":"tiny-1","prompt_version":"0acca14b","attempts":2,"seconds":0.141,"prompt_tokens":33,"completion_tokens":12,"cost_usd":0.0002025,"finish_reason":"tool_calls"}</pre></div></div>
     <figure class="fig">
     <div class="sv"><svg viewBox="0 0 640 224" role="img" aria-label="Table of logged calls with attempts, seconds, tokens, cost and finish reason">
       <text x="0" y="14" class="h">calls.jsonl from this run</text>
@@ -246,7 +246,7 @@ first log line: {"model":"tiny-1","prompt_version":"0acca14b","attempts":2,"seco
       <text x="370" y="38" class="v" style="font-size:11.5px">finish</text>
       <text x="0" y="58" class="tk " style="text-anchor:start;font-size:11px">1</text>
       <text x="40" y="58" class="tk v" style="text-anchor:start;font-size:11px">2</text>
-      <text x="110" y="58" class="tk " style="text-anchor:start;font-size:11px">0.16</text>
+      <text x="110" y="58" class="tk " style="text-anchor:start;font-size:11px">0.14</text>
       <text x="180" y="58" class="tk " style="text-anchor:start;font-size:11px">33</text>
       <text x="230" y="58" class="tk " style="text-anchor:start;font-size:11px">12</text>
       <text x="280" y="58" class="tk " style="text-anchor:start;font-size:11px">0.000202</text>
@@ -260,14 +260,14 @@ first log line: {"model":"tiny-1","prompt_version":"0acca14b","attempts":2,"seco
       <text x="370" y="80" class="tk " style="text-anchor:start;font-size:11px">stop</text>
       <text x="0" y="102" class="tk " style="text-anchor:start;font-size:11px">3</text>
       <text x="40" y="102" class="tk " style="text-anchor:start;font-size:11px">1</text>
-      <text x="110" y="102" class="tk " style="text-anchor:start;font-size:11px">0.19</text>
+      <text x="110" y="102" class="tk " style="text-anchor:start;font-size:11px">0.23</text>
       <text x="180" y="102" class="tk " style="text-anchor:start;font-size:11px">55</text>
       <text x="230" y="102" class="tk " style="text-anchor:start;font-size:11px">3</text>
       <text x="280" y="102" class="tk " style="text-anchor:start;font-size:11px">0.000168</text>
       <text x="370" y="102" class="tk " style="text-anchor:start;font-size:11px">stop</text>
       <text x="0" y="124" class="tk " style="text-anchor:start;font-size:11px">4</text>
       <text x="40" y="124" class="tk " style="text-anchor:start;font-size:11px">1</text>
-      <text x="110" y="124" class="tk " style="text-anchor:start;font-size:11px">0.01</text>
+      <text x="110" y="124" class="tk " style="text-anchor:start;font-size:11px">0.02</text>
       <text x="180" y="124" class="tk " style="text-anchor:start;font-size:11px">70</text>
       <text x="230" y="124" class="tk " style="text-anchor:start;font-size:11px">12</text>
       <text x="280" y="124" class="tk " style="text-anchor:start;font-size:11px">0.000295</text>
@@ -316,7 +316,7 @@ first log line: {"model":"tiny-1","prompt_version":"0acca14b","attempts":2,"seco
   <h2><span class="n">4</span>Proving it works: tests</h2>
   <p>Manual runs show that it works once. <strong>Automated tests</strong> check that it keeps working after every change. <strong>pytest</strong> (<code>pip install pytest</code>) finds functions whose names start with <code>test_</code> and runs them; a test passes if its <code>assert</code> statements are all true. Because the stand-in server is deterministic and free, the whole assistant can be tested end to end, something you cannot do cheaply against a real paid API.</p>
     <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">test_assistant.py</span><button class="copy">Copy</button></div>
-<pre><code><span class="tk-k">import</span> random
+<details class="fold"><summary><span class="fc">Show the code · 56 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> random
 
 <span class="tk-k">import</span> pytest
 
@@ -371,7 +371,7 @@ first log line: {"model":"tiny-1","prompt_version":"0acca14b","attempts":2,"seco
 <span class="tk-k">def</span> <span class="tk-f">test_every_call_is_logged_with_cost</span>():
     bot = Assistant()
     bot.ask(<span class="tk-s">"Tell me about the cat"</span>, show=quiet)
-    <span class="tk-k">assert</span> <span class="tk-f">len</span>(bot.logs) == <span class="tk-n">1</span> <span class="tk-k">and</span> <span class="tk-f">isinstance</span>(bot.logs[<span class="tk-n">0</span>], CallLog) <span class="tk-k">and</span> bot.logs[<span class="tk-n">0</span>].cost_usd &gt; <span class="tk-n">0</span></code></pre></div>
+    <span class="tk-k">assert</span> <span class="tk-f">len</span>(bot.logs) == <span class="tk-n">1</span> <span class="tk-k">and</span> <span class="tk-f">isinstance</span>(bot.logs[<span class="tk-n">0</span>], CallLog) <span class="tk-k">and</span> bot.logs[<span class="tk-n">0</span>].cost_usd &gt; <span class="tk-n">0</span></code></pre></details></div>
     <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">run_tests.py</span><button class="copy">Copy</button></div>
 <pre><code><span class="tk-k">import</span> sys
 
@@ -380,7 +380,7 @@ first log line: {"model":"tiny-1","prompt_version":"0acca14b","attempts":2,"seco
 <span class="tk-c"># the same as typing:  python -m pytest -q test_assistant.py</span>
 sys.exit(pytest.main([<span class="tk-s">"-q"</span>, <span class="tk-s">"-p"</span>, <span class="tk-s">"no:cacheprovider"</span>, <span class="tk-s">"test_assistant.py"</span>]))</code></pre>
     <div class="out"><span class="ol">Output · real run</span><pre>......                                                                   [100%]
-6 passed in 4.16s</pre></div></div>
+6 passed in 3.96s</pre></div></div>
   <h3>How the code works</h3>
   <ul>
     <li><strong><code>@pytest.fixture(scope="module", autouse=True)</code></strong>: a <em>fixture</em> is setup code pytest runs for the tests. This one starts the server once for the whole file (<code>scope="module"</code>), for every test automatically (<code>autouse=True</code>); the code after <code>yield</code> runs at the end and stops the server.</li>

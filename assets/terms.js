@@ -180,4 +180,9 @@ const TERMS = [
   ['GGUF', 'The model file format of llama.cpp and Ollama, usually holding quantised weights.', 'l3-8'],
   ['Ollama', 'A tool for downloading and running open-weight models locally with an OpenAI-compatible API.', 'l3-8'],
   ['Fixture', 'In pytest, setup code shared by tests, such as starting a test server.', 'l3-9'],
+  ['Document processing', 'Turning source files into clean, structured text with metadata, ready for chunking and search. Also called ingestion.', 'l4-1'],
+  ['OCR', 'Optical character recognition: reading text from images, needed for scanned PDFs.', 'l4-1'],
+  ['Metadata', 'Facts stored with each record, such as source, page, section, date and permissions, used for citations and filters.', 'l4-1'],
+  ['Boilerplate', 'Repeated page furniture with no content value: menus, banners, running headers, footers.', 'l4-1'],
+  ['Unicode normalisation', 'Rewriting equivalent characters into one standard form; NFKC turns ligatures like the single fi glyph into plain letters.', 'l4-1'],
 ];

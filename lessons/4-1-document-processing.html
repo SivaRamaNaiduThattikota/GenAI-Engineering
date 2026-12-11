@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>4.1 · Document processing</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l4-1" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 4 · Working with your data</span></div>
+  <h1>4.1 Document processing</h1>
+  <p>Stage 4 builds an assistant that answers from your own documents. Its first step is the least glamorous and the one that most often decides quality: turning PDFs, Word files and web pages into clean text that keeps its structure. This lesson extracts all three formats in Python, shows what goes wrong with each, repairs it, and ends with uniform records that carry their source, page and section for citations later.</p>
+  <div class="chips"><span class="chip">~50 min</span><span class="chip">Stage 4</span><span class="chip">6 real runs</span><span class="chip">pypdf + python-docx</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="why">
+  <h2><span class="n">1</span>Why this step decides so much</h2>
+  <p>Retrieval-augmented generation (RAG, introduced in lesson 1.4) answers questions by finding relevant passages in your documents and putting them in the prompt (lesson 3.2). Everything downstream works on the text this step produces. If a table is flattened into a row of numbers, a running header is repeated on every page, or a cookie banner is mixed into the content, the search finds the wrong passages and the model reads garbled ones. No embedding model or prompt can recover information that extraction lost.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Pipeline: files, extract, clean, structure, records">
+      <defs><marker id="a41a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="30" width="116" height="60" rx="9" class="box o"/><text x="58.0" y="49.0" class="mid w">files</text><text x="58.0" y="64.0" class="mid w">PDF, Word,</text><text x="58.0" y="79.0" class="mid w">web pages</text>
+      <rect x="130" y="30" width="116" height="60" rx="9" class="box a"/><text x="188.0" y="49.0" class="mid w">extract</text><text x="188.0" y="64.0" class="mid w">text and</text><text x="188.0" y="79.0" class="mid w">layout</text>
+      <path d="M112 60 L 128 60" class="arr " marker-end="url(#a41a)"/>
+      <rect x="260" y="30" width="116" height="60" rx="9" class="box a"/><text x="318.0" y="49.0" class="mid w">clean</text><text x="318.0" y="64.0" class="mid w">headers,</text><text x="318.0" y="79.0" class="mid w">hyphens</text>
+      <path d="M242 60 L 258 60" class="arr " marker-end="url(#a41a)"/>
+      <rect x="390" y="30" width="116" height="60" rx="9" class="box a"/><text x="448.0" y="49.0" class="mid w">structure</text><text x="448.0" y="64.0" class="mid w">headings,</text><text x="448.0" y="79.0" class="mid w">tables</text>
+      <path d="M372 60 L 388 60" class="arr " marker-end="url(#a41a)"/>
+      <rect x="520" y="30" width="116" height="60" rx="9" class="box g"/><text x="578.0" y="49.0" class="mid w">records</text><text x="578.0" y="64.0" class="mid w">text +</text><text x="578.0" y="79.0" class="mid w">metadata</text>
+      <path d="M502 60 L 518 60" class="arr " marker-end="url(#a41a)"/>
+      <text x="0" y="120">Next in Stage 4: chunks (4.2), embeddings and indexes (4.3, 4.4), retrieval for answers.</text>
+      <text x="0" y="138">Anything lost or garbled here can never be found or cited later.</text>
+    </svg></div>
+    <figcaption>Document processing turns files of many formats into one uniform list of clean, structured records with metadata.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Document processing</strong> (or ingestion) converts source files into clean text with its structure (headings, lists, tables) and <strong>metadata</strong> (source, page, section, date, permissions), ready to be chunked, indexed and cited.</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>This is the extract and transform of ETL, or Power Query before a report. Raw sources arrive in many shapes; you remove junk rows and repeated headers, fix types, keep keys for every row, and load one tidy table. A report built on a messy query is wrong in ways no visual can fix; a RAG system built on messy text is the same.</p></div></div>
+  <p>To have realistic material, the first script creates three small documents for a fictional company, Acme Cloud, which the rest of Stage 4 uses. It needs <code>pip install fpdf2 python-docx pypdf</code>. You do not need to follow it line by line; what matters is what the files contain.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">make_docs.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 84 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""Create the three sample documents used in Stage 4: a PDF, a Word file and a web page."""</span>
+<span class="tk-k">from</span> pathlib <span class="tk-k">import</span> Path
+
+<span class="tk-k">from</span> docx <span class="tk-k">import</span> Document
+<span class="tk-k">from</span> fpdf <span class="tk-k">import</span> FPDF
+
+out = Path(<span class="tk-s">"docs"</span>)
+out.mkdir(exist_ok=<span class="tk-k">True</span>)
+
+<span class="tk-c"># 1. a two-page PDF with a running header and footer, a word split across lines, and a table</span>
+pdf = FPDF()
+pdf.set_auto_page_break(<span class="tk-k">False</span>)
+pages = [
+    [<span class="tk-s">"Backup policy"</span>,
+     <span class="tk-s">"Acme Cloud keeps daily backups of every project for 30 days. Backups are stored in the region the "</span>
+     <span class="tk-s">"customer chose when the project was created, and are encrypted at rest with keys managed by Acme."</span>,
+     <span class="tk-s">"Restoring a backup replaces the current project data. To keep both, restore into a new project. "</span>
+     <span class="tk-s">"Restores of projects larger than 500 GB are handled by the sup-"</span>,
+     <span class="tk-s">"port team within one business day."</span>],
+    [<span class="tk-s">"Moving backups"</span>,
+     <span class="tk-s">"Customers can move backups to another region from Settings &gt; Storage. Moving takes up to 24 hours "</span>
+     <span class="tk-s">"and the project stays available while it runs."</span>,
+     <span class="tk-s">"Plan limits"</span>],
+]
+<span class="tk-k">for</span> n, paras <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(pages, start=<span class="tk-n">1</span>):
+    pdf.add_page()
+    pdf.set_font(<span class="tk-s">"Helvetica"</span>, size=<span class="tk-n">8</span>)
+    pdf.cell(<span class="tk-n">0</span>, <span class="tk-n">6</span>, <span class="tk-s">"Acme Cloud - Customer documentation - Version 3"</span>, align=<span class="tk-s">"C"</span>)
+    pdf.ln(<span class="tk-n">12</span>)
+    pdf.set_font(<span class="tk-s">"Helvetica"</span>, <span class="tk-s">"B"</span>, <span class="tk-n">14</span>)
+    pdf.cell(<span class="tk-n">0</span>, <span class="tk-n">8</span>, paras[<span class="tk-n">0</span>])
+    pdf.ln(<span class="tk-n">10</span>)
+    pdf.set_font(<span class="tk-s">"Helvetica"</span>, size=<span class="tk-n">11</span>)
+    <span class="tk-k">for</span> p <span class="tk-k">in</span> paras[<span class="tk-n">1</span>:]:
+        <span class="tk-k">if</span> p == <span class="tk-s">"Plan limits"</span>:
+            pdf.set_font(<span class="tk-s">"Helvetica"</span>, <span class="tk-s">"B"</span>, <span class="tk-n">12</span>)
+            pdf.cell(<span class="tk-n">0</span>, <span class="tk-n">8</span>, p)
+            pdf.ln(<span class="tk-n">9</span>)
+            pdf.set_font(<span class="tk-s">"Helvetica"</span>, size=<span class="tk-n">11</span>)
+            <span class="tk-k">for</span> row <span class="tk-k">in</span> [(<span class="tk-s">"Plan"</span>, <span class="tk-s">"Backup days"</span>, <span class="tk-s">"Max restore"</span>), (<span class="tk-s">"Starter"</span>, <span class="tk-s">"7"</span>, <span class="tk-s">"50 GB"</span>), (<span class="tk-s">"Team"</span>, <span class="tk-s">"30"</span>, <span class="tk-s">"500 GB"</span>), (<span class="tk-s">"Enterprise"</span>, <span class="tk-s">"90"</span>, <span class="tk-s">"no limit"</span>)]:
+                <span class="tk-k">for</span> cell <span class="tk-k">in</span> row:
+                    pdf.cell(<span class="tk-n">50</span>, <span class="tk-n">7</span>, cell, border=<span class="tk-n">1</span>)
+                pdf.ln(<span class="tk-n">7</span>)
+        <span class="tk-k">else</span>:
+            pdf.multi_cell(<span class="tk-n">0</span>, <span class="tk-n">6</span>, p)
+            pdf.ln(<span class="tk-n">2</span>)
+    pdf.set_y(-<span class="tk-n">15</span>)
+    pdf.set_font(<span class="tk-s">"Helvetica"</span>, size=<span class="tk-n">8</span>)
+    pdf.cell(<span class="tk-n">0</span>, <span class="tk-n">6</span>, <span class="tk-s">f"</span><span class="tk-s">Page </span>{n}<span class="tk-s"> of </span>{<span class="tk-f">len</span>(pages)}<span class="tk-s">"</span>, align=<span class="tk-s">"C"</span>)
+pdf.output(out / <span class="tk-s">"backup_policy.pdf"</span>)
+
+<span class="tk-c"># 2. a Word document with real headings, a list and a table</span>
+doc = Document()
+doc.add_heading(<span class="tk-s">"Onboarding a new team"</span>, level=<span class="tk-n">1</span>)
+doc.add_paragraph(<span class="tk-s">"New teams get a 14-day trial of the Team plan. During the trial all features are available."</span>)
+doc.add_heading(<span class="tk-s">"Adding teammates"</span>, level=<span class="tk-n">2</span>)
+doc.add_paragraph(<span class="tk-s">"Open Settings &gt; Members and choose Invite."</span>, style=<span class="tk-s">"List Number"</span>)
+doc.add_paragraph(<span class="tk-s">"Enter their work email address."</span>, style=<span class="tk-s">"List Number"</span>)
+doc.add_paragraph(<span class="tk-s">"Pick a role: Viewer, Editor or Admin."</span>, style=<span class="tk-s">"List Number"</span>)
+doc.add_heading(<span class="tk-s">"Roles"</span>, level=<span class="tk-n">2</span>)
+table = doc.add_table(rows=<span class="tk-n">1</span>, cols=<span class="tk-n">2</span>)
+table.rows[<span class="tk-n">0</span>].cells[<span class="tk-n">0</span>].text, table.rows[<span class="tk-n">0</span>].cells[<span class="tk-n">1</span>].text = <span class="tk-s">"Role"</span>, <span class="tk-s">"Can do"</span>
+<span class="tk-k">for</span> role, can <span class="tk-k">in</span> [(<span class="tk-s">"Viewer"</span>, <span class="tk-s">"read projects"</span>), (<span class="tk-s">"Editor"</span>, <span class="tk-s">"change projects"</span>), (<span class="tk-s">"Admin"</span>, <span class="tk-s">"manage billing and members"</span>)]:
+    cells = table.add_row().cells
+    cells[<span class="tk-n">0</span>].text, cells[<span class="tk-n">1</span>].text = role, can
+doc.save(out / <span class="tk-s">"onboarding.docx"</span>)
+
+<span class="tk-c"># 3. a help-centre web page, with the menus and banners real pages have</span>
+(out / <span class="tk-s">"faq.html"</span>).write_text(<span class="tk-s">"""&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;title&gt;FAQ | Acme Cloud&lt;/title&gt;
+&lt;style&gt;body{font-family:sans-serif}&lt;/style&gt;&lt;script&gt;trackVisit();&lt;/script&gt;&lt;/head&gt;&lt;body&gt;
+&lt;nav&gt;&lt;a href="/"&gt;Home&lt;/a&gt; &lt;a href="/pricing"&gt;Pricing&lt;/a&gt; &lt;a href="/login"&gt;Log in&lt;/a&gt;&lt;/nav&gt;
+&lt;div class="cookie"&gt;We use cookies to improve your experience. &lt;button&gt;Accept all&lt;/button&gt;&lt;/div&gt;
+&lt;main&gt;
+&lt;h1&gt;Frequently asked questions&lt;/h1&gt;
+&lt;h2&gt;Can I change my plan later?&lt;/h2&gt;
+&lt;p&gt;Yes. Upgrades apply immediately; downgrades apply at the end of the billing month.&lt;/p&gt;
+&lt;h2&gt;Where is my data stored?&lt;/h2&gt;
+&lt;p&gt;In the region you choose when you create a project. You can move backups between regions.&lt;/p&gt;
+&lt;/main&gt;
+&lt;footer&gt;&amp;copy; 2026 Acme Cloud. &lt;a href="/privacy"&gt;Privacy&lt;/a&gt;&lt;/footer&gt;
+&lt;/body&gt;&lt;/html&gt;"""</span>, encoding=<span class="tk-s">"utf-8"</span>)
+
+<span class="tk-k">for</span> f <span class="tk-k">in</span> <span class="tk-f">sorted</span>(out.iterdir()):
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{f.name:<span class="tk-s">20s</span>}<span class="tk-s"> </span>{f.stat().st_size:<span class="tk-s">7,d</span>}<span class="tk-s"> bytes</span><span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>backup_policy.pdf      2,282 bytes
+faq.html                 741 bytes
+onboarding.docx       36,996 bytes</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>The PDF</strong> (with the <code>fpdf2</code> library) has two pages, each with a small running header and a "Page n of 2" footer, a word split across two lines ("sup-" / "port"), headings in bold and larger type, and a table of plan limits drawn as bordered cells.</li>
+    <li><strong>The Word file</strong> (with <code>python-docx</code>) uses real Word styles: Heading 1 and 2, a numbered list and a table.</li>
+    <li><strong>The web page</strong> is a help-centre page with a navigation bar, a cookie banner, a script, a footer and the real content inside <code>&lt;main&gt;</code>.</li>
+    <li><strong><code>Path("docs").mkdir(exist_ok=True)</code></strong> creates the folder if needed; the last loop prints each file's size.</li>
+  </ul>
+</section>
+
+<section class="sec" id="html">
+  <h2><span class="n">2</span>Web pages: find the main content</h2>
+  <p>HTML marks up structure explicitly, which helps, but a page carries much more than its content: menus, banners, scripts, styles, footers. Python's built-in <code>html.parser</code> calls your methods for every start tag, end tag and piece of text, in order.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">read_html.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 54 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">from</span> html.parser <span class="tk-k">import</span> HTMLParser
+
+
+<span class="tk-k">class</span> <span class="tk-f">AllText</span>(HTMLParser):
+    <span class="tk-s">"""The naive way: keep every piece of text on the page."""</span>
+    <span class="tk-k">def</span> <span class="tk-f">__init__</span>(self):
+        super().__init__()
+        self.parts = []
+
+    <span class="tk-k">def</span> <span class="tk-f">handle_data</span>(self, data):
+        <span class="tk-k">if</span> data.strip():
+            self.parts.append(data.strip())
+
+
+<span class="tk-k">class</span> <span class="tk-f">MainContent</span>(HTMLParser):
+    <span class="tk-s">"""Keep only text inside &lt;main&gt;, skip scripts and styles, and turn headings into markdown."""</span>
+    SKIP = {<span class="tk-s">"script"</span>, <span class="tk-s">"style"</span>, <span class="tk-s">"nav"</span>, <span class="tk-s">"footer"</span>}
+
+    <span class="tk-k">def</span> <span class="tk-f">__init__</span>(self):
+        super().__init__()
+        self.lines, self.stack, self.in_main = [], [], <span class="tk-k">False</span>
+
+    <span class="tk-k">def</span> <span class="tk-f">handle_starttag</span>(self, tag, attrs):
+        self.stack.append(tag)
+        <span class="tk-k">if</span> tag == <span class="tk-s">"main"</span>:
+            self.in_main = <span class="tk-k">True</span>
+
+    <span class="tk-k">def</span> <span class="tk-f">handle_endtag</span>(self, tag):
+        <span class="tk-k">if</span> self.stack:
+            self.stack.pop()
+        <span class="tk-k">if</span> tag == <span class="tk-s">"main"</span>:
+            self.in_main = <span class="tk-k">False</span>
+
+    <span class="tk-k">def</span> <span class="tk-f">handle_data</span>(self, data):
+        text = data.strip()
+        <span class="tk-k">if</span> <span class="tk-k">not</span> text <span class="tk-k">or</span> <span class="tk-k">not</span> self.in_main <span class="tk-k">or</span> <span class="tk-f">any</span>(t <span class="tk-k">in</span> self.SKIP <span class="tk-k">for</span> t <span class="tk-k">in</span> self.stack):
+            <span class="tk-k">return</span>
+        tag = self.stack[-<span class="tk-n">1</span>] <span class="tk-k">if</span> self.stack <span class="tk-k">else</span> <span class="tk-s">""</span>
+        prefix = {<span class="tk-s">"h1"</span>: <span class="tk-s">"# "</span>, <span class="tk-s">"h2"</span>: <span class="tk-s">"## "</span>, <span class="tk-s">"h3"</span>: <span class="tk-s">"### "</span>}.get(tag, <span class="tk-s">""</span>)
+        self.lines.append(prefix + text)
+
+
+<span class="tk-k">def</span> <span class="tk-f">html_to_markdown</span>(path):
+    parser = MainContent()
+    parser.feed(<span class="tk-f">open</span>(path, encoding=<span class="tk-s">"utf-8"</span>).read())
+    <span class="tk-k">return</span> <span class="tk-s">"\n"</span>.join(parser.lines)
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    naive = AllText()
+    naive.feed(<span class="tk-f">open</span>(<span class="tk-s">"docs/faq.html"</span>, encoding=<span class="tk-s">"utf-8"</span>).read())
+    <span class="tk-f">print</span>(<span class="tk-s">"naive:"</span>, <span class="tk-s">" | "</span>.join(naive.parts))
+    <span class="tk-f">print</span>(<span class="tk-s">"\nmain content as markdown:"</span>)
+    <span class="tk-f">print</span>(html_to_markdown(<span class="tk-s">"docs/faq.html"</span>))</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>naive: FAQ | Acme Cloud | body{font-family:sans-serif} | trackVisit(); | Home | Pricing | Log in | We use cookies to improve your experience. | Accept all | Frequently asked questions | Can I change my plan later? | Yes. Upgrades apply immediately; downgrades apply at the end of the billing month. | Where is my data stored? | In the region you choose when you create a project. You can move backups between regions. | © 2026 Acme Cloud. | Privacy
+
+main content as markdown:
+# Frequently asked questions
+## Can I change my plan later?
+Yes. Upgrades apply immediately; downgrades apply at the end of the billing month.
+## Where is my data stored?
+In the region you choose when you create a project. You can move backups between regions.</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>class AllText(HTMLParser)</code></strong>: a parser subclass. The parser calls <code>handle_data</code> for every piece of text between tags; this one keeps all of it.</li>
+    <li><strong><code>class MainContent(HTMLParser)</code></strong> tracks where it is: <code>handle_starttag</code> pushes each tag onto <code>self.stack</code> and <code>handle_endtag</code> pops it, so <code>self.stack</code> always holds the tags around the current text. <code>in_main</code> is true only inside <code>&lt;main&gt;</code>.</li>
+    <li><strong><code>handle_data</code></strong> ignores text outside <code>main</code> or inside <code>script</code>, <code>style</code>, <code>nav</code> or <code>footer</code>, and turns text inside <code>h1</code>/<code>h2</code>/<code>h3</code> into markdown headings with <code>#</code>, <code>##</code>, <code>###</code>.</li>
+    <li><strong><code>html_to_markdown(path)</code></strong> wraps the parser in one function for the final script.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The naive version keeps everything:</strong> the page title, CSS (<code>body{font-family...}</code>), JavaScript (<code>trackVisit();</code>), menu links, the cookie banner and the footer, all mixed with the answers. A search for "cookies" would find this page.</li>
+    <li><strong>The main-content version keeps only the article</strong>, with its questions as headings. Each question and its answer now form a natural section.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Real sites are messier</div>
+    <p>Many pages have no <code>&lt;main&gt;</code> tag. Libraries such as <code>trafilatura</code> and <code>readability</code> use text density and link ratios to find the main content of arbitrary pages, and <code>BeautifulSoup</code> is the usual tool for site-specific rules. For your own company's wiki or help centre, an export or API is usually cleaner than scraping its HTML.</p></div></div>
+</section>
+
+<section class="sec" id="pdf">
+  <h2><span class="n">3</span>PDFs: text without structure</h2>
+  <p>A PDF is a set of instructions for drawing a page: put these characters at these positions in this font. It has no notion of paragraphs, headings or tables, only positioned text. Plain extraction reads the characters back in drawing order:</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">read_pdf.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> re
+<span class="tk-k">import</span> unicodedata
+<span class="tk-k">from</span> collections <span class="tk-k">import</span> Counter
+
+<span class="tk-k">from</span> pypdf <span class="tk-k">import</span> PdfReader
+
+reader = PdfReader(<span class="tk-s">"docs/backup_policy.pdf"</span>)
+pages = [page.extract_text() <span class="tk-k">for</span> page <span class="tk-k">in</span> reader.pages]      <span class="tk-c"># one string per page</span>
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-f">len</span>(pages)}<span class="tk-s"> pages. Raw text of page 1:</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(pages[<span class="tk-n">0</span>])
+
+<span class="tk-c"># lines that appear on most pages are headers or footers, not content</span>
+line_counts = Counter(line.strip() <span class="tk-k">for</span> text <span class="tk-k">in</span> pages <span class="tk-k">for</span> line <span class="tk-k">in</span> <span class="tk-f">set</span>(text.splitlines()))
+repeated = {line <span class="tk-k">for</span> line, n <span class="tk-k">in</span> line_counts.items() <span class="tk-k">if</span> n == <span class="tk-f">len</span>(pages)}
+<span class="tk-f">print</span>(<span class="tk-s">"\nrepeated on every page:"</span>, repeated)
+
+
+<span class="tk-k">def</span> <span class="tk-f">clean</span>(text):
+    text = unicodedata.normalize(<span class="tk-s">"NFKC"</span>, text)              <span class="tk-c"># unify odd characters (ligatures, full-width forms)</span>
+    lines = [l <span class="tk-k">for</span> l <span class="tk-k">in</span> text.splitlines() <span class="tk-k">if</span> l.strip() <span class="tk-k">not</span> <span class="tk-k">in</span> repeated <span class="tk-k">and</span> <span class="tk-k">not</span> re.fullmatch(<span class="tk-s">r"Page \d+ of \d+"</span>, l.strip())]
+    text = <span class="tk-s">"\n"</span>.join(lines)
+    text = re.sub(<span class="tk-s">r"(\w)-\n(\w)"</span>, <span class="tk-s">r"\1\2"</span>, text)           <span class="tk-c"># re-join words split at a line end: "sup-\nport"</span>
+    text = re.sub(<span class="tk-s">r"(?&lt;!\n)\n(?!\n)"</span>, <span class="tk-s">" "</span>, text)            <span class="tk-c"># single line breaks inside a paragraph become spaces</span>
+    <span class="tk-k">return</span> re.sub(<span class="tk-s">r"[ \t]+"</span>, <span class="tk-s">" "</span>, text).strip()
+
+
+cleaned = [clean(p) <span class="tk-k">for</span> p <span class="tk-k">in</span> pages]
+<span class="tk-f">print</span>(<span class="tk-s">"\ncleaned page 1:"</span>)
+<span class="tk-f">print</span>(cleaned[<span class="tk-n">0</span>])
+<span class="tk-f">print</span>(<span class="tk-s">"\ncleaned page 2:"</span>)
+<span class="tk-f">print</span>(cleaned[<span class="tk-n">1</span>])</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>2 pages. Raw text of page 1:
+Acme Cloud - Customer documentation - Version 3
+Backup policy
+Acme Cloud keeps daily backups of every project for 30 days. Backups are stored in the region the customer
+chose when the project was created, and are encrypted at rest with keys managed by Acme.
+Restoring a backup replaces the current project data. To keep both, restore into a new project. Restores of
+projects larger than 500 GB are handled by the sup-
+port team within one business day.
+Page 1 of 2
+
+repeated on every page: {'Acme Cloud - Customer documentation - Version 3'}
+
+cleaned page 1:
+Backup policy Acme Cloud keeps daily backups of every project for 30 days. Backups are stored in the region the customer chose when the project was created, and are encrypted at rest with keys managed by Acme. Restoring a backup replaces the current project data. To keep both, restore into a new project. Restores of projects larger than 500 GB are handled by the support team within one business day.
+
+cleaned page 2:
+Moving backups Customers can move backups to another region from Settings &gt; Storage. Moving takes up to 24 hours and the project stays available while it runs. Plan limits Plan Backup days Max restore Starter 7 50 GB Team 30 500 GB Enterprise 90 no limit</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>PdfReader(...).pages</code></strong> and <strong><code>page.extract_text()</code></strong>: <code>pypdf</code> returns each page's text as one string.</li>
+    <li><strong><code>Counter(...)</code> over <code>set(text.splitlines())</code></strong> counts on how many pages each line appears (the <code>set</code> counts a line once per page). Lines on every page are running headers or footers.</li>
+    <li><strong><code>unicodedata.normalize("NFKC", text)</code></strong> replaces compatibility characters with plain ones, for example the single "ﬁ" ligature glyph with the two letters "fi", which PDFs often contain.</li>
+    <li><strong>The page-number regex</strong> <code>r"Page \d+ of \d+"</code> catches footers that differ on every page and so are not caught by counting.</li>
+    <li><strong><code>re.sub(r"(\w)-\n(\w)", r"\1\2", text)</code></strong> joins a letter, hyphen, line break and letter back into one word; <code>\1</code> and <code>\2</code> are the two captured letters.</li>
+    <li><strong><code>re.sub(r"(?&lt;!\n)\n(?!\n)", " ", text)</code></strong> turns a single line break (one not next to another) into a space, since PDF lines are just where the page edge was.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The raw text has the header on top and the page number at the bottom</strong>, plus line breaks wherever the page ran out of width, and "sup-" / "port" split across lines.</li>
+    <li><strong>Cleaning fixes those</strong>: the repeated header and the page numbers are gone, "support" is one word again, the lines are joined.</li>
+    <li><strong>But structure is gone too.</strong> The heading "Backup policy" runs straight into the first sentence, and on page 2 the table became "Plan Backup days Max restore Starter 7 50 GB Team 30 500 GB …". Which number belongs to which plan and column is no longer stated anywhere.</li>
+  </ul>
+  <p>To keep structure, use more of what the PDF does contain: the font size and the position of every piece of text. Bigger text is a heading; several pieces at the same height with gaps between them are cells of a table row.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">pdf_layout.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">from</span> collections <span class="tk-k">import</span> defaultdict
+
+<span class="tk-k">from</span> pypdf <span class="tk-k">import</span> PdfReader
+
+
+<span class="tk-k">def</span> <span class="tk-f">page_to_markdown</span>(page, body_size=<span class="tk-n">11</span>):
+    runs = []                                        <span class="tk-c"># (y, x, font size, text) for every piece of text</span>
+
+    <span class="tk-k">def</span> <span class="tk-f">visit</span>(text, cm, tm, font, size):
+        <span class="tk-k">if</span> text.strip():
+            runs.append((<span class="tk-f">round</span>(tm[<span class="tk-n">5</span>]), tm[<span class="tk-n">4</span>], size * tm[<span class="tk-n">0</span>], text.strip()))
+
+    page.extract_text(visitor_text=visit)
+    lines = defaultdict(list)
+    <span class="tk-k">for</span> y, x, size, text <span class="tk-k">in</span> runs:
+        lines[y].append((x, size, text))             <span class="tk-c"># pieces at the same height form one line</span>
+    out = []
+    <span class="tk-k">for</span> y <span class="tk-k">in</span> <span class="tk-f">sorted</span>(lines, reverse=<span class="tk-k">True</span>):            <span class="tk-c"># PDF y grows upwards: top of the page first</span>
+        parts = <span class="tk-f">sorted</span>(lines[y])
+        size = <span class="tk-f">max</span>(s <span class="tk-k">for</span> _, s, _ <span class="tk-k">in</span> parts)
+        text = <span class="tk-s">" "</span>.join(t <span class="tk-k">for</span> _, _, t <span class="tk-k">in</span> parts)
+        <span class="tk-k">if</span> size &lt; body_size - <span class="tk-n">1</span>:
+            <span class="tk-k">continue</span>                                 <span class="tk-c"># small print: running headers and page numbers</span>
+        <span class="tk-k">if</span> size &gt; body_size:
+            out.append((<span class="tk-s">"#"</span> * (<span class="tk-n">1</span> <span class="tk-k">if</span> size &gt;= <span class="tk-n">14</span> <span class="tk-k">else</span> <span class="tk-n">2</span>)) + <span class="tk-s">" "</span> + text)    <span class="tk-c"># bigger than body text: a heading</span>
+        <span class="tk-k">elif</span> <span class="tk-f">len</span>(parts) &gt;= <span class="tk-n">3</span>:
+            out.append(<span class="tk-s">"| "</span> + <span class="tk-s">" | "</span>.join(t <span class="tk-k">for</span> _, _, t <span class="tk-k">in</span> parts) + <span class="tk-s">" |"</span>)  <span class="tk-c"># several separate cells: a table row</span>
+        <span class="tk-k">else</span>:
+            out.append(text)
+    <span class="tk-k">return</span> <span class="tk-s">"\n"</span>.join(out)
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    reader = PdfReader(<span class="tk-s">"docs/backup_policy.pdf"</span>)
+    <span class="tk-k">for</span> n, page <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(reader.pages, start=<span class="tk-n">1</span>):
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">--- page </span>{n}<span class="tk-s"> ---</span><span class="tk-s">"</span>)
+        <span class="tk-f">print</span>(page_to_markdown(page))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>--- page 1 ---
+# Backup policy
+Acme Cloud keeps daily backups of every project for 30 days. Backups are stored in the region the customer
+chose when the project was created, and are encrypted at rest with keys managed by Acme.
+Restoring a backup replaces the current project data. To keep both, restore into a new project. Restores of
+projects larger than 500 GB are handled by the sup-
+port team within one business day.
+--- page 2 ---
+# Moving backups
+Customers can move backups to another region from Settings &gt; Storage. Moving takes up to 24 hours and
+the project stays available while it runs.
+## Plan limits
+| Plan | Backup days | Max restore |
+| Starter | 7 | 50 GB |
+| Team | 30 | 500 GB |
+| Enterprise | 90 | no limit |</pre></div></div>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 206" role="img" aria-label="Side by side: flattened text from a PDF page and the same page as markdown with a heading and a table">
+      <text x="0" y="14" class="h">Plain text extraction</text>
+      <text x="330" y="14" class="h">Layout-aware extraction</text>
+      <rect x="0" y="24" width="310" height="150" rx="10" class="box"/>
+      <rect x="330" y="24" width="310" height="150" rx="10" class="box"/>
+      <text x="12" y="46" class="tk" style="text-anchor:start;font-size:10.5px">Moving backups Customers can move</text>
+      <text x="12" y="64" class="tk" style="text-anchor:start;font-size:10.5px">backups to another region from</text>
+      <text x="12" y="82" class="tk" style="text-anchor:start;font-size:10.5px">Settings &gt; Storage. Moving takes up</text>
+      <text x="12" y="100" class="tk" style="text-anchor:start;font-size:10.5px">to 24 hours ... Plan limits Plan</text>
+      <text x="12" y="118" class="tk" style="text-anchor:start;font-size:10.5px">Backup days Max restore Starter 7</text>
+      <text x="12" y="136" class="tk" style="text-anchor:start;font-size:10.5px">50 GB Team 30 500 GB Enterprise</text>
+      <text x="12" y="154" class="tk" style="text-anchor:start;font-size:10.5px">90 no limit</text>
+      <text x="342" y="46" class="tk v" style="text-anchor:start;font-size:10.5px"># Moving backups</text>
+      <text x="342" y="63" class="tk" style="text-anchor:start;font-size:10.5px">Customers can move backups to another</text>
+      <text x="342" y="80" class="tk" style="text-anchor:start;font-size:10.5px">region from Settings &gt; Storage. ...</text>
+      <text x="342" y="97" class="tk v" style="text-anchor:start;font-size:10.5px">## Plan limits</text>
+      <text x="342" y="114" class="tk v" style="text-anchor:start;font-size:10.5px">| Plan | Backup days | Max restore |</text>
+      <text x="342" y="131" class="tk v" style="text-anchor:start;font-size:10.5px">| Starter | 7 | 50 GB |</text>
+      <text x="342" y="148" class="tk v" style="text-anchor:start;font-size:10.5px">| Team | 30 | 500 GB |</text>
+      <text x="342" y="165" class="tk v" style="text-anchor:start;font-size:10.5px">| Enterprise | 90 | no limit |</text>
+      <text x="0" y="194">Left: "Team 30 500 GB" has lost which number is which. Right: the table still says it.</text>
+    </svg></div>
+    <figcaption>Page 2 of the PDF, from read_pdf.py (left) and pdf_layout.py (right). The same characters, but only the right version lets a model answer "how many backup days does the Team plan keep?" reliably.</figcaption>
+  </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>page.extract_text(visitor_text=visit)</code></strong>: <code>pypdf</code> calls <code>visit</code> for every piece of text with its transformation matrix <code>tm</code> (where <code>tm[4]</code>, <code>tm[5]</code> are the x and y position and <code>tm[0]</code> scales the font) and the font size.</li>
+    <li><strong><code>lines[y].append(...)</code></strong> groups pieces by their rounded height on the page; <code>defaultdict(list)</code> creates an empty list the first time a height appears.</li>
+    <li><strong><code>sorted(lines, reverse=True)</code></strong>: in PDF coordinates y grows upwards, so the largest y is the top line.</li>
+    <li><strong>The three rules</strong>: text smaller than the body size is skipped (headers, footers); larger text becomes a markdown heading (<code>#</code> for 14 pt, <code>##</code> for 12 pt); a line made of three or more separate pieces becomes a table row with <code>|</code> between cells.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Headings are recovered</strong> as <code># Backup policy</code>, <code># Moving backups</code> and <code>## Plan limits</code>.</li>
+    <li><strong>The table is a table again:</strong> each plan is one row with its days and restore limit in labelled columns, which a model reads correctly.</li>
+    <li><strong>The header and page numbers disappeared</strong> by the size rule alone. Line breaks and the "sup-" split remain; the final script cleans those.</li>
+    <li><strong>These rules fit this document.</strong> Other PDFs use different fonts, two columns, or tables without gaps. That is why layout-aware tools exist.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Use a layout-aware extractor rather than writing rules: <code>pdfplumber</code> and <code>PyMuPDF</code> expose positions and tables; <code>docling</code> and <code>unstructured</code> convert whole documents into structured markdown; cloud services such as Azure AI Document Intelligence and AWS Textract handle forms and tables at scale. <strong>Scanned PDFs</strong> are images with no text at all and need OCR (optical character recognition), or a vision model reading the page. Whatever you use, open a sample of the output and read it: extraction errors are silent.</p></div></div>
+</section>
+
+<section class="sec" id="docx">
+  <h2><span class="n">4</span>Word documents: structure is stored</h2>
+  <p>Word files keep structure explicitly: every paragraph has a style such as "Heading 1" or "List Number", and tables are real table objects. The work is mapping those to markdown.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">read_docx.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">from</span> docx <span class="tk-k">import</span> Document
+
+
+<span class="tk-k">def</span> <span class="tk-f">docx_to_markdown</span>(path):
+    doc = Document(path)
+    lines, number = [], <span class="tk-n">0</span>
+    <span class="tk-k">for</span> p <span class="tk-k">in</span> doc.paragraphs:                         <span class="tk-c"># Word keeps a style name on every paragraph</span>
+        style = p.style.name
+        <span class="tk-k">if</span> style.startswith(<span class="tk-s">"Heading"</span>):
+            level = <span class="tk-f">int</span>(style.split()[-<span class="tk-n">1</span>])
+            lines.append(<span class="tk-s">"#"</span> * level + <span class="tk-s">" "</span> + p.text)
+            number = <span class="tk-n">0</span>
+        <span class="tk-k">elif</span> style == <span class="tk-s">"List Number"</span>:
+            number += <span class="tk-n">1</span>
+            lines.append(<span class="tk-s">f"</span>{number}<span class="tk-s">. </span>{p.text}<span class="tk-s">"</span>)
+        <span class="tk-k">elif</span> p.text.strip():
+            lines.append(p.text)
+    <span class="tk-k">for</span> table <span class="tk-k">in</span> doc.tables:                         <span class="tk-c"># tables are stored separately from paragraphs</span>
+        rows = [[cell.text <span class="tk-k">for</span> cell <span class="tk-k">in</span> row.cells] <span class="tk-k">for</span> row <span class="tk-k">in</span> table.rows]
+        lines.append(<span class="tk-s">"| "</span> + <span class="tk-s">" | "</span>.join(rows[<span class="tk-n">0</span>]) + <span class="tk-s">" |"</span>)
+        lines.append(<span class="tk-s">"|"</span> + <span class="tk-s">"---|"</span> * <span class="tk-f">len</span>(rows[<span class="tk-n">0</span>]))
+        lines += [<span class="tk-s">"| "</span> + <span class="tk-s">" | "</span>.join(r) + <span class="tk-s">" |"</span> <span class="tk-k">for</span> r <span class="tk-k">in</span> rows[<span class="tk-n">1</span>:]]
+    <span class="tk-k">return</span> <span class="tk-s">"\n"</span>.join(lines)
+
+
+<span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
+    <span class="tk-f">print</span>(docx_to_markdown(<span class="tk-s">"docs/onboarding.docx"</span>))
+    <span class="tk-f">print</span>(<span class="tk-s">"\nparagraph styles found:"</span>, <span class="tk-f">sorted</span>({p.style.name <span class="tk-k">for</span> p <span class="tk-k">in</span> Document(<span class="tk-s">"docs/onboarding.docx"</span>).paragraphs}))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre># Onboarding a new team
+New teams get a 14-day trial of the Team plan. During the trial all features are available.
+## Adding teammates
+1. Open Settings &gt; Members and choose Invite.
+2. Enter their work email address.
+3. Pick a role: Viewer, Editor or Admin.
+## Roles
+| Role | Can do |
+|---|---|
+| Viewer | read projects |
+| Editor | change projects |
+| Admin | manage billing and members |
+
+paragraph styles found: ['Heading 1', 'Heading 2', 'List Number', 'Normal']</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>Document(path).paragraphs</code></strong>: <code>python-docx</code> opens the file and lists its paragraphs; <code>p.style.name</code> is the style, <code>p.text</code> the text.</li>
+    <li><strong>Headings</strong>: <code>int(style.split()[-1])</code> takes the level from "Heading 2", and <code>"#" * level</code> makes the markdown marker.</li>
+    <li><strong>Numbered lists</strong>: Word stores the numbering as formatting, not text, so the code counts items itself and resets the count at each heading.</li>
+    <li><strong><code>doc.tables</code></strong> are separate from the paragraphs; each row's cells become one markdown table line, with a <code>|---|</code> separator after the header row.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The structure comes through intact:</strong> two heading levels, a numbered list and a table, because the author used styles.</li>
+    <li><strong>Only four styles are used</strong> in this file. In real company documents people often fake headings with bold text and fake lists with typed numbers, which no style detects; check a sample.</li>
+    <li><strong>The table comes after all the paragraphs</strong>, because this simple code reads paragraphs and tables separately. Here that matches the document, since the table is its last element; in a file with text after a table, the table would land in the wrong section. Keeping exact order needs walking the document body element by element; libraries like <code>docling</code> do this for you.</li>
+  </ul>
+</section>
+
+<section class="sec" id="records">
+  <h2><span class="n">5</span>One format for everything: records with metadata</h2>
+  <p>The last step turns every document into the same shape: a list of sections, each with its text and the facts needed later. Which file it came from and which page or section, so an answer can cite it (lesson 3.2's document ids); and in real systems also dates and permissions, so outdated or restricted content can be filtered out.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">to_records.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 54 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> re
+<span class="tk-k">import</span> unicodedata
+
+<span class="tk-k">from</span> pydantic <span class="tk-k">import</span> BaseModel
+<span class="tk-k">from</span> pypdf <span class="tk-k">import</span> PdfReader
+
+<span class="tk-k">from</span> pdf_layout <span class="tk-k">import</span> page_to_markdown
+<span class="tk-k">from</span> read_docx <span class="tk-k">import</span> docx_to_markdown
+<span class="tk-k">from</span> read_html <span class="tk-k">import</span> html_to_markdown
+
+
+<span class="tk-k">class</span> <span class="tk-f">Section</span>(BaseModel):
+    <span class="tk-s">"""One piece of a document, with everything needed later to cite and filter it."""</span>
+    source: str
+    page: int | <span class="tk-k">None</span>
+    title: str
+    text: str
+
+
+<span class="tk-k">def</span> <span class="tk-f">tidy</span>(text):
+    text = unicodedata.normalize(<span class="tk-s">"NFKC"</span>, text)
+    text = re.sub(<span class="tk-s">r"(\w)-\n(\w)"</span>, <span class="tk-s">r"\1\2"</span>, text)           <span class="tk-c"># re-join words split across lines</span>
+    text = re.sub(<span class="tk-s">r"\n(?=[a-z])"</span>, <span class="tk-s">" "</span>, text)               <span class="tk-c"># a line that continues a sentence joins the previous one</span>
+    <span class="tk-k">return</span> re.sub(<span class="tk-s">r"[ \t]+"</span>, <span class="tk-s">" "</span>, text).strip()
+
+
+<span class="tk-k">def</span> <span class="tk-f">split_sections</span>(markdown, source, page=<span class="tk-k">None</span>):
+    <span class="tk-s">"""Cut a markdown text at its headings; each heading starts a new section."""</span>
+    sections, title, body = [], <span class="tk-s">"(untitled)"</span>, []
+    <span class="tk-k">for</span> line <span class="tk-k">in</span> markdown.splitlines():
+        <span class="tk-k">if</span> line.startswith(<span class="tk-s">"#"</span>):
+            <span class="tk-k">if</span> body:
+                sections.append(Section(source=source, page=page, title=title, text=tidy(<span class="tk-s">"\n"</span>.join(body))))
+            title, body = line.lstrip(<span class="tk-s">"# "</span>).strip(), []
+        <span class="tk-k">else</span>:
+            body.append(line)
+    <span class="tk-k">if</span> body:
+        sections.append(Section(source=source, page=page, title=title, text=tidy(<span class="tk-s">"\n"</span>.join(body))))
+    <span class="tk-k">return</span> sections
+
+
+records = []
+<span class="tk-k">for</span> n, page <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(PdfReader(<span class="tk-s">"docs/backup_policy.pdf"</span>).pages, start=<span class="tk-n">1</span>):
+    records += split_sections(page_to_markdown(page), <span class="tk-s">"backup_policy.pdf"</span>, page=n)
+records += split_sections(docx_to_markdown(<span class="tk-s">"docs/onboarding.docx"</span>), <span class="tk-s">"onboarding.docx"</span>)
+records += split_sections(html_to_markdown(<span class="tk-s">"docs/faq.html"</span>), <span class="tk-s">"faq.html"</span>)
+
+<span class="tk-k">for</span> r <span class="tk-k">in</span> records:
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{r.source:<span class="tk-s">18s</span>}<span class="tk-s"> page </span>{<span class="tk-f">str</span>(r.page <span class="tk-k">or</span> <span class="tk-s">'-'</span>):<span class="tk-s">2s</span>}<span class="tk-s"> </span>{r.title!r:<span class="tk-s">32s</span>}<span class="tk-s"> </span>{<span class="tk-f">len</span>(r.text):<span class="tk-s">4d</span>}<span class="tk-s"> chars</span><span class="tk-s">"</span>)
+<span class="tk-k">with</span> <span class="tk-f">open</span>(<span class="tk-s">"sections.jsonl"</span>, <span class="tk-s">"w"</span>, encoding=<span class="tk-s">"utf-8"</span>) <span class="tk-k">as</span> f:
+    <span class="tk-k">for</span> r <span class="tk-k">in</span> records:
+        f.write(r.model_dump_json() + <span class="tk-s">"\n"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\n</span>{<span class="tk-f">len</span>(records)}<span class="tk-s"> sections saved. One of them:</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(records[<span class="tk-n">1</span>].model_dump_json(indent=<span class="tk-n">1</span>))</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>backup_policy.pdf  page 1  'Backup policy'                   388 chars
+backup_policy.pdf  page 2  'Moving backups'                  144 chars
+backup_policy.pdf  page 2  'Plan limits'                     114 chars
+onboarding.docx    page -  'Onboarding a new team'            91 chars
+onboarding.docx    page -  'Adding teammates'                121 chars
+onboarding.docx    page -  'Roles'                           122 chars
+faq.html           page -  'Can I change my plan later?'      82 chars
+faq.html           page -  'Where is my data stored?'         89 chars
+
+8 sections saved. One of them:
+{
+ "source": "backup_policy.pdf",
+ "page": 2,
+ "title": "Moving backups",
+ "text": "Customers can move backups to another region from Settings &gt; Storage. Moving takes up to 24 hours and the project stays available while it runs."
+}</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>class Section(BaseModel)</code></strong>: the record shape, validated by Pydantic (lesson 3.3). <code>page: int | None</code> means "a whole number, or nothing" for formats without pages.</li>
+    <li><strong><code>tidy(text)</code></strong>: the clean-up from section 3, plus <code>\n(?=[a-z])</code>, which joins a line break followed by a lowercase letter (a sentence continuing) while leaving table rows, which start with <code>|</code>, on their own lines.</li>
+    <li><strong><code>split_sections(markdown, source, page)</code></strong> walks the lines; each heading closes the current section and starts a new one with that heading as its title.</li>
+    <li><strong>The three readers</strong> are imported from the earlier scripts, so each format has exactly one piece of code that handles it. The PDF is processed page by page so each section knows its page.</li>
+    <li><strong><code>model_dump_json()</code></strong> writes each record as one line of <code>sections.jsonl</code>, the input for lesson 4.2.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Eight sections from three files,</strong> each with a source, a page where there is one, and a meaningful title taken from the document's own headings.</li>
+    <li><strong>The sample record is clean:</strong> one paragraph, no header, no page number, no broken lines, with its source and page attached.</li>
+    <li><strong>The FAQ's top heading is not a section,</strong> because it had no text of its own. Each question became its own section, which is exactly the unit a user's question will match.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Practices that save rework</div>
+    <p>Keep the original files and record a hash of each (lesson 2.6) so only changed files are reprocessed; store the extracted text so you can inspect and diff it; record the extractor and its version in the metadata; and remove or mask personal data here, before it is copied into indexes and prompts. When answers are wrong, look at the extracted text first: it is the most common cause.</p></div></div>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why can't a better embedding model fix bad extraction?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Embeddings and search only work with the text they are given. If a table was flattened so the relation between "Team" and "30 days" is gone, or junk was mixed in, that information is lost before any model sees it.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">How did read_pdf.py detect running headers, and why did it need a separate rule for page numbers?</span><span class="chev"></span></summary>
+    <div class="ans"><p>It counted on how many pages each line appears; lines on every page are headers or footers. Page numbers differ on each page ("Page 1 of 2", "Page 2 of 2"), so counting misses them and a pattern is needed.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">A PDF gives no text at all from extract_text. What is the likely cause and the fix?</span><span class="chev"></span></summary>
+    <div class="ans"><p>It is a scan: the pages are images. Run OCR (for example Tesseract, or a cloud document service) or a vision model to read the text, and check the result, since OCR makes errors of its own.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q4</span><span class="q">Why store source, page and section with every record?</span><span class="chev"></span></summary>
+    <div class="ans"><p>To cite answers (users and reviewers can check them), to filter by document, date or permission, to reprocess only what changed, and to debug: a wrong answer can be traced to the exact passage that caused it.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q5</span><span class="q">Interview question: "Your RAG system answers questions about pricing tables badly. Where do you look first?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>At the extracted text of the pricing documents. Tables are the most common extraction failure: flattened cells lose their row and column. Switch to a layout-aware extractor that outputs tables as markdown or HTML, keep each table with its heading, then re-evaluate retrieval.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Document processing turns files into clean, structured records with metadata; it sets the ceiling for everything RAG can do.</p>
+  <ul>
+    <li>Web pages: keep the main content, drop navigation, banners, scripts and footers; turn headings into markdown.</li>
+    <li>PDFs hold positioned characters, not structure: remove running headers and page numbers, repair hyphenation and line breaks, and use font size and position (or a layout-aware tool) to recover headings and tables.</li>
+    <li>Word files store structure as styles and tables; map them to markdown, but expect faked headings in real files.</li>
+    <li>Normalise Unicode (NFKC); read samples of the output, because extraction errors are silent.</li>
+    <li>Produce one record shape for every format, with source, page and section for citations and filtering.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>chunking</strong>. Cutting these sections into pieces of the right size for search, and why the size and the cut points matter.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

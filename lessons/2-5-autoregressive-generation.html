@@ -39,7 +39,7 @@
     <p>The loop itself is plain Python. The model has no idea it is in a loop; it is called fresh each time with a sequence one token longer.</p></div></div>
   <p>The model below is the real next-word model trained in lesson 2.2 on 29 sentences. It sees only the previous word, which makes its behaviour easy to follow. Save it as <code>tiny_model.py</code>; it trains in about a second when imported.</p>
     <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">tiny_model.py</span><button class="copy">Copy</button></div>
-<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+<details class="fold"><summary><span class="fc">Show the code · 65 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
 
 <span class="tk-c"># the 29-sentence corpus and next-word model from lesson 2.2, trained again here</span>
 corpus = <span class="tk-s">"""
@@ -103,7 +103,13 @@ E, W = train()
 <span class="tk-k">def</span> <span class="tk-f">next_token_probs</span>(token_id):
     logits = E[token_id] @ W
     p = np.exp(logits - logits.max())
-    <span class="tk-k">return</span> p / p.sum()</code></pre></div>
+    <span class="tk-k">return</span> p / p.sum()</code></pre></details></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>corpus</code>, <code>vocab</code>, <code>ix</code></strong>: the 29 sentences, the word list and the word-to-row dictionary from lesson 2.2.</li>
+    <li><strong><code>train(...)</code></strong>: the lesson 2.2 training loop packed into a function, returning the trained <code>E</code> and <code>W</code>. It runs once when the file is imported.</li>
+    <li><strong><code>next_token_probs(token_id)</code></strong>: one forward pass: look up the row, multiply by <code>W</code>, softmax. This is "the model".</li>
+  </ul>
     <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">generate.py</span><button class="copy">Copy</button></div>
 <pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
 
@@ -163,6 +169,14 @@ sampled, seed 2: 'chased the house'  (stop)</pre></div></div>
     </svg></div>
     <figcaption>The generation loop from generate.py. Every new token is one full trip through the model; the loop is ordinary Python around it.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>tokens</code> and <code>new</code></strong>: the prompt as row numbers, and the generated words.</li>
+    <li><strong><code>while True:</code></strong>: the loop runs until one of the three <code>return</code> lines ends it.</li>
+    <li><strong>The limit check</strong>: comes first: with <code>max_tokens</code> words already generated, stop with "length".</li>
+    <li><strong><code>p ** (1 / temperature)</code></strong>: raising probabilities to the power 1/T is the same as dividing the logits by T (lesson 2.8); <code>rng.choice</code> then draws one entry.</li>
+    <li><strong><code>stop in new</code></strong>: after each word, checks for the stop sequence and returns only the words before it.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>"the cat" → "is very lazy", finish_reason=stop.</strong> After "lazy" the most likely next entry was <code>&lt;end&gt;</code>, the end-of-sequence token, so the model itself ended the answer.</li>
@@ -213,7 +227,7 @@ sampled, seed 2: 'chased the house'  (stop)</pre></div></div>
   <h2><span class="n">3</span>The KV cache in code</h2>
   <p>The loop above calls the model on the whole sequence every step. For a transformer that is wasteful: lesson 2.3 showed that, because of the causal mask, the keys and values of earlier tokens never change. A <strong>KV cache</strong> stores them per layer, so each new step processes only the one new token. The script below builds a 4-block, 4-head transformer (random weights, like lesson 2.4) and generates with both methods.</p>
     <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">kv_cache.py</span><button class="copy">Copy</button></div>
-<pre><code><span class="tk-k">import</span> time
+<details class="fold"><summary><span class="fc">Show the code · 81 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> time
 
 <span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
 
@@ -293,34 +307,42 @@ b = generate(prompt, <span class="tk-n">40</span>, use_cache=<span class="tk-k">
 <span class="tk-k">for</span> n_new <span class="tk-k">in</span> (<span class="tk-n">100</span>, <span class="tk-n">200</span>, <span class="tk-n">400</span>):
     t0 = time.perf_counter(); generate(prompt, n_new, use_cache=<span class="tk-k">False</span>); slow = time.perf_counter() - t0
     t0 = time.perf_counter(); generate(prompt, n_new, use_cache=<span class="tk-k">True</span>); fast = time.perf_counter() - t0
-    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{n_new}<span class="tk-s"> new tokens:  no cache </span>{slow:<span class="tk-s">6.2f</span>}<span class="tk-s"> s   cache </span>{fast:<span class="tk-s">5.2f</span>}<span class="tk-s"> s   </span>{slow / fast:<span class="tk-s">4.1f</span>}<span class="tk-s">x faster</span><span class="tk-s">"</span>)</code></pre>
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{n_new}<span class="tk-s"> new tokens:  no cache </span>{slow:<span class="tk-s">6.2f</span>}<span class="tk-s"> s   cache </span>{fast:<span class="tk-s">5.2f</span>}<span class="tk-s"> s   </span>{slow / fast:<span class="tk-s">4.1f</span>}<span class="tk-s">x faster</span><span class="tk-s">"</span>)</code></pre></details>
     <div class="out"><span class="ol">Output · real run</span><pre>same 40 tokens with and without the cache: True
-100 new tokens:  no cache   0.69 s   cache  0.03 s   26.1x faster
-200 new tokens:  no cache   2.32 s   cache  0.06 s   39.8x faster
-400 new tokens:  no cache  12.41 s   cache  0.13 s   94.4x faster</pre></div></div>
+100 new tokens:  no cache   0.60 s   cache  0.03 s   20.0x faster
+200 new tokens:  no cache   4.49 s   cache  0.07 s   61.2x faster
+400 new tokens:  no cache  12.22 s   cache  0.14 s   85.1x faster</pre></div></div>
     <figure class="fig">
     <div class="sv"><svg viewBox="0 0 640 216" role="img" aria-label="Bar chart: generation time without a cache grows much faster than with a KV cache">
       <text x="0" y="14" class="h">Seconds to generate, this run</text>
       <rect x="400" y="4" width="14" height="14" rx="3" style="fill:var(--orange)"/><text x="420" y="15">no cache: recompute all</text>
       <rect x="400" y="24" width="14" height="14" rx="3" style="fill:var(--accent)"/><text x="420" y="35">KV cache: new token only</text>
       <text x="0" y="76" class="v">100 tokens</text>
-      <rect x="90" y="56" width="26.1" height="18" rx="4" class="box o"/>
-      <text x="122.1" y="70">0.69 s</text>
+      <rect x="90" y="56" width="23.1" height="18" rx="4" class="box o"/>
+      <text x="119.1" y="70">0.60 s</text>
       <rect x="90" y="78" width="2.0" height="18" rx="4" class="box a"/>
       <text x="98" y="92">0.03 s</text>
       <text x="0" y="128" class="v">200 tokens</text>
-      <rect x="90" y="108" width="87.9" height="18" rx="4" class="box o"/>
-      <text x="183.9" y="122">2.32 s</text>
-      <rect x="90" y="130" width="2.3" height="18" rx="4" class="box a"/>
-      <text x="98.3" y="144">0.06 s</text>
+      <rect x="90" y="108" width="172.7" height="18" rx="4" class="box o"/>
+      <text x="268.7" y="122">4.49 s</text>
+      <rect x="90" y="130" width="2.7" height="18" rx="4" class="box a"/>
+      <text x="98.7" y="144">0.07 s</text>
       <text x="0" y="180" class="v">400 tokens</text>
       <rect x="90" y="160" width="470.0" height="18" rx="4" class="box o"/>
-      <text x="566.0" y="174">12.41 s</text>
-      <rect x="90" y="182" width="4.9" height="18" rx="4" class="box a"/>
-      <text x="100.9" y="196">0.13 s</text>
+      <text x="566.0" y="174">12.22 s</text>
+      <rect x="90" y="182" width="5.4" height="18" rx="4" class="box a"/>
+      <text x="101.4" y="196">0.14 s</text>
     </svg></div>
     <figcaption>Timings from kv_cache.py on this machine (they vary from run to run). Without the cache, step t reprocesses all t positions, so total work grows with the square of the length; with it, every step does one position's work.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>The set-up</strong>: a random 4-block, 4-head model like lesson 2.4's, with a learned-style position table <code>P</code>.</li>
+    <li><strong><code>forward_full(ids)</code></strong>: the whole sequence through every block, with the causal mask; returns only the last position's logits.</li>
+    <li><strong><code>forward_step(token, pos, cache)</code></strong>: only the new token: it computes its q, k, v in each block, appends k and v to that block's cache with <code>np.concatenate</code>, and attends with its one query over all cached keys.</li>
+    <li><strong><code>generate(prompt, n_new, use_cache)</code></strong>: with the cache it first feeds the prompt in one token at a time (prefill), then each step adds only the new token; without it, every step calls <code>forward_full</code> on everything.</li>
+    <li><strong><code>time.perf_counter()</code></strong>: times both versions for 100, 200 and 400 new tokens.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>The tokens are identical.</strong> The cache is not an approximation: <code>True</code> means all 40 greedy tokens match exactly. It removes repeated work and nothing else.</li>
@@ -377,6 +399,11 @@ users  context  memory GB  step ms  tokens/s per user  tokens/s total
     </svg></div>
     <figcaption>Every generated token needs every weight once. At 2 bytes each, reading 16 GB takes 4.79 ms at 3.35 TB/s; the maths takes 0.016 ms. Decoding one user at a time leaves the GPU mostly waiting.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>read_time</code> and <code>math_time</code></strong>: bytes of weights divided by memory bandwidth, and FLOPs per token divided by arithmetic speed: the two candidate limits for one step.</li>
+    <li><strong>The loop</strong>: for each batch, the bytes read per step are the weights once plus every user's KV cache; the step takes whichever limit is slower, <code>max(...)</code>.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>Reading 16 GB of weights takes 4.79 ms; the maths takes 0.016 ms.</strong> The GPU spends about 99.7% of each step waiting for memory. Decoding is <strong>memory-bandwidth bound</strong>.</li>
@@ -474,6 +501,12 @@ final text: 'Total: 42 units. '</pre></div></div>
     </svg></div>
     <figcaption>Why stop sequences need care when streaming: the stop text can be split across pieces, so a per-piece check misses it (streaming.py prints False). Hold back any tail that could still become the stop text.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>stream_with_stop(pieces, stop)</code></strong>: a generator: <code>yield</code> hands out text as it becomes safe to show.</li>
+    <li><strong><code>text.find(stop)</code></strong>: looks for the full stop sequence in everything received so far; if found, it yields up to it and ends.</li>
+    <li><strong><code>keep = max(...)</code></strong>: the length of the longest end of the text that could still be the start of the stop sequence ("E" for "END"); that tail is held back.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>A per-chunk check misses the stop text</strong> (<code>False</code>), because "END" arrives as ". E" and "ND".</li>
@@ -530,6 +563,11 @@ first_reject = np.where(accepted.all(axis=<span class="tk-n">1</span>), k, accep
 acceptance 0.7   tokens per big pass   k=2: 2.19  k=4: 2.77  k=8: 3.20
 acceptance 0.9   tokens per big pass   k=2: 2.71  k=4: 4.10  k=8: 6.13
 simulated, a=0.7 k=4: 2.77 tokens per pass</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>The formula line</strong>: the expected tokens per big-model pass for each acceptance rate and draft length.</li>
+    <li><strong>The simulation</strong>: <code>rng.random((passes, k)) &lt; a</code> marks each guess accepted with probability a; <code>argmin</code> finds the first rejection, and every pass also adds the big model's own token (<code>+ 1</code>).</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>More tokens per big-model pass when guesses are good.</strong> With 70% of guesses accepted and k = 4, each pass yields 2.77 tokens on average, and the simulation agrees with the formula (2.77).</li>

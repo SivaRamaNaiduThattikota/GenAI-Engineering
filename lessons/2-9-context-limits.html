@@ -116,6 +116,13 @@ history kept: 418 of 500 turns, 109,516 tokens; request is now 123,760 tokens</p
     </svg></div>
     <figcaption>Everything in the request shares one window, including the space the answer will need. The first version is 21,244 tokens over; dropping the 82 oldest turns brings it to 123,760 plus 4,000 for the answer.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>n_tokens(text)</code></strong>: real o200k token count plus 4 for the chat-template markers of a message.</li>
+    <li><strong>The parts</strong>: a system prompt, eight documents, 500 turns of history and a question, made by repeating sentences.</li>
+    <li><strong><code>fits ...?</code></strong>: compares input plus the reserved answer room with the window.</li>
+    <li><strong>The trimming loop</strong>: walks the history from the newest turn (<code>reversed</code>), keeping turns while they fit the remaining budget, and inserts each kept turn at the front to keep the order.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>History is the part that grows.</strong> The system prompt is 73 tokens and the eight documents 14,152, but 500 turns of history are 131,000: more than the whole window by themselves.</li>
@@ -183,6 +190,12 @@ margin = <span class="tk-n">4.0</span>                                         <
     </svg></div>
     <figcaption>From dilution.py. Softmax weights always sum to 1, so every extra token takes a little attention. To keep half the weight on the relevant key, its margin must grow with the log of the context length: 2.6 at 10 keys, 14.3 at a million.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>others</code></strong>: random scores for n other keys; the relevant key scores <code>margin</code> = 4 above them.</li>
+    <li><strong><code>weight</code></strong>: the softmax weight of the relevant key: its exp divided by the sum of all exps.</li>
+    <li><strong><code>needed = np.log(rest)</code></strong>: the margin at which the relevant key would get exactly half the weight.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>With 10 other keys the relevant one gets 0.80 of the weight.</strong> With 1,000 it gets 0.034; with 100,000, 0.0003. Nothing about the relevant token changed, only how much else is in the context.</li>
@@ -291,6 +304,12 @@ retrieve 5 chunks (RAG)        1         4,300     500            $0.0158</pre><
     </svg></div>
     <figcaption>From strategies.py, for 400,000 tokens of documents. Retrieval sends about 1% of the text per question and costs about 1/60 as much as one giant request; map-reduce costs the most but works with any window size.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>Prices and sizes</strong>: illustrative prices per token, 400,000 tokens of documents, 300 tokens of instructions and 500 of answer.</li>
+    <li><strong><code>math.ceil(...)</code></strong>: the number of 8,000-token chunks with 500 tokens of overlap; <code>ceil</code> rounds up.</li>
+    <li><strong><code>options</code></strong>: calls, input tokens and output tokens for each strategy; the loop prices them.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>One giant call costs $1.01 per question</strong> and needs a model whose window exceeds 400,000 tokens, with all of section 3's quality risks.</li>

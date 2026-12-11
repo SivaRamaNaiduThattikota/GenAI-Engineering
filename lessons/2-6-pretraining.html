@@ -69,7 +69,7 @@
   </figure>
   <p>Three of these steps are worth seeing in code. Below are eight "web pages": the same router instructions in different forms, a page with real content, and three kinds of junk.</p>
     <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">clean_data.py</span><button class="copy">Copy</button></div>
-<pre><code><span class="tk-k">import</span> hashlib
+<details class="fold"><summary><span class="fc">Show the code · 73 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> hashlib
 <span class="tk-k">import</span> re
 
 <span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
@@ -141,7 +141,7 @@ kept.remove(<span class="tk-n">3</span>)
     <span class="tk-k">if</span> r:
         <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">doc </span>{i}<span class="tk-s">: dropped by quality rules (</span>{<span class="tk-s">', '</span>.join(r)}<span class="tk-s">)</span><span class="tk-s">"</span>)
         kept.remove(i)
-<span class="tk-f">print</span>(<span class="tk-s">"kept:"</span>, kept)</code></pre>
+<span class="tk-f">print</span>(<span class="tk-s">"kept:"</span>, kept)</code></pre></details>
     <div class="out"><span class="ol">Output · real run</span><pre>doc 1: exact duplicate of doc 0  (hash a37aa393d154)
 doc 2: exact duplicate of doc 0  (hash a37aa393d154)
 doc 0 vs doc 3: true Jaccard 0.86, MinHash estimate 0.85 -&gt; near duplicate
@@ -170,6 +170,14 @@ kept: [0, 4]</pre></div></div>
     </svg></div>
     <figcaption>The eight documents of clean_data.py and what happened to each. Only two survive: one copy of the router text and the photosynthesis text.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>normalise(t)</code></strong>: lowercases and collapses all runs of spaces with a regular expression, so trivial differences disappear before hashing.</li>
+    <li><strong><code>hashlib.sha256(...).hexdigest()[:12]</code></strong>: a fingerprint of the normalised text; identical text always gives the identical fingerprint.</li>
+    <li><strong><code>shingles(t, k=5)</code></strong>: the set of every run of 5 consecutive words; <code>jaccard</code> is shared shingles divided by all shingles.</li>
+    <li><strong><code>minhash(sh, n=128)</code></strong>: for 128 different random "salts", the smallest hash over all shingles. Two documents agree on a position with probability equal to their Jaccard similarity.</li>
+    <li><strong><code>quality(t)</code></strong>: three simple rules: enough words, enough letters, enough distinct words.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>Exact duplicates are found by hashing.</strong> After lowercasing and collapsing spaces, docs 1 and 2 give the same hash as doc 0. A hash turns any text into a short fixed fingerprint, so finding duplicates among billions of pages is a lookup, not a comparison of every pair.</li>
@@ -203,7 +211,7 @@ kept: [0, 4]</pre></div></div>
     <p>Move every parameter a small step against its gradient. The size of the step is the <strong>learning rate</strong>. Nearly all LLMs use the <strong>Adam</strong> optimiser (or its variant AdamW), which keeps a running average of each parameter's gradients and their size, so each parameter gets a sensible step size of its own.</p></div></div>
   <p>The model is a small character-level network in the style of Bengio et al. (2003): it reads the last 8 characters through an embedding table (lesson 2.2) and one hidden layer and predicts the 9th. It is not a transformer, so it trains in about a minute on a laptop, but the data handling, loss, gradients, optimiser, learning-rate schedule and validation are exactly those of a real run. The training text is the plain text of this course's own lessons, lowercased: about 142,000 characters. Any long text file saved as <code>corpus.txt</code> works.</p>
     <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">train_lm.py</span><button class="copy">Copy</button></div>
-<pre><code><span class="tk-k">import</span> json
+<details class="fold"><summary><span class="fc">Show the code · 104 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> json
 
 <span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
 
@@ -306,7 +314,7 @@ n_params = <span class="tk-f">sum</span>(p.size <span class="tk-k">for</span> p 
     json.dump(history, <span class="tk-f">open</span>(<span class="tk-s">"history.json"</span>, <span class="tk-s">"w"</span>))           <span class="tk-c"># for the loss-curve figure</span>
     tokens_seen = STEPS * BATCH
     <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">characters processed: </span>{tokens_seen:<span class="tk-s">,</span>}<span class="tk-s"> (about </span>{tokens_seen / <span class="tk-f">len</span>(train_data):<span class="tk-s">.0f</span>}<span class="tk-s"> passes over the training text)</span><span class="tk-s">"</span>)
-    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">compute, 6 x parameters x tokens: </span>{<span class="tk-n">6</span> * n_params * tokens_seen:<span class="tk-s">.2e</span>}<span class="tk-s"> FLOPs</span><span class="tk-s">"</span>)</code></pre>
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">compute, 6 x parameters x tokens: </span>{<span class="tk-n">6</span> * n_params * tokens_seen:<span class="tk-s">.2e</span>}<span class="tk-s"> FLOPs</span><span class="tk-s">"</span>)</code></pre></details>
     <div class="out"><span class="ol">Output · real run</span><pre>142,445 characters, vocabulary 63, 50,223 parameters
 random guessing would score ln(63) = 4.14
 sample before training: 'the model ]z,z6=s&lt;a na7p6?+&lt;/3n4[|{la4-|])fpex!_?"gtd3s]]n,rip/q.\'ttv@4\ngls40gr{,[w=d ixswh2o0s%s-:7j.;\n3=(f;lh&gt;ugr8a/}2'
@@ -358,6 +366,16 @@ compute, 6 x parameters x tokens: 6.17e+11 FLOPs</pre></div></div>
     </svg></div>
     <figcaption>Text the model wrote from the prompt "the model " at three points of the same run (sampled at temperature 0.8). It learns characters, then common words and spacing, then fragments of real phrases from the course.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>Data</strong>: the text becomes one long array of character IDs; the first 90% is for training, the rest for validation.</li>
+    <li><strong><code>params</code></strong>: the embedding table <code>C</code>, the hidden layer <code>W1</code>, <code>b1</code> and the output layer <code>W2</code>, <code>b2</code>: about 50,000 numbers.</li>
+    <li><strong><code>batch(source, size)</code></strong>: picks random start positions and returns 8 characters of context and the character after each.</li>
+    <li><strong><code>loss_and_grads(X, y)</code></strong>: forward pass, cross-entropy loss, then the gradients by hand: through the output layer, through <code>tanh</code> (its slope is 1 − a²), into the hidden layer and back to the used embedding rows.</li>
+    <li><strong><code>lr_at(step, total)</code></strong>: the schedule: linear warm-up for 200 steps, then a cosine curve down to 10% of the peak.</li>
+    <li><strong>The Adam update</strong>: <code>m</code> and <code>s</code> are running averages of each gradient and its square; the step is the average divided by its typical size, so every parameter moves at a sensible rate.</li>
+    <li><strong><code>sample(...)</code></strong>: generates text from the model with temperature 0.8, as in lesson 2.5.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>The first loss is exactly random guessing.</strong> 4.143 at step 1 against ln(63) = 4.14: with 63 possible characters and no knowledge, each gets probability 1/63. This check is worth doing on any training run; a very different first loss means a bug.</li>
@@ -456,6 +474,11 @@ Chinchilla-optimal tokens for 8B parameters (20 per parameter): 1.61e+11</pre></
     </svg></div>
     <figcaption>From compute.py. The run in this lesson and Llama 3.1 405B differ by a factor of about 60 trillion in compute, yet the loop is the same: predict the next token, measure the loss, nudge every weight.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>runs</code></strong>: parameters and training tokens from the published papers and model cards.</li>
+    <li><strong><code>6 * n * d</code></strong>: the 6ND rule; dividing by the GPU's speed at 40% utilisation and by 3,600 gives GPU hours.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>Llama 3.1 405B: 3.79 × 10²⁵ FLOPs.</strong> Meta's paper reports 3.8 × 10²⁵, so the simple rule is accurate for real runs. Its model card reports 30.84 million H100 GPU hours, close to the 26.6 million estimated here at 40% utilisation; the extra covers what real runs lose to communication between thousands of GPUs and to failures and restarts.</li>

@@ -651,3 +651,13 @@ details.disc summary:active,.toc summary:active{scale:.985}
     @keyframes fig-fade{from{opacity:0;translate:0 4px}to{opacity:1;translate:0 0}}
   }
 }
+
+/* long code and long outputs fold behind a toggle */
+details.fold>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;padding:11px 16px;font-size:0.8125rem;font-weight:600;color:var(--ink);transition:background .25s}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary:hover{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+details.fold>summary .fo,details.fold[open]>summary .fc{display:none}
+details.fold[open]>summary .fo{display:inline}
+details.fold>summary .chev{width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);transition:transform .6s var(--spring);margin-left:2px}
+details.fold[open]>summary .chev{transform:rotate(-135deg) translate(-2px,-2px)}
+.out details.fold>summary{padding:6px 16px 10px}

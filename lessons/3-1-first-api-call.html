@@ -136,7 +136,7 @@ not JSON: Expecting property name enclosed in double quotes: line 1 column 2 (ch
   <h2><span class="n">3</span>A model server on your own machine</h2>
   <p>To make real calls without spending money or needing an account, this lesson uses a small server that runs on your computer and follows exactly the format of real chat APIs (the "chat completions" format that OpenAI introduced and that many other providers and local tools also accept). The model behind it is the tiny next-word model from lesson 2.5, so it writes short, odd sentences, but every request, header, status code, error and token count is real HTTP. Save it as <code>server.py</code> next to <code>tiny_model.py</code> from lesson 2.5. You do not need to understand every line; section 6 explains the important checks.</p>
     <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">server.py</span><button class="copy">Copy</button></div>
-<pre><code><span class="tk-s">"""A stand-in LLM server on your own machine. It speaks the same request and response format
+<details class="fold"><summary><span class="fc">Show the code · 95 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""A stand-in LLM server on your own machine. It speaks the same request and response format
 as real chat APIs, but the "model" behind it is the tiny next-word model from lesson 2.5."""</span>
 <span class="tk-k">import</span> json
 <span class="tk-k">import</span> threading
@@ -230,7 +230,7 @@ recent = []
 
 <span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
     <span class="tk-f">print</span>(<span class="tk-s">"Serving on http://127.0.0.1:8000  (Ctrl+C to stop)"</span>)
-    ThreadingHTTPServer((<span class="tk-s">"127.0.0.1"</span>, <span class="tk-n">8000</span>), Handler).serve_forever()</code></pre></div>
+    ThreadingHTTPServer((<span class="tk-s">"127.0.0.1"</span>, <span class="tk-n">8000</span>), Handler).serve_forever()</code></pre></details></div>
   <h3>How the code works</h3>
   <ul>
     <li><strong><code>class Handler(BaseHTTPRequestHandler)</code></strong>: Python's standard library already knows how to receive HTTP. We only write what happens for a POST, in <code>do_POST</code>.</li>
@@ -279,9 +279,9 @@ req = urllib.request.Request(
     <div class="out"><span class="ol">Output · real run</span><pre>status: 200 OK
 content type: application/json
 {
-  "id": "chatcmpl-f5dd51ece15e",
+  "id": "chatcmpl-6cc024c9326d",
   "object": "chat.completion",
-  "created": 1796991750,
+  "created": 1796998308,
   "model": "tiny-1",
   "choices": [
     {

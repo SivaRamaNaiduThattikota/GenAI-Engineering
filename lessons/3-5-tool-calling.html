@@ -62,7 +62,7 @@
   <h2><span class="n">2</span>Describing tools</h2>
   <p>Each tool is a Python function plus a description of its arguments. Pydantic (lesson 3.3) gives the schema and the validation from one class. Save this as <code>tools_def.py</code>:</p>
     <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">tools_def.py</span><button class="copy">Copy</button></div>
-<pre><code><span class="tk-k">import</span> json
+<details class="fold"><summary><span class="fc">Show the code · 47 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> json
 
 <span class="tk-k">from</span> pydantic <span class="tk-k">import</span> BaseModel, Field, ValidationError
 
@@ -108,7 +108,7 @@ TOOLS = {  <span class="tk-c"># name -&gt; (function, argument model, descriptio
 
 
 <span class="tk-k">if</span> __name__ == <span class="tk-s">"__main__"</span>:
-    <span class="tk-f">print</span>(json.dumps(tool_schemas()[<span class="tk-n">1</span>], indent=<span class="tk-n">1</span>))</code></pre>
+    <span class="tk-f">print</span>(json.dumps(tool_schemas()[<span class="tk-n">1</span>], indent=<span class="tk-n">1</span>))</code></pre></details>
     <div class="out"><span class="ol">Output · real run</span><pre>{
  "type": "function",
  "function": {
@@ -224,7 +224,7 @@ Tell me about the cat
   <h2><span class="n">4</span>Tools with consequences</h2>
   <p>Reading the weather is harmless. Issuing a refund, sending an email or deleting a record is not, and the model's decision to call such a tool can be wrong or manipulated by injected text (lesson 3.2). Tools with side effects need a person, or a strict rule, between the model's request and the action.</p>
     <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">tool_approval.py</span><button class="copy">Copy</button></div>
-<pre><code><span class="tk-k">import</span> json
+<details class="fold"><summary><span class="fc">Show the code · 44 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> json
 
 <span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
 
@@ -267,7 +267,7 @@ result = run_tool_checked(call.function.name, call.function.arguments)
 messages += [r.choices[<span class="tk-n">0</span>].message.model_dump(exclude_none=<span class="tk-k">True</span>), {<span class="tk-s">"role"</span>: <span class="tk-s">"tool"</span>, <span class="tk-s">"tool_call_id"</span>: call.id, <span class="tk-s">"content"</span>: result}]
 final = client.chat.completions.create(model=<span class="tk-s">"tiny-1"</span>, messages=messages, tools=tools_def.tool_schemas(), temperature=<span class="tk-n">0</span>)
 <span class="tk-f">print</span>(<span class="tk-s">"final answer:"</span>, repr(final.choices[<span class="tk-n">0</span>].message.content))
-<span class="tk-f">print</span>(<span class="tk-s">"refunds actually issued:"</span>, refunds)</code></pre>
+<span class="tk-f">print</span>(<span class="tk-s">"refunds actually issued:"</span>, refunds)</code></pre></details>
     <div class="out"><span class="ol">Output · real run</span><pre>model asks: send_refund({"order_id": "98765"})
   approval requested: send_refund({'order_id': '98765'}) -&gt; declined
 final answer: 'According to the tool: error: the user did not approve this action'

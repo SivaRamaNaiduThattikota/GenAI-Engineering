@@ -120,7 +120,7 @@ cut off         FAIL  ValueError: no JSON object found</pre></div></div>
 
     <span class="tk-f">print</span>(<span class="tk-s">"JSON schema sent to the API:"</span>)
     <span class="tk-f">print</span>(json.dumps(Ticket.model_json_schema(), indent=<span class="tk-n">1</span>))</code></pre>
-    <div class="out"><span class="ol">Output · real run</span><pre>valid: category='outage' priority=5 summary='Dashboard down since 9am' needs_human=True
+    <div class="out"><span class="ol">Output · real run</span><details class="fold"><summary><span class="fc">Show the full output · 47 lines</span><span class="fo">Hide the output</span><span class="chev"></span></summary><pre>valid: category='outage' priority=5 summary='Dashboard down since 9am' needs_human=True
 typed fields: 6 True
 invalid: 4 problems
    category -&gt; Input should be 'billing', 'outage', 'how-to' or 'other'
@@ -166,7 +166,7 @@ JSON schema sent to the API:
  ],
  "title": "Ticket",
  "type": "object"
-}</pre></div></div>
+}</pre></details></div></div>
   <h3>How the code works</h3>
   <ul>
     <li><strong><code>class Ticket(BaseModel)</code></strong>: a data class. Each line <code>name: type</code> declares a required field with its type.</li>

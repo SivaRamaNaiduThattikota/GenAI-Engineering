@@ -109,7 +109,7 @@ need = weights_gb(<span class="tk-n">8.03e9</span>, <span class="tk-n">4</span>)
   <h2><span class="n">3</span>Quantisation: what fewer bits cost</h2>
   <p>Models are trained with 16- or 32-bit numbers, but each weight does not need that much precision to work. <strong>Quantisation</strong> stores weights as small integers plus a scale. The simplest method, absmax: for each row, find the largest absolute value, map it to the largest integer (127 for 8 bits, 7 for 4 bits), and round every weight in the row to the nearest step. Apply it to the trained tiny model and measure:</p>
     <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">quantize.py</span><button class="copy">Copy</button></div>
-<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+<details class="fold"><summary><span class="fc">Show the code · 45 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
 
 <span class="tk-k">import</span> tiny_model <span class="tk-k">as</span> tm
 
@@ -153,7 +153,7 @@ base_next = next_words(tm.E, tm.W)
     size = (tm.E.size + tm.W.size) * bits / <span class="tk-n">8</span> + (sE.size + sW.size) * <span class="tk-n">4</span>
     err = <span class="tk-f">max</span>(np.abs(E2 - tm.E).max(), np.abs(W2 - tm.W).max())
     same = (next_words(E2, W2) == base_next)[clear].mean()
-    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-s">'int'</span> + <span class="tk-f">str</span>(bits):<span class="tk-s">9s</span>}<span class="tk-s"> </span>{<span class="tk-f">int</span>(size):<span class="tk-s">7,d</span>}<span class="tk-s"> </span>{err:<span class="tk-s">10.4f</span>}<span class="tk-s"> </span>{corpus_loss(E2, W2):<span class="tk-s">6.3f</span>}<span class="tk-s"> </span>{same:<span class="tk-s">15.0%</span>}<span class="tk-s">"</span>)</code></pre>
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-s">'int'</span> + <span class="tk-f">str</span>(bits):<span class="tk-s">9s</span>}<span class="tk-s"> </span>{<span class="tk-f">int</span>(size):<span class="tk-s">7,d</span>}<span class="tk-s"> </span>{err:<span class="tk-s">10.4f</span>}<span class="tk-s"> </span>{corpus_loss(E2, W2):<span class="tk-s">6.3f</span>}<span class="tk-s"> </span>{same:<span class="tk-s">15.0%</span>}<span class="tk-s">"</span>)</code></pre></details>
     <div class="out"><span class="ol">Output · real run</span><pre>version     bytes  max error   loss  same next word
 float32     6,720     0.0000  0.855            100%
 int8        2,240     0.0163  0.855            100%
@@ -223,7 +223,7 @@ seconds = time.perf_counter() - t0
 n = r.usage.completion_tokens
 <span class="tk-f">print</span>(<span class="tk-s">f"</span>{n}<span class="tk-s"> tokens in </span>{seconds:<span class="tk-s">.2f</span>}<span class="tk-s">s = </span>{n / seconds:<span class="tk-s">.0f</span>}<span class="tk-s"> tokens per second</span><span class="tk-s">"</span>)
 <span class="tk-f">print</span>(<span class="tk-s">"data left this computer: no (the server address is 127.0.0.1)"</span>)</code></pre>
-    <div class="out"><span class="ol">Output · real run</span><pre>60 tokens in 2.10s = 29 tokens per second
+    <div class="out"><span class="ol">Output · real run</span><pre>60 tokens in 2.05s = 29 tokens per second
 data left this computer: no (the server address is 127.0.0.1)</pre></div></div>
   <h3>How the code works</h3>
   <ul>

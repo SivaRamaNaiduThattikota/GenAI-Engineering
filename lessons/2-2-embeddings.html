@@ -263,6 +263,13 @@ same numbers:  True
 input shape:   (4, 4)
 rows 0 and 2 equal: True</pre></div></div>
 
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>rng.normal(size=(V, d)).round(2)</code></strong>: a random table with V = 6 rows and d = 4 columns, standing in for a trained embedding table.</li>
+    <li><strong><code>one_hot[token_id] = 1</code></strong>: a vector of six zeros with a 1 at position 3.</li>
+    <li><strong><code>E[token_id]</code> vs <code>one_hot @ E</code></strong>: reading row 3 directly, and multiplying the one-hot vector by the table (<code>@</code> is matrix multiplication). <code>np.array_equal</code> confirms they give the same numbers.</li>
+    <li><strong><code>E[ids]</code></strong>: indexing with a list reads several rows at once: one row per token of the input, in order, shape (4, d).</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><code>E[token_id]</code> and <code>one_hot @ E</code> give the same four numbers. Real frameworks always do the first, because building a 200,019-long one-hot vector per token would waste memory and time.</li>
@@ -440,6 +447,13 @@ after normalising, dot = cosine: 1.0</pre></div></div>
     </svg></div>
     <figcaption>The three vectors from similarity.py, drawn to scale. Euclidean distance is fooled by length; cosine similarity is not.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>np.array([2.0, 1.0])</code></strong>: three small 2-number vectors, so the results can be checked by hand.</li>
+    <li><strong><code>u @ v</code></strong>: the dot product; <code>np.linalg.norm(u)</code> is the length of a vector. <code>cosine</code> divides one by the other.</li>
+    <li><strong><code>np.linalg.norm(a - v)</code></strong>: the Euclidean distance: the length of the difference.</li>
+    <li><strong><code>an, bn = a / np.linalg.norm(a), ...</code></strong>: scales both vectors to length 1, after which the plain dot product equals the cosine.</li>
+  </ul>
 
   <h3>Two details matter</h3>
   <div class="point"><div class="point-n">1</div><div>
@@ -490,9 +504,14 @@ the dog guarded the house
 """</span>.split(<span class="tk-s">"\n"</span>)
 sentences = [s.split() <span class="tk-k">for</span> s <span class="tk-k">in</span> corpus <span class="tk-k">if</span> s.strip()]</code></pre></div>
 
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>"""..."""</code></strong>: a multi-line string holding the 29 sentences.</li>
+    <li><strong><code>.split("\n")</code> and <code>[s.split() for s in corpus if s.strip()]</code></strong>: cut the text into lines, drop empty ones, and split each line into a list of words.</li>
+  </ul>
   <p>Now the smallest possible next-word model: look up the current word's row in <code>E</code>, multiply by an output matrix <code>W</code> to get one score (logit) per vocabulary word, apply softmax, and train with the cross-entropy loss from lesson 1.2. Only NumPy, with the gradients written out by hand.</p>
   <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">learn_embeddings.py</span><button class="copy">Copy</button></div>
-<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+<details class="fold"><summary><span class="fc">Show the code · 58 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
 
 <span class="tk-k">from</span> corpus <span class="tk-k">import</span> sentences  <span class="tk-c"># the 29 sentences above</span>
 vocab = <span class="tk-f">sorted</span>({w <span class="tk-k">for</span> s <span class="tk-k">in</span> sentences <span class="tk-k">for</span> w <span class="tk-k">in</span> s} | {<span class="tk-s">"&lt;end&gt;"</span>})
@@ -549,7 +568,7 @@ report(<span class="tk-s">"after: "</span>)
 <span class="tk-k">for</span> w <span class="tk-k">in</span> [<span class="tk-s">"cat"</span>, <span class="tk-s">"tea"</span>, <span class="tk-s">"bus"</span>, <span class="tk-s">"morning"</span>]:
     <span class="tk-f">print</span>(w, <span class="tk-s">"-&gt;"</span>, nearest(w))
 words = [<span class="tk-s">"cat"</span>, <span class="tk-s">"dog"</span>, <span class="tk-s">"tea"</span>, <span class="tk-s">"coffee"</span>, <span class="tk-s">"car"</span>, <span class="tk-s">"bus"</span>]
-<span class="tk-f">print</span>(<span class="tk-s">"matrix"</span>, [[<span class="tk-f">round</span>(<span class="tk-f">float</span>(cos(a, b)), <span class="tk-n">2</span>) <span class="tk-k">for</span> b <span class="tk-k">in</span> words] <span class="tk-k">for</span> a <span class="tk-k">in</span> words])</code></pre>
+<span class="tk-f">print</span>(<span class="tk-s">"matrix"</span>, [[<span class="tk-f">round</span>(<span class="tk-f">float</span>(cos(a, b)), <span class="tk-n">2</span>) <span class="tk-k">for</span> b <span class="tk-k">in</span> words] <span class="tk-k">for</span> a <span class="tk-k">in</span> words])</code></pre></details>
     <div class="out"><span class="ol">Output · real run</span><pre>before: cat/dog +0.13  tea/coffee -0.20  car/bus -0.36  cat/tea +0.08
 step 0: loss 4.25
 step 3000: loss 0.85
@@ -591,6 +610,15 @@ matrix [[1.0, 0.55, -0.1, -0.12, -0.21, 0.01], [0.55, 1.0, -0.3, -0.44, -0.33, -
     </svg></div>
     <figcaption>Cosine similarity of word pairs from learn_embeddings.py, before and after training. Nobody told the model which words are related; next-word prediction pushed the rows together.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>vocab</code> and <code>ix</code></strong>: the sorted list of distinct words plus <code>&lt;end&gt;</code>, and a dictionary from word to row number.</li>
+    <li><strong><code>pairs</code></strong>: every (word, next word) pair in the corpus, as row numbers; <code>x</code> holds the inputs and <code>y</code> the targets.</li>
+    <li><strong><code>E</code> and <code>W</code></strong>: the embedding table (V × d) and the output layer (d × V), both starting as small random numbers.</li>
+    <li><strong>The training loop</strong>: <code>h = E[x]</code> looks up one row per example; <code>h @ W</code> gives one score per word; the next three lines are softmax; <code>loss</code> is the cross-entropy. <code>g</code> is the gradient of the loss with respect to the scores (probabilities minus 1 at the true word), and <code>gW</code>, <code>gh</code> carry it back to <code>W</code> and to the used rows of <code>E</code>.</li>
+    <li><strong><code>np.add.at(E, x, -lr * gh)</code></strong>: updates only the rows that were used; <code>add.at</code> correctly adds several updates when the same word appears many times.</li>
+    <li><strong><code>nearest(w, k=3)</code></strong>: cosine similarity of one row against all rows at once, then <code>np.argsort(-sims)</code> sorts from most to least similar.</li>
+  </ul>
 
   <h3>Reading the output</h3>
   <ul>

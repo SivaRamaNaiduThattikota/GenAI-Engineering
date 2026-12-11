@@ -1153,6 +1153,14 @@ dog vector the same in both orders? False</pre></div></div>
     </svg></div>
     <figcaption>Each column of the picture is one position's vector from positions.py: blue positive, orange negative. Like the hands of a clock running at different speeds, together they give every position a unique pattern.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>pos[:, None]</code> and <code>i[None, :]</code></strong>: turn the two ranges into a column and a row, so dividing them produces a full (positions × pairs) table of angles in one step (NumPy "broadcasting").</li>
+    <li><strong><code>10000 ** (2 * i / d)</code></strong>: a different speed for each pair of columns: the first pair turns fastest, later pairs ever more slowly.</li>
+    <li><strong><code>pe[:, 0::2] = np.sin(angle)</code></strong>: <code>0::2</code> means every second column starting at 0 (the even columns) get the sines, <code>1::2</code> the odd columns the cosines.</li>
+    <li><strong><code>pe[p] @ pe[p + 3]</code></strong>: the similarity of two positions 3 apart, checked at three different starting points.</li>
+    <li><strong><code>emb[w] + pe[k]</code></strong>: adds the position vector to each word vector, then compares "dog" in the two orders.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>Position 0 is [0, 1, 0, 1, …]</strong> because sin(0) = 0 and cos(0) = 1. Position 1 already differs in the fast columns (0.84, 0.54) and barely in the slow ones (0.10, 1.00).</li>
@@ -1214,6 +1222,13 @@ length before and after rotating: 1.8627 1.8627</pre></div></div>
     </svg></div>
     <figcaption>RoPE for one pair of numbers (0.3 radians per position, chosen for the picture). Rotating both vectors by their position makes the score depend only on the gap between them: rope.py prints −1.5865 for all three distance-3 pairs.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>theta = base ** (-np.arange(0, d, 2) / d)</code></strong>: one rotation speed per pair of numbers, the same idea as the sinusoidal speeds.</li>
+    <li><strong><code>x, y = v[0::2], v[1::2]</code></strong>: splits the vector into its pairs: x holds the first number of each pair, y the second.</li>
+    <li><strong>The two <code>out[...] =</code> lines</strong>: the standard formula for turning a 2D point (x, y) by an angle a.</li>
+    <li><strong><code>rotate(q, qp) @ rotate(k, kp)</code></strong>: the attention score after both vectors are rotated by their positions.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>Three pairs, one score.</strong> Query at 5 with key at 2, at 13 with 10, and at 105 with 102 all score −1.5865. Only the distance (3) matters.</li>
@@ -1311,6 +1326,13 @@ x=+2.0   relu +2.000   gelu +1.955   silu +1.762</pre></div></div>
     </svg></div>
     <figcaption>The bend in the middle of the feed-forward layer. Without it, two matrix multiplications in a row would collapse into one, and the layer could only compute straight-line functions.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>gelu</code> and <code>silu</code></strong>: the two smooth activation functions, written as formulas.</li>
+    <li><strong><code>ffn(x)</code></strong>: <code>gelu(x @ W1) @ W2</code>: widen to 32 numbers, bend, narrow back to 8.</li>
+    <li><strong><code>np.stack([ffn(X[i]) for i in range(n)])</code></strong>: runs the layer on each position separately and stacks the results, to compare with running it on the whole table.</li>
+    <li><strong>The SwiGLU line</strong>: <code>silu(X @ Wg) * (X @ Wu)</code> multiplies two widened copies number by number (the gate), then <code>@ Wd</code> narrows.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>Each position is processed on its own:</strong> running the FFN on the whole (5, 8) table or row by row gives the same result (<code>True</code>). No information moves between positions here; that is attention's job.</li>
@@ -1468,6 +1490,13 @@ how much of the input survives (cosine with x0): plain +0.04 residual +0.28</pre
     </svg></div>
     <figcaption>The length of the vector after each of 48 layers, from residual.py. Without the residual path the signal shrinks below a millionth by layer 24, and nothing of the input is left for later layers or for the gradient.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>Ws</code></strong>: 48 random matrices, one per layer, with small values.</li>
+    <li><strong><code>f(W, x)</code></strong>: stands in for a layer's work: a matrix product and the <code>tanh</code> activation.</li>
+    <li><strong><code>plain = f(W, plain)</code> vs <code>res = res + f(W, res)</code></strong>: the only difference between the two stacks: replace the vector, or add to it.</li>
+    <li><strong><code>np.linalg.norm(...)</code></strong>: the length of the vector, printed at layers 1, 6, 12, 24 and 48; the final line compares the direction with the input using cosine.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>The plain stack collapses.</strong> The length goes from 2.8 after one layer to 0.069 after 6, 0.001 after 12 and prints as 0.000000 from layer 24. Each layer shrinks the signal a little, and 48 small shrinks multiply to nothing.</li>
@@ -1509,6 +1538,12 @@ how much of the input survives (cosine with x0): plain +0.04 residual +0.28</pre
   mean per row [0.0, 0.0]   rms per row [1.0, 1.0]
 rms_norm: [[0.365, 0.73, 1.095, 1.461], [0.365, 0.73, 1.095, 1.461]]
   mean per row [0.913, 0.913]   rms per row [1.0, 1.0]</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>x.mean(axis=-1, keepdims=True)</code></strong>: the mean of each row; <code>keepdims=True</code> keeps it as a column so it can be subtracted from every number in its row.</li>
+    <li><strong><code>layer_norm</code></strong>: subtract the mean, divide by the standard deviation (square root of the variance); <code>eps</code> avoids dividing by zero.</li>
+    <li><strong><code>rms_norm</code></strong>: divide by the root mean square only, without subtracting the mean.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>Size disappears, shape stays.</strong> [2, 4, 6, 8] and [200, 400, 600, 800] point the same way but differ 100 times in size. After either norm they are identical. The next layer sees what the vector says, not how loud it is.</li>
@@ -1551,7 +1586,7 @@ rms_norm: [[0.365, 0.73, 1.095, 1.461], [0.365, 0.73, 1.095, 1.461]]
   </figure>
   <p>The script below builds a complete (untrained) two-block model from the pieces of this lesson and lesson 2.3: embedding lookup, positions, two blocks with four-head causal attention, a final norm and the output layer. It imports from <code>positions.py</code>, <code>norm.py</code> and <code>ffn.py</code>, so keep all the files in one folder.</p>
     <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">block.py</span><button class="copy">Copy</button></div>
-<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+<details class="fold"><summary><span class="fc">Show the code · 48 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
 
 <span class="tk-k">from</span> ffn <span class="tk-k">import</span> gelu
 <span class="tk-k">from</span> norm <span class="tk-k">import</span> rms_norm
@@ -1598,13 +1633,21 @@ logits = rms_norm(x) @ W_out
 probs = softmax(logits)
 <span class="tk-f">print</span>(<span class="tk-s">"logits:"</span>, logits.shape, <span class="tk-s">" each row sums to"</span>, probs.sum(axis=<span class="tk-n">1</span>).round(<span class="tk-n">3</span>).tolist())
 <span class="tk-f">print</span>(<span class="tk-s">"next-token guess after the last position:"</span>, <span class="tk-f">int</span>(probs[-<span class="tk-n">1</span>].argmax()), <span class="tk-s">f"</span><span class="tk-s">(p = </span>{probs[-<span class="tk-n">1</span>].max():<span class="tk-s">.3f</span>}<span class="tk-s">)</span><span class="tk-s">"</span>)
-<span class="tk-f">print</span>(<span class="tk-s">"same token 3 at positions 1 and 3, same final vector?"</span>, np.allclose(x[<span class="tk-n">1</span>], x[<span class="tk-n">3</span>]))</code></pre>
+<span class="tk-f">print</span>(<span class="tk-s">"same token 3 at positions 1 and 3, same final vector?"</span>, np.allclose(x[<span class="tk-n">1</span>], x[<span class="tk-n">3</span>]))</code></pre></details>
     <div class="out"><span class="ol">Output · real run</span><pre>after embedding + position: (5, 16)
 after block 1: (5, 16)
 after block 2: (5, 16)
 logits: (5, 50)  each row sums to [1.0, 1.0, 1.0, 1.0, 1.0]
 next-token guess after the last position: 23 (p = 0.461)
 same token 3 at positions 1 and 3, same final vector? False</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>Imports</strong>: reuses <code>gelu</code>, <code>rms_norm</code> and <code>sinusoidal</code> from the earlier scripts.</li>
+    <li><strong><code>attention(...)</code></strong>: lesson 2.3's multi-head causal attention in one function; <code>split</code> is the head reshape, and the mask line sets future scores to minus infinity for every head.</li>
+    <li><strong><code>block(x, p)</code></strong>: the two lines of a pre-norm block: add attention of the normalised input, then add the feed-forward of the normalised result.</li>
+    <li><strong><code>layers</code></strong>: a list of two dictionaries of random weights, one per block, built with a nested comprehension.</li>
+    <li><strong>The forward pass</strong>: look up the rows for the five IDs, add positions, run both blocks, normalise, multiply by the output layer, softmax.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>The shape never changes inside the model.</strong> (5, 16) after the embedding and after every block. Only the last step changes it to (5, 50): one score per vocabulary entry, for every position.</li>
@@ -1671,6 +1714,12 @@ Llama 3 8B: 8,030,261,248 parameters
     </svg></div>
     <figcaption>Where the parameters are, from params.py. In the big model the feed-forward layers hold 70% of everything; the vocabulary tables shrink to a small share.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>gpt2()</code></strong>: counts each part from GPT-2's published shapes, including the bias vectors (<code>+ 3 * d</code>, <code>+ d</code>) and the two scale-and-shift LayerNorms per block.</li>
+    <li><strong><code>llama3_8b()</code></strong>: the same for Llama 3 8B: smaller K and V matrices (8 heads of 128), three FFN matrices for SwiGLU, no biases, a separate output layer.</li>
+    <li><strong>The loop</strong>: adds the parts and prints each one's share of the total.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>The totals match the published numbers exactly:</strong> 124,439,808 for GPT-2 small (the "124M" model) and 8,030,261,248 for Llama 3 8B. Nothing is left out: a model is embeddings, blocks and an output layer.</li>

@@ -106,8 +106,12 @@ const COURSE = [
     title: 'Milestone: a reliable assistant',
     desc: 'Stage 3 put together: a Python assistant with a prompt builder, tools, validated structured output, streaming, retries and cost logging, plus its tests.',
     keys: 'milestone assistant project prompt builder tools structured output validation streaming retries logging cost tests' },
-  { id: 'l4-1', stage: 4, num: '4.1', soon: true, title: 'Document processing',
-    desc: 'Turning PDFs, web pages and office files into clean text with structure, ready for retrieval.' },
+  { id: 'l4-1', stage: 4, num: '4.1', file: 'lessons/4-1-document-processing.html', mins: 50,
+    title: 'Document processing',
+    desc: 'PDFs, Word files and web pages into clean, structured text: running headers, hyphenation, tables, main content, and records with source and page.',
+    keys: 'document processing ingestion extraction pdf pypdf layout ocr scanned docx python-docx html parser main content boilerplate headers footers hyphenation unicode nfkc tables markdown metadata source page section records etl docling unstructured' },
+  { id: 'l4-2', stage: 4, num: '4.2', soon: true, title: 'Chunking',
+    desc: 'Cutting documents into pieces of the right size for search, and why size, overlap and cut points matter.' },
 ];
 
 (function () {
@@ -485,7 +489,7 @@ const COURSE = [
 
   // copy buttons
   document.querySelectorAll('.copy').forEach(b => b.addEventListener('click', async () => {
-    const code = b.closest('.code').querySelector('pre code').innerText;
+    const code = b.closest('.code').querySelector('pre code').textContent;
     try { await navigator.clipboard.writeText(code); } catch (_) {
       const ta = document.createElement('textarea'); ta.value = code; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
     }
@@ -519,7 +523,7 @@ const COURSE = [
 
   // Exercises and the contents box. Chrome keeps a closed <details> laid out, so a CSS
   // animation on [open] only ever runs once. Animating the height here runs every time.
-  document.querySelectorAll('details.disc, details.toc').forEach(d => {
+  document.querySelectorAll('details.disc, details.toc, details.fold').forEach(d => {
     const sum = d.querySelector('summary');
     sum.addEventListener('click', e => {
       if (still.matches) return;

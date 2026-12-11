@@ -126,6 +126,13 @@ weights, one row per position:
  [0.01 0.78 0.1  0.1 ]
  [0.05 0.4  0.4  0.15]
  [0.01 0.05 0.02 0.93]]</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>emb</code></strong>: six hand-made 4-number vectors with named columns (nature, money, grammar, action), so every result can be read.</li>
+    <li><strong><code>softmax(z)</code></strong>: subtracts the largest value first (so <code>exp</code> cannot overflow), exponentiates and divides by the row sum. <code>axis=-1</code> works along each row.</li>
+    <li><strong><code>attend(words)</code></strong>: <code>X @ X.T</code> compares every row with every row (an n × n table of dot products), <code>softmax</code> turns each row into weights, and <code>weights @ X</code> mixes the rows by those weights.</li>
+    <li><strong><code>words.index("bank")</code></strong>: finds the position of "bank" so its row of weights and its new vector can be printed.</li>
+  </ul>
   <p>Save this file as <code>attention_basic.py</code>: the later scripts in this lesson import <code>emb</code> and <code>softmax</code> from it, so keep them all in one folder.</p>
     <figure class="fig">
     <div class="sv"><svg viewBox="0 0 640 224" role="img" aria-label="Bank attention weights over the, river, bank, flooded and the weighted average they produce">
@@ -387,6 +394,14 @@ rows of weights sum to [1.0, 1.0, 1.0, 1.0]
 plain X @ X.T symmetric? True
 Q @ K.T symmetric?       False
 bank -&gt; river 0.06   river -&gt; bank 0.11</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>from attention_basic import emb, softmax</code></strong>: reuses the vectors and softmax from the first script.</li>
+    <li><strong><code>W_q, W_k, W_v</code></strong>: three random (4 × 3) matrices; in a trained model these are learned parameters.</li>
+    <li><strong><code>Q, K, V = X @ W_q, X @ W_k, X @ W_v</code></strong>: three different views of every token: each row of X becomes a query, a key and a value of length 3.</li>
+    <li><strong><code>Q @ K.T / np.sqrt(d_k)</code></strong>: every query against every key, scaled (section 5).</li>
+    <li><strong><code>np.allclose(A, A.T)</code></strong>: checks whether a matrix equals its mirror image, i.e. whether it is symmetric.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>The shapes tell the whole story.</strong> 4 tokens of 4 numbers go in. Q, K and V are each (4, 3): every token got three new vectors of length <span class="im">d_k</span> = 3. The scores are (4, 4), one per pair of positions, whatever <span class="im">d_k</span> is. The output is (4, 3), one new vector per position.</li>
@@ -448,6 +463,12 @@ d_k=512  spread of scores  22.7   largest weight: unscaled 0.96  scaled 0.37</pr
     </svg></div>
     <figcaption>Real numbers from scaling.py. Without scaling, bigger d_k makes the scores spread wider and softmax puts almost everything on one key. Dividing by √d_k keeps the spread the same at every size.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>rng.normal(size=(trials, 1, d_k))</code></strong>: 2,000 random queries at once; <code>K</code> holds 8 random keys for each.</li>
+    <li><strong><code>(q * K).sum(axis=-1)</code></strong>: the 8 dot products of each query with its keys, for all trials in one step.</li>
+    <li><strong><code>softmax(raw).max(axis=-1).mean()</code></strong>: the largest weight in each row, averaged over the trials; once without and once with dividing by <code>np.sqrt(d_k)</code>.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>The spread of the scores is √d_k:</strong> 2.0 for 4 (√4 = 2), 8.0 for 64 (√64 = 8), 22.7 for 512 (√512 ≈ 22.6). The prediction holds almost exactly.</li>
@@ -595,6 +616,11 @@ bank after: [1.4, 0.47, 0.06, 0.0]</pre></div></div>
     </svg></div>
     <figcaption>Left: the weights from attention_basic.py. Right: the same scores with the future masked, from mask.py. Masked cells get exactly zero weight, and each row still adds up to 1.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>np.triu(np.ones((n, n), dtype=bool), k=1)</code></strong>: a table of True above the diagonal: exactly the (query, key) pairs where the key comes later.</li>
+    <li><strong><code>scores[future] = -np.inf</code></strong>: sets those scores to minus infinity, so softmax gives them weight 0.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>Everything above the diagonal is 0.</strong> Row 1 ("the") can only see itself, so it gets 1.00 for itself. Row 4 ("flooded") sees all four.</li>
@@ -783,6 +809,13 @@ position 0 looks at, per head:
     </svg></div>
     <figcaption>Multi-head attention splits each 12-number vector into three groups of 4, runs attention separately on each, joins the results and mixes them with W_o. Each small grid is one head's full weight matrix.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>d_k = d_model // h</code></strong>: each of the 3 heads gets 12 ÷ 3 = 4 numbers; <code>//</code> is whole-number division.</li>
+    <li><strong><code>split(M)</code></strong>: <code>reshape(n, h, d_k)</code> cuts each 12-number row into 3 groups of 4, and <code>transpose(1, 0, 2)</code> reorders to (head, position, number), so each head has its own (5, 4) table.</li>
+    <li><strong><code>Q @ K.transpose(0, 2, 1)</code></strong>: NumPy runs the matrix product separately for each head: the result is (3, 5, 5), one weight table per head.</li>
+    <li><strong><code>heads.transpose(1, 0, 2).reshape(n, d_model)</code></strong>: undoes the split, joining the heads back into 12 numbers per position, then <code>@ W_o</code> mixes them.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>The weights have shape (3, 5, 5):</strong> three heads, each with a complete 5 × 5 weight matrix. Same tokens, three separate ways of looking at them.</li>
@@ -832,6 +865,12 @@ b = attention([<span class="tk-s">"man"</span>, <span class="tk-s">"bites"</span
     <div class="out"><span class="ol">Output · real run</span><pre>dog in 'dog bites man': [0.49, -0.6, -1.58, 0.7, -0.15, 1.06]
 dog in 'man bites dog': [0.49, -0.6, -1.58, 0.7, -0.15, 1.06]
 identical: True</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>emb</code></strong>: random 6-number vectors for three words, and random W_q, W_k, W_v.</li>
+    <li><strong><code>attention(words)</code></strong>: full query-key-value attention for one sentence.</li>
+    <li><strong><code>a[0]</code> and <code>b[2]</code></strong>: "dog" is first in one sentence and last in the other; <code>np.allclose</code> compares its two output vectors.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>"dog" gets exactly the same vector</strong> in "dog bites man" and "man bites dog", down to every decimal. <code>np.allclose</code> confirms it.</li>
@@ -879,6 +918,12 @@ KV cache per token: 131,072 bytes
     </svg></div>
     <figcaption>Each square's side is the sequence length n, so its area is the number of attention scores. Drawn to scale from cost.py.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>The constants</strong>: Llama 3 8B's published shape: 32 layers, 8 key/value heads, 128 numbers per head, 2 bytes per number.</li>
+    <li><strong><code>n * n</code></strong>: one attention score per (query, key) pair; times 2 bytes, divided by 10⁹ for GB.</li>
+    <li><strong><code>kv_per_token</code></strong>: 2 (a key and a value) × layers × heads × head size × bytes: the memory one token adds to the cache.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>Doubling the prompt quadruples the scores.</strong> 8,000 to 32,000 tokens is 4 times longer and 16 times the scores: 0.128 GB to 2.048 GB, for one head in one layer.</li>

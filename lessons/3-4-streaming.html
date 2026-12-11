@@ -88,11 +88,11 @@ text = <span class="tk-s">""</span>
         text += choice[<span class="tk-s">"delta"</span>].get(<span class="tk-s">"content"</span>, <span class="tk-s">""</span>)
 <span class="tk-f">print</span>(<span class="tk-s">"assembled:"</span>, repr(text))</code></pre>
     <div class="out"><span class="ol">Output · real run</span><pre>status 200 | content type: text/event-stream
- 0.18s  delta={'content': 'is'}  finish_reason=None
- 0.21s  delta={'content': ' very'}  finish_reason=None
- 0.24s  delta={'content': ' lazy'}  finish_reason=None
- 0.24s  delta={}  finish_reason=stop
- 0.24s  data: [DONE]
+ 0.16s  delta={'content': 'is'}  finish_reason=None
+ 0.20s  delta={'content': ' very'}  finish_reason=None
+ 0.23s  delta={'content': ' lazy'}  finish_reason=None
+ 0.23s  delta={}  finish_reason=stop
+ 0.23s  data: [DONE]
 assembled: 'is very lazy'</pre></div></div>
   <h3>How the code works</h3>
   <ul>
@@ -146,9 +146,9 @@ total = time.perf_counter() - t0
 <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">with streaming: first text after </span>{first:<span class="tk-s">.2f</span>}<span class="tk-s">s, complete after </span>{total:<span class="tk-s">.2f</span>}<span class="tk-s">s, </span>{<span class="tk-f">len</span>(parts)}<span class="tk-s"> chunks</span><span class="tk-s">"</span>)
 <span class="tk-f">print</span>(<span class="tk-s">"same text as without streaming:"</span>, <span class="tk-s">""</span>.join(parts) == full.choices[<span class="tk-n">0</span>].message.content)
 <span class="tk-f">print</span>(<span class="tk-s">"usage from the final chunk:"</span>, usage.prompt_tokens, <span class="tk-s">"in,"</span>, usage.completion_tokens, <span class="tk-s">"out"</span>)</code></pre>
-    <div class="out"><span class="ol">Output · real run</span><pre>without streaming: first text after 0.87s (everything at once)
+    <div class="out"><span class="ol">Output · real run</span><pre>without streaming: first text after 0.91s (everything at once)
 tea at the dog chased the dog chased the dog chased the dog chased the dog chased the dog chased
-with streaming: first text after 0.15s, complete after 0.73s, 20 chunks
+with streaming: first text after 0.13s, complete after 0.72s, 20 chunks
 same text as without streaming: True
 usage from the final chunk: 5 in, 20 out</pre></div></div>
     <figure class="fig">
@@ -157,12 +157,12 @@ usage from the final chunk: 5 in, 20 out</pre></div></div>
       <text x="0" y="50" class="v">no streaming</text>
       <rect x="80" y="36" width="560.0" height="22" rx="4" class="box"/>
       <rect x="634.0" y="36" width="6" height="22" rx="2" class="box o"/>
-      <text x="630.0" y="76" style="text-anchor:end;font-size:11px">all text at 0.87s</text>
+      <text x="630.0" y="76" style="text-anchor:end;font-size:11px">all text at 0.91s</text>
       <text x="0" y="112" class="v">streaming</text>
-      <rect x="80" y="98" width="96.6" height="22" rx="4" class="box"/>
-      <rect x="176.6" y="98" width="373.3" height="22" rx="4" class="box a"/>
-      <text x="176.6" y="138" style="font-size:11px">first words at 0.15s</text>
-      <text x="549.9" y="154" style="text-anchor:end;font-size:11px">done at 0.73s</text>
+      <rect x="80" y="98" width="80.0" height="22" rx="4" class="box"/>
+      <rect x="160.0" y="98" width="363.1" height="22" rx="4" class="box a"/>
+      <text x="160.0" y="138" style="font-size:11px">first words at 0.13s</text>
+      <text x="523.1" y="154" style="text-anchor:end;font-size:11px">done at 0.72s</text>
     </svg></div>
     <figcaption>Streaming does not make the answer finish sooner (the model writes at the same speed); it lets the user start reading after the first token instead of after the last. Timings vary from run to run.</figcaption>
   </figure>
@@ -218,7 +218,7 @@ received = <span class="tk-s">""</span>
         <span class="tk-k">break</span>
 <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">stopped after </span>{time.perf_counter() - t0:<span class="tk-s">.2f</span>}<span class="tk-s">s with </span>{received!r}<span class="tk-s">"</span>)
 <span class="tk-f">print</span>(<span class="tk-s">"a full 40-token answer would have taken about"</span>, <span class="tk-f">round</span>(<span class="tk-n">0.03</span> * <span class="tk-n">3</span> + <span class="tk-n">0.03</span> * <span class="tk-n">40</span>, <span class="tk-n">2</span>), <span class="tk-s">"s"</span>)</code></pre>
-    <div class="out"><span class="ol">Output · real run</span><pre>stopped after 0.41s with 'the dog chased the dog'
+    <div class="out"><span class="ol">Output · real run</span><pre>stopped after 0.38s with 'the dog chased the dog'
 a full 40-token answer would have taken about 1.29 s</pre></div></div>
   <h3>How the code works</h3>
   <ul>

@@ -116,6 +116,12 @@ counted = <span class="tk-f">sum</span>(l != IGNORE <span class="tk-k">for</span
     </svg></div>
     <figcaption>Loss masking in supervised fine-tuning. The whole conversation goes in, but only the assistant's tokens count: 2 of 17 predictions here.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>example</code></strong>: one conversation rendered with a chat template and split into tokens (by spaces here, for readability).</li>
+    <li><strong><code>inputs = example[:-1]</code>, <code>targets = example[1:]</code></strong>: the usual shift by one: each position reads one token and must predict the next.</li>
+    <li><strong>The loop</strong>: switches <code>in_reply</code> on once <code>&lt;|assistant|&gt;</code> has been read; before that every label is <code>IGNORE</code> (−100).</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>Inputs and targets are shifted by one,</strong> as in pretraining: position 15 reads <code>&lt;|assistant|&gt;</code> and must predict "Paris.".</li>
@@ -125,7 +131,7 @@ counted = <span class="tk-f">sum</span>(l != IGNORE <span class="tk-k">for</span
   <h3>Fine-tuning changes everything a little</h3>
   <p>Fine-tuning updates the same weights that hold everything else the model learned. To see what that means, take the next-word model from lesson 2.5 (trained on the 29 sentences, where "very" was followed by "lazy" and "loyal" equally) and fine-tune it on two new sentences that say the cat is very loyal:</p>
     <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">finetune.py</span><button class="copy">Copy</button></div>
-<pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+<details class="fold"><summary><span class="fc">Show the code · 45 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
 
 <span class="tk-k">import</span> tiny_model <span class="tk-k">as</span> tm                              <span class="tk-c"># the trained next-word model from lesson 2.5</span>
 <span class="tk-k">from</span> tiny_model <span class="tk-k">import</span> ix, sentences, vocab
@@ -169,7 +175,7 @@ new = [s.split() <span class="tk-k">for</span> s <span class="tk-k">in</span> [<
     E, W = finetune(data, steps, lr)
     p = probs(E, W, <span class="tk-s">"very"</span>)
     <span class="tk-f">print</span>(<span class="tk-s">f"</span>{label}<span class="tk-s">: P(loyal | very) = </span>{p[ix[<span class="tk-s">'loyal'</span>]]:<span class="tk-s">.2f</span>}<span class="tk-s">   P(lazy | very) = </span>{p[ix[<span class="tk-s">'lazy'</span>]]:<span class="tk-s">.2f</span>}<span class="tk-s">   </span><span class="tk-s">"</span>
-          <span class="tk-s">f"</span><span class="tk-s">loss on original text </span>{corpus_loss(E, W):<span class="tk-s">.2f</span>}<span class="tk-s">"</span>)</code></pre>
+          <span class="tk-s">f"</span><span class="tk-s">loss on original text </span>{corpus_loss(E, W):<span class="tk-s">.2f</span>}<span class="tk-s">"</span>)</code></pre></details>
     <div class="out"><span class="ol">Output · real run</span><pre>base model         : P(loyal | very) = 0.50   P(lazy | very) = 0.50   loss on original text 0.85
 new only, 20 steps : P(loyal | very) = 0.98   P(lazy | very) = 0.01   loss on original text 1.58
 new only, 300 steps: P(loyal | very) = 1.00   P(lazy | very) = 0.00   loss on original text 2.21
@@ -197,6 +203,13 @@ new + old mixed    : P(loyal | very) = 0.92   P(lazy | very) = 0.08   loss on or
     </svg></div>
     <figcaption>From finetune.py. Training only on the new sentences teaches "loyal" within 20 steps but damages everything else the model knew (catastrophic forgetting). Mixing the old data back in keeps the loss at 0.90.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>import tiny_model as tm</code></strong>: the trained model from lesson 2.5; <code>base_E</code> and <code>base_W</code> keep a copy of the original weights.</li>
+    <li><strong><code>corpus_loss(E, W)</code></strong>: the average loss on the original 29 sentences: how much of the old knowledge is left.</li>
+    <li><strong><code>finetune(new_sentences, steps, lr)</code></strong>: the same training loop as pretraining, starting from the copied weights, on whatever sentences it is given.</li>
+    <li><strong>The four runs</strong>: new sentences only for 20 and 300 steps, with a 6 times higher learning rate, and the new sentences repeated 5 times mixed with the old ones.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>New behaviour is learned fast.</strong> 20 steps move P(loyal | very) from 0.50 to 0.98. Small datasets change models quickly, which is why SFT works with thousands rather than billions of examples.</li>
@@ -250,6 +263,14 @@ best_true = cands[np.argmax(cands @ true_w)]
 pairs where the reward model agrees with the rater: 81%
 best by reward model: correct 1.00  detail 0.95  polite 1.00  length 4.96   true quality 4.93
 best by true quality: correct 1.00  detail 1.00  polite 1.00  length 1.26   true quality 5.00</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>random_responses(n)</code></strong>: n random answers, each described by four numbers: correct, detail, polite, length.</li>
+    <li><strong><code>true_w</code> and <code>rater_w</code></strong>: what we want, and what the simulated raters reward (the same plus a small liking for length).</li>
+    <li><strong>The comparisons</strong>: for 3,000 random pairs, A wins with probability <code>sigmoid((A − B) · rater_w)</code>: the Bradley-Terry model.</li>
+    <li><strong>The training loop</strong>: gradient ascent on the log-probability that chosen beats rejected; the update is the difference of features weighted by how wrong the current prediction is, <code>(1 - p)</code>.</li>
+    <li><strong>The last lines</strong>: pick the best of 5,000 candidates by the learned reward and by the true weights, and compare them.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>The reward model recovers the raters' values:</strong> correct +3.20, detail +1.57, polite +0.57 against the true 3.0, 1.5 and 0.5. From comparisons alone, without ever being told the weights.</li>
@@ -350,6 +371,14 @@ beta 1.0: loss at start 0.693
     </svg></div>
     <figcaption>From dpo.py. Both runs reach the same loss (0.525), but a small beta lets the model move far from the reference (KL 1.20) and put everything on A; beta 1.0 keeps the shape of the reference and only shifts it (KL 0.22).</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>ref</code> and <code>pairs</code></strong>: the SFT model's probabilities for four answers, and rater votes with the share who preferred the first answer.</li>
+    <li><strong><code>log_softmax(z)</code></strong>: log-probabilities from logits, computed stably.</li>
+    <li><strong><code>ratio = logp - np.log(ref)</code></strong>: how much more (or less) likely each answer is than under the reference: the implicit reward.</li>
+    <li><strong>The loss</strong>: for each pair, cross-entropy between the vote share <code>f</code> and the model's probability <code>s</code>; the gradient <code>(s - f)</code> pushes the margin until the model agrees with the votes.</li>
+    <li><strong>The two runs</strong>: start from the reference (<code>theta = np.log(ref)</code>) and train with β = 0.1 and β = 1.0, then report the probabilities and the KL from the reference.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>The loss starts at 0.693 = ln 2.</strong> The model is a copy of the reference, every log ratio is 0, and σ(0) = 0.5: a coin flip for every pair. Same check as pretraining's ln(vocabulary).</li>
@@ -423,6 +452,14 @@ iteration 100  accuracy 94%   guess the answer: 0.01  round, then add: 0.01  add
     </svg></div>
     <figcaption>From rl_verifiable.py. Attempts that beat their group's average are made more likely. The careful strategy takes over within 10 problems and accuracy rises from 36% to 94%.</figcaption>
   </figure>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>attempt(strategy, a, b)</code></strong>: what the "model" writes for a + b with each of three strategies; the careful one slips 5% of the time.</li>
+    <li><strong><code>theta</code></strong>: the policy's three logits, starting equal.</li>
+    <li><strong>The group</strong>: 8 strategies sampled for one problem; <code>reward</code> is 1 when the answer equals <code>a + b</code>, checked by code.</li>
+    <li><strong><code>adv</code></strong>: each reward minus the group's mean, divided by its spread: better or worse than its siblings.</li>
+    <li><strong><code>grad</code></strong>: for each attempt, the advantage times (one-hot of its strategy − current probabilities): the direction that makes better-than-average strategies more likely.</li>
+  </ul>
   <h3>Reading the output</h3>
   <ul>
     <li><strong>Accuracy rises from 36% to 94%</strong> with no example answers and no human ratings, only a program checking <code>a + b</code>.</li>
