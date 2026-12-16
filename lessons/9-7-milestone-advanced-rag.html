@@ -188,19 +188,8 @@ gate: PASS</pre></div></div>
   </ol>
 </section>
 
-<section class="sec" id="interview">
-  <h2><span class="n">6</span>Interview questions</h2>
-  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
-  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How would you improve a RAG system that works on demos but fails with real users?</span><span class="chev"></span></summary>
-    <div class="ans"><p>Collect real questions and failures, classify them (vocabulary, follow-ups, multi-part, multi-hop, numeric, missing content), and fix each class with the cheapest targeted step: rewriting, splitting, headers, a retrieval loop, a SQL route, or new documents, each measured against the baseline with a regression check.</p></div></details>
-  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you route between documents and a database?</span><span class="chev"></span></summary>
-    <div class="ans"><p>A classifier or small model decides whether the question needs computation over tables (totals, counts, comparisons) or text; ambiguous questions can go to both. Evaluate the router's accuracy on labelled questions and log routes in production.</p></div></details>
-  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Why keep a regression list?</span><span class="chev"></span></summary>
-    <div class="ans"><p>Because a new version can improve the total and still break questions that used to work; users of those questions notice. Releasing only without unreviewed regressions keeps quality from sliding.</p></div></details>
-</section>
-
 <section class="sec" id="route-costs">
-  <h2><span class="n">7</span>Cost and latency per route</h2>
+  <h2><span class="n">6</span>Cost and latency per route</h2>
   <ul>
     <li><strong>Plain retrieval:</strong> one search (tens of milliseconds) and the answer call.</li>
     <li><strong>Rewrite and split:</strong> one small model call (about 250 ms) plus one or two searches.</li>
@@ -208,6 +197,17 @@ gate: PASS</pre></div></div>
     <li><strong>SQL:</strong> one SQL-writing call, a compile check and a query, often the fastest route for data questions because the database does the work.</li>
   </ul>
   <p>The average of 1.8 searches or queries per question hides that most questions take the cheap routes; report latency per route, so a slow route can be improved without guessing.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How would you improve a RAG system that works on demos but fails with real users?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Collect real questions and failures, classify them (vocabulary, follow-ups, multi-part, multi-hop, numeric, missing content), and fix each class with the cheapest targeted step: rewriting, splitting, headers, a retrieval loop, a SQL route, or new documents, each measured against the baseline with a regression check.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you route between documents and a database?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A classifier or small model decides whether the question needs computation over tables (totals, counts, comparisons) or text; ambiguous questions can go to both. Evaluate the router's accuracy on labelled questions and log routes in production.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Why keep a regression list?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Because a new version can improve the total and still break questions that used to work; users of those questions notice. Releasing only without unreviewed regressions keeps quality from sliding.</p></div></details>
 </section>
 
 <section class="sec extra" id="misconceptions">

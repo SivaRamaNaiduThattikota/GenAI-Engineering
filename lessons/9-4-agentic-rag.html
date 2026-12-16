@@ -190,8 +190,13 @@ queries for question 1: ['How much does single sign-on cost?', 'enterprise price
   <p>The step limit bounds latency and cost in the worst case; the "enough?" check keeps the average close to single-shot for simple questions.</p>
 </section>
 
+<section class="sec" id="as-tool">
+  <h2><span class="n">6</span>Retrieval as a tool for a real model</h2>
+  <p>With a real model, the loop of this lesson becomes a tool definition: <code>search_docs(query: str, top_k: int)</code>, described as "Search the help centre. Call again with a different query if the results do not answer the question." The model writes the queries itself and decides when it has enough; the code enforces the step limit, logs every query, and requires the final answer to cite chunk ids returned by the tool. Stand-in rules like those in the code become the evaluation: labelled questions with the documents they need and the answer type expected.</p>
+</section>
+
 <section class="sec" id="interview">
-  <h2><span class="n">6</span>Interview questions</h2>
+  <h2><span class="n">7</span>Interview questions</h2>
   <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
   <details class="disc"><summary><span class="tag q">I1</span><span class="q">What is agentic RAG?</span><span class="chev"></span></summary>
     <div class="ans"><p>Retrieval inside an agent loop: the model searches, reads results, judges whether it can answer, and if not writes a new query, until it answers or reaches a step limit, with the option to give up. It handles questions that need several searches.</p></div></details>
@@ -199,11 +204,6 @@ queries for question 1: ['How much does single sign-on cost?', 'enterprise price
     <div class="ans"><p>A hard step limit and token budget, a clear sufficiency check, queries that must differ from earlier ones, an explicit 'give up' outcome, and logging of every query and decision for review.</p></div></details>
   <details class="disc"><summary><span class="tag q">I3</span><span class="q">When is single-shot RAG better?</span><span class="chev"></span></summary>
     <div class="ans"><p>For simple lookups where one search finds the answer: it is faster, cheaper and easier to debug. Use the loop only when questions need bridges or the first search often fails.</p></div></details>
-</section>
-
-<section class="sec" id="as-tool">
-  <h2><span class="n">7</span>Retrieval as a tool for a real model</h2>
-  <p>With a real model, the loop of this lesson becomes a tool definition: <code>search_docs(query: str, top_k: int)</code>, described as "Search the help centre. Call again with a different query if the results do not answer the question." The model writes the queries itself and decides when it has enough; the code enforces the step limit, logs every query, and requires the final answer to cite chunk ids returned by the tool. Stand-in rules like those in the code become the evaluation: labelled questions with the documents they need and the answer type expected.</p>
 </section>
 
 <section class="sec extra" id="misconceptions">

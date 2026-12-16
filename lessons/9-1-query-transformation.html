@@ -229,8 +229,118 @@ rewrite + HyDE, fused              12/12   . . . . . . . . . . . .</pre></div></
     <p>A guessed answer with a wrong number can pull in documents about that wrong number. Fuse HyDE results with plain search rather than replacing it.</p></div></div>
 </section>
 
+<section class="sec" id="step-back">
+  <h2><span class="n">6</span>Step-back questions</h2>
+  <p>A very specific question can miss the general document that answers it: "Can I restore project Atlas from last Tuesday's backup if it is 600 GB?" A <strong>step-back</strong> transformation asks the model for the more general question behind it, "How do backup restores work, and are there size limits?", and searches with both. The general query finds the policy section (restores over 500 GB are handled by support), and the specific one finds anything about the project itself.</p>
+</section>
+
+<section class="sec" id="feedback">
+  <h2><span class="n">7</span>Pseudo-relevance feedback and query drift</h2>
+  <p>Before language models, search engines had a model-free way to expand queries: <strong>pseudo-relevance feedback</strong>. Search once, assume the top results are relevant, take their most distinctive words, add them to the query, and search again. It needs no synonym list and no model call, and it fails in a characteristic way.</p>
+  <h3>The formula</h3>
+  <p>Each word <code>w</code> in the top results gets a feedback score <code>tf(w, top results) × log(N / df(w))</code>: frequent in the results, rare in the collection. The highest-scoring words not already in the query are added.</p>
+  <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">prf.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> contextlib
+<span class="tk-k">import</span> io
+<span class="tk-k">import</span> math
+<span class="tk-k">import</span> sys
+<span class="tk-k">from</span> collections <span class="tk-k">import</span> Counter
+
+sys.path.insert(<span class="tk-n">0</span>, <span class="tk-s">r"C:\Users\THATTSR\AppData\Local\Temp\g9"</span>)
+<span class="tk-k">from</span> rag9 <span class="tk-k">import</span> covers  <span class="tk-c"># noqa: E402   (also puts the Stage 4 code on the path)</span>
+<span class="tk-k">from</span> embed <span class="tk-k">import</span> words  <span class="tk-c"># noqa: E402</span>
+
+<span class="tk-k">with</span> contextlib.redirect_stdout(io.StringIO()):          <span class="tk-c"># load lesson 9.1 without its printout</span>
+    <span class="tk-k">import</span> query_rewrite <span class="tk-k">as</span> qr  <span class="tk-c"># noqa: E402</span>
+
+index = qr.index
+N = <span class="tk-f">len</span>(index.chunks)
+df = Counter(w <span class="tk-k">for</span> c <span class="tk-k">in</span> index.chunks <span class="tk-k">for</span> w <span class="tk-k">in</span> <span class="tk-f">set</span>(words(c.text)))
+
+
+<span class="tk-k">def</span> <span class="tk-f">feedback_terms</span>(query, top=<span class="tk-n">2</span>, n_terms=<span class="tk-n">3</span>):
+    <span class="tk-s">"""Pseudo-relevance feedback: assume the top results are relevant and borrow their most distinctive words."""</span>
+    got = index.search(query, top)
+    tf = Counter(w <span class="tk-k">for</span> c <span class="tk-k">in</span> got <span class="tk-k">for</span> w <span class="tk-k">in</span> words(c.text))
+    score = {w: n * math.log(N / df[w]) <span class="tk-k">for</span> w, n <span class="tk-k">in</span> tf.items() <span class="tk-k">if</span> w <span class="tk-k">not</span> <span class="tk-k">in</span> words(query)}
+    <span class="tk-k">return</span> [w <span class="tk-k">for</span> w, _ <span class="tk-k">in</span> <span class="tk-f">sorted</span>(score.items(), key=<span class="tk-k">lambda</span> kv: -kv[<span class="tk-n">1</span>])[:n_terms]]
+
+
+<span class="tk-f">print</span>(<span class="tk-s">"question                                   added words                     plain  feedback"</span>)
+plain_ok = prf_ok = <span class="tk-n">0</span>
+<span class="tk-k">for</span> case <span class="tk-k">in</span> qr.CASES:
+    q = case[<span class="tk-s">"q"</span>]
+    extra = feedback_terms(q)
+    a = covers([c.doc_id <span class="tk-k">for</span> c <span class="tk-k">in</span> index.search(q)], case[<span class="tk-s">"need"</span>])
+    b = covers([c.doc_id <span class="tk-k">for</span> c <span class="tk-k">in</span> index.search(q + <span class="tk-s">" "</span> + <span class="tk-s">" "</span>.join(extra))], case[<span class="tk-s">"need"</span>])
+    plain_ok, prf_ok = plain_ok + a, prf_ok + b
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{q[:<span class="tk-n">40</span>]:<span class="tk-s">40s</span>}<span class="tk-s">   </span>{<span class="tk-s">', '</span>.join(extra)[:<span class="tk-n">30</span>]:<span class="tk-s">30s</span>}<span class="tk-s">   </span>{<span class="tk-s">'found'</span> <span class="tk-k">if</span> a <span class="tk-k">else</span> <span class="tk-s">'MISS'</span>:<span class="tk-s">5s</span>}<span class="tk-s">  </span>{<span class="tk-s">'found'</span> <span class="tk-k">if</span> b <span class="tk-k">else</span> <span class="tk-s">'MISS'</span>}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\nfound: plain </span>{plain_ok}<span class="tk-s">/12, with feedback </span>{prf_ok}<span class="tk-s">/12</span><span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>question                                   added words                     plain  feedback
+  And how long does that take?               backups, kept, stored            MISS   MISS
+  what about enterprise?                     backups, stored, kept            found  MISS
+  is my stuff safe if i delete it by accid   backups, kept, stored            MISS   MISS
+  my uploads suddenly stopped working        removing, limit, over            found  found
+  the app keeps saying too many requests     two-factor, authentication, un   found  found
+  How long are backups kept and can I expo   stored, days, acme               found  found
+  What is the rate limit, and how do I inv   uploads, over, limits            MISS   MISS
+  can someone we fired still use their key   api, keys, revoked               found  found
+  card declined, what happens to my accoun   payment, restoring, backup       found  found
+  where is my data physically                exporting, exports, 14           found  found
+  I want money back for the downtime last    backups, kept, stored            MISS   MISS
+  make login use our company accounts        stored, backups, keys            MISS   MISS
+
+found: plain 7/12, with feedback 6/12</pre></div></div>
+
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>It reuses lesson 9.1:</strong> the same index and the same 12 messy questions, loaded without their printout.</li>
+    <li><strong><code>feedback_terms</code></strong> searches, counts the words of the top 2 chunks, scores each by count × log(N / document frequency), skips words already in the question, and returns the best 3.</li>
+    <li><strong>The loop</strong> compares plain search with search on the question plus the added words, using the same coverage rule as lesson 9.1.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Feedback found 6 of 12, one fewer than plain search.</strong> It fixed nothing, and it broke "what about enterprise?".</li>
+    <li><strong>The cause is visible in the added words:</strong> for "what about enterprise?" the top results were about backups (Enterprise is mentioned there), so feedback added "backups, stored, kept" and pulled the search further away from the security page. This is <strong>query drift</strong>: when the first results are wrong, feedback amplifies the mistake.</li>
+    <li><strong>For vague questions</strong> ("is my stuff safe...", "money back for the downtime") the first results are already wrong, so there is nothing good to borrow.</li>
+    <li>Feedback helps when the first results are mostly right but miss synonyms, typical of long, specific queries on large collections. The model-based rewrite of section 2 helped here because it adds the user's intent, not words from possibly wrong results.</li>
+  </ul>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Words added by feedback, question by question">
+      <text x="10" y="20" style="font-size:11px">words borrowed from the top two results</text>
+      <rect data-k="w0" rx="6" class="box p" style="opacity:1;x:10px;y:30px;width:140px;height:34px"/>
+      <text data-k="wt0" x="0" y="0" class="w" style="opacity:1;transform:translate(80px,52px);text-anchor:middle;font-size:12px">backups</text>
+      <rect data-k="w1" rx="6" class="box p" style="opacity:1;x:160px;y:30px;width:140px;height:34px"/>
+      <text data-k="wt1" x="0" y="0" class="w" style="opacity:1;transform:translate(230px,52px);text-anchor:middle;font-size:12px">kept</text>
+      <rect data-k="w2" rx="6" class="box p" style="opacity:1;x:310px;y:30px;width:140px;height:34px"/>
+      <text data-k="wt2" x="0" y="0" class="w" style="opacity:1;transform:translate(380px,52px);text-anchor:middle;font-size:12px">stored</text>
+      <rect data-k="pa" rx="6" class="box r" style="opacity:1;x:10px;y:90px;width:200px;height:30px"/>
+      <text data-k="pt" x="0" y="0" class="w" style="opacity:1;transform:translate(110px,110px);text-anchor:middle;font-size:12px">plain search: missed</text>
+      <rect data-k="pb" rx="6" class="box r" style="opacity:1;x:230px;y:90px;width:220px;height:30px"/>
+      <text data-k="pbt" x="0" y="0" class="w" style="opacity:1;transform:translate(340px,110px);text-anchor:middle;font-size:12px">with feedback: missed</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real feedback words and search results from prf.py.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["Q1","Q2","Q3","Q4","Q5","Q6","Q7","Q8","Q9","Q10","Q11","Q12"],"interval":1300,"start":0,"notes":["\"<b>And how long does that take?<\/b>\" needs export: feedback <b>no change<\/b>.","\"<b>what about enterprise?<\/b>\" needs security: feedback <b>hurt<\/b>.","\"<b>is my stuff safe if i delete it by accident<\/b>\" needs export: feedback <b>no change<\/b>.","\"<b>my uploads suddenly stopped working<\/b>\" needs errors/plans: feedback <b>no change<\/b>.","\"<b>the app keeps saying too many requests<\/b>\" needs api-keys: feedback <b>no change<\/b>.","\"<b>How long are backups kept and can I export a project?<\/b>\" needs backups + export: feedback <b>no change<\/b>.","\"<b>What is the rate limit, and how do I invite a teammate?<\/b>\" needs api-keys + members: feedback <b>no change<\/b>.","\"<b>can someone we fired still use their key<\/b>\" needs errors/members: feedback <b>no change<\/b>.","\"<b>card declined, what happens to my account<\/b>\" needs billing: feedback <b>no change<\/b>.","\"<b>where is my data physically<\/b>\" needs backups/regions: feedback <b>no change<\/b>.","\"<b>I want money back for the downtime last week<\/b>\" needs status: feedback <b>no change<\/b>.","\"<b>make login use our company accounts<\/b>\" needs security: feedback <b>no change<\/b>."],"frames":[{"w0":{"x":10,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt0":{"tx":80,"ty":52,"t":"backups","o":1,"c":"w"},"w1":{"x":160,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt1":{"tx":230,"ty":52,"t":"kept","o":1,"c":"w"},"w2":{"x":310,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt2":{"tx":380,"ty":52,"t":"stored","o":1,"c":"w"},"pa":{"x":10,"y":90,"w":200,"h":30,"o":1,"c":"box r"},"pt":{"tx":110,"ty":110,"t":"plain search: missed","o":1,"c":"w"},"pb":{"x":230,"y":90,"w":220,"h":30,"o":1,"c":"box r"},"pbt":{"tx":340,"ty":110,"t":"with feedback: missed","o":1,"c":"w"}},{"w0":{"x":10,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt0":{"tx":80,"ty":52,"t":"backups","o":1,"c":"w"},"w1":{"x":160,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt1":{"tx":230,"ty":52,"t":"stored","o":1,"c":"w"},"w2":{"x":310,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt2":{"tx":380,"ty":52,"t":"kept","o":1,"c":"w"},"pa":{"x":10,"y":90,"w":200,"h":30,"o":1,"c":"box g"},"pt":{"tx":110,"ty":110,"t":"plain search: found","o":1,"c":"w"},"pb":{"x":230,"y":90,"w":220,"h":30,"o":1,"c":"box r"},"pbt":{"tx":340,"ty":110,"t":"with feedback: missed","o":1,"c":"w"}},{"w0":{"x":10,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt0":{"tx":80,"ty":52,"t":"backups","o":1,"c":"w"},"w1":{"x":160,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt1":{"tx":230,"ty":52,"t":"kept","o":1,"c":"w"},"w2":{"x":310,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt2":{"tx":380,"ty":52,"t":"stored","o":1,"c":"w"},"pa":{"x":10,"y":90,"w":200,"h":30,"o":1,"c":"box r"},"pt":{"tx":110,"ty":110,"t":"plain search: missed","o":1,"c":"w"},"pb":{"x":230,"y":90,"w":220,"h":30,"o":1,"c":"box r"},"pbt":{"tx":340,"ty":110,"t":"with feedback: missed","o":1,"c":"w"}},{"w0":{"x":10,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt0":{"tx":80,"ty":52,"t":"removing","o":1,"c":"w"},"w1":{"x":160,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt1":{"tx":230,"ty":52,"t":"limit","o":1,"c":"w"},"w2":{"x":310,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt2":{"tx":380,"ty":52,"t":"over","o":1,"c":"w"},"pa":{"x":10,"y":90,"w":200,"h":30,"o":1,"c":"box g"},"pt":{"tx":110,"ty":110,"t":"plain search: found","o":1,"c":"w"},"pb":{"x":230,"y":90,"w":220,"h":30,"o":1,"c":"box g"},"pbt":{"tx":340,"ty":110,"t":"with feedback: found","o":1,"c":"w"}},{"w0":{"x":10,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt0":{"tx":80,"ty":52,"t":"two-factor","o":1,"c":"w"},"w1":{"x":160,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt1":{"tx":230,"ty":52,"t":"authentication","o":1,"c":"w"},"w2":{"x":310,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt2":{"tx":380,"ty":52,"t":"unavailable","o":1,"c":"w"},"pa":{"x":10,"y":90,"w":200,"h":30,"o":1,"c":"box g"},"pt":{"tx":110,"ty":110,"t":"plain search: found","o":1,"c":"w"},"pb":{"x":230,"y":90,"w":220,"h":30,"o":1,"c":"box g"},"pbt":{"tx":340,"ty":110,"t":"with feedback: found","o":1,"c":"w"}},{"w0":{"x":10,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt0":{"tx":80,"ty":52,"t":"stored","o":1,"c":"w"},"w1":{"x":160,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt1":{"tx":230,"ty":52,"t":"days","o":1,"c":"w"},"w2":{"x":310,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt2":{"tx":380,"ty":52,"t":"acme","o":1,"c":"w"},"pa":{"x":10,"y":90,"w":200,"h":30,"o":1,"c":"box g"},"pt":{"tx":110,"ty":110,"t":"plain search: found","o":1,"c":"w"},"pb":{"x":230,"y":90,"w":220,"h":30,"o":1,"c":"box g"},"pbt":{"tx":340,"ty":110,"t":"with feedback: found","o":1,"c":"w"}},{"w0":{"x":10,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt0":{"tx":80,"ty":52,"t":"uploads","o":1,"c":"w"},"w1":{"x":160,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt1":{"tx":230,"ty":52,"t":"over","o":1,"c":"w"},"w2":{"x":310,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt2":{"tx":380,"ty":52,"t":"limits","o":1,"c":"w"},"pa":{"x":10,"y":90,"w":200,"h":30,"o":1,"c":"box r"},"pt":{"tx":110,"ty":110,"t":"plain search: missed","o":1,"c":"w"},"pb":{"x":230,"y":90,"w":220,"h":30,"o":1,"c":"box r"},"pbt":{"tx":340,"ty":110,"t":"with feedback: missed","o":1,"c":"w"}},{"w0":{"x":10,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt0":{"tx":80,"ty":52,"t":"api","o":1,"c":"w"},"w1":{"x":160,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt1":{"tx":230,"ty":52,"t":"keys","o":1,"c":"w"},"w2":{"x":310,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt2":{"tx":380,"ty":52,"t":"revoked","o":1,"c":"w"},"pa":{"x":10,"y":90,"w":200,"h":30,"o":1,"c":"box g"},"pt":{"tx":110,"ty":110,"t":"plain search: found","o":1,"c":"w"},"pb":{"x":230,"y":90,"w":220,"h":30,"o":1,"c":"box g"},"pbt":{"tx":340,"ty":110,"t":"with feedback: found","o":1,"c":"w"}},{"w0":{"x":10,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt0":{"tx":80,"ty":52,"t":"payment","o":1,"c":"w"},"w1":{"x":160,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt1":{"tx":230,"ty":52,"t":"restoring","o":1,"c":"w"},"w2":{"x":310,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt2":{"tx":380,"ty":52,"t":"backup","o":1,"c":"w"},"pa":{"x":10,"y":90,"w":200,"h":30,"o":1,"c":"box g"},"pt":{"tx":110,"ty":110,"t":"plain search: found","o":1,"c":"w"},"pb":{"x":230,"y":90,"w":220,"h":30,"o":1,"c":"box g"},"pbt":{"tx":340,"ty":110,"t":"with feedback: found","o":1,"c":"w"}},{"w0":{"x":10,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt0":{"tx":80,"ty":52,"t":"exporting","o":1,"c":"w"},"w1":{"x":160,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt1":{"tx":230,"ty":52,"t":"exports","o":1,"c":"w"},"w2":{"x":310,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt2":{"tx":380,"ty":52,"t":"14","o":1,"c":"w"},"pa":{"x":10,"y":90,"w":200,"h":30,"o":1,"c":"box g"},"pt":{"tx":110,"ty":110,"t":"plain search: found","o":1,"c":"w"},"pb":{"x":230,"y":90,"w":220,"h":30,"o":1,"c":"box g"},"pbt":{"tx":340,"ty":110,"t":"with feedback: found","o":1,"c":"w"}},{"w0":{"x":10,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt0":{"tx":80,"ty":52,"t":"backups","o":1,"c":"w"},"w1":{"x":160,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt1":{"tx":230,"ty":52,"t":"kept","o":1,"c":"w"},"w2":{"x":310,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt2":{"tx":380,"ty":52,"t":"stored","o":1,"c":"w"},"pa":{"x":10,"y":90,"w":200,"h":30,"o":1,"c":"box r"},"pt":{"tx":110,"ty":110,"t":"plain search: missed","o":1,"c":"w"},"pb":{"x":230,"y":90,"w":220,"h":30,"o":1,"c":"box r"},"pbt":{"tx":340,"ty":110,"t":"with feedback: missed","o":1,"c":"w"}},{"w0":{"x":10,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt0":{"tx":80,"ty":52,"t":"stored","o":1,"c":"w"},"w1":{"x":160,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt1":{"tx":230,"ty":52,"t":"backups","o":1,"c":"w"},"w2":{"x":310,"y":30,"w":140,"h":34,"o":1,"c":"box p"},"wt2":{"tx":380,"ty":52,"t":"keys","o":1,"c":"w"},"pa":{"x":10,"y":90,"w":200,"h":30,"o":1,"c":"box r"},"pt":{"tx":110,"ty":110,"t":"plain search: missed","o":1,"c":"w"},"pb":{"x":230,"y":90,"w":220,"h":30,"o":1,"c":"box r"},"pbt":{"tx":340,"ty":110,"t":"with feedback: missed","o":1,"c":"w"}}]}</script>
+  </figure>
+
+</section>
+
+<section class="sec" id="history">
+  <h2><span class="n">8</span>Follow-ups across many turns</h2>
+  <p>In a long conversation, which earlier turns belong in the search query? Two simple mechanisms, used before or alongside a rewriting model:</p>
+  <h3>Older turns fade</h3>
+  <p>Weight each earlier message by <code>decay^age</code>: with decay 0.5, the last message counts 1, the one before 0.5, then 0.25. In a weighted keyword search, a word from the current message counts fully and a word from three turns ago counts an eighth.</p>
+  <h3>A worked example, by hand</h3>
+  <p>Turns: (1) "How do I export a project?" (2) "And how long does that take?" (3) "What about deleting it?". For the search after turn 3 with decay 0.5: "deleting" weight 1, "long" and "take" 0.5, "export" and "project" 0.25. The search leans on deleting but still knows the topic is a project, which is right.</p>
+  <h3>Topic switches</h3>
+  <p>If the new message is about something else ("Separate question: how do I add a teammate?"), carrying history hurts. A simple detector compares the embedding of the new message with the previous ones: similarity below a threshold (chosen on labelled conversations) means "new topic", and the history is dropped from the search. Phrases such as "separate question" or "another thing" are strong signals too. A rewriting model (section 2) makes the same decision implicitly, which is one more reason it is the usual choice.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Fading history is like an exponentially weighted moving average: recent periods count most, older ones still contribute a little. A topic switch is like a filter context change in a report: when the user clicks a different product, the old selection should stop applying.</p></div></div>
+</section>
+
 <section class="sec" id="interview">
-  <h2><span class="n">6</span>Interview questions</h2>
+  <h2><span class="n">9</span>Interview questions</h2>
   <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
   <details class="disc"><summary><span class="tag q">I1</span><span class="q">What is query rewriting in RAG and when do you need it?</span><span class="chev"></span></summary>
     <div class="ans"><p>A model call that turns the user's latest message, with conversation context, into a standalone search query in the documents' vocabulary. Needed in conversational assistants (follow-ups) and when users' wording differs from the documents'.</p></div></details>
@@ -238,11 +348,6 @@ rewrite + HyDE, fused              12/12   . . . . . . . . . . . .</pre></div></
     <div class="ans"><p>Hypothetical document embeddings: the model writes a guessed answer passage, and that passage is used as the search query. A passage looks more like a document than a question does, which improves dense retrieval; its facts are never shown to the user.</p></div></details>
   <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you evaluate query transformations?</span><span class="chev"></span></summary>
     <div class="ans"><p>On a set of real messages with labelled relevant documents, compare retrieval coverage for plain search and each transformation, check that identifiers and negations survive, and weigh the gain against added latency and cost.</p></div></details>
-</section>
-
-<section class="sec" id="step-back">
-  <h2><span class="n">7</span>Step-back questions</h2>
-  <p>A very specific question can miss the general document that answers it: "Can I restore project Atlas from last Tuesday's backup if it is 600 GB?" A <strong>step-back</strong> transformation asks the model for the more general question behind it, "How do backup restores work, and are there size limits?", and searches with both. The general query finds the policy section (restores over 500 GB are handled by support), and the specific one finds anything about the project itself.</p>
 </section>
 
 <section class="sec extra" id="misconceptions">

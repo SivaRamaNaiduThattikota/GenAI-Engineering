@@ -174,8 +174,18 @@ context                       correct  other product's number  tokens/question  
   <p>Many systems combine both ideas: retrieve with filters at the level of whole documents (or large sections) instead of small chunks, then give a long-context model the few retrieved documents in full. Retrieval removes what does not apply (other products, old versions, other users' data); the long window removes the need for perfect chunking.</p>
 </section>
 
+<section class="sec" id="when-long">
+  <h2><span class="n">6</span>Tasks where long context clearly wins</h2>
+  <ul>
+    <li><strong>Whole-document tasks:</strong> "summarise this contract", "list every deadline in this tender", "compare these two policies section by section". Retrieval of a few chunks would miss parts.</li>
+    <li><strong>Code understanding</strong> across many files of one module, where the relevant parts are hard to predict.</li>
+    <li><strong>Small, stable corpora</strong> asked about often, where prompt caching keeps the cost low.</li>
+    <li><strong>Exploration</strong> of an unfamiliar document set, before you know what to index or ask.</li>
+  </ul>
+</section>
+
 <section class="sec" id="interview">
-  <h2><span class="n">6</span>Interview questions</h2>
+  <h2><span class="n">7</span>Interview questions</h2>
   <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
   <details class="disc"><summary><span class="tag q">I1</span><span class="q">Long context or RAG: how do you decide?</span><span class="chev"></span></summary>
     <div class="ans"><p>By corpus size and change rate, permissions and versions, cost and latency per question, and the task: whole-document reasoning favours long context; large, changing, permissioned corpora favour RAG. Often combine them: retrieve whole documents, then read them with a long-context model.</p></div></details>
@@ -183,16 +193,6 @@ context                       correct  other product's number  tokens/question  
     <div class="ans"><p>The finding that models use information at the beginning and end of long prompts more reliably than information in the middle. It varies by model and has improved, so test with your own documents and put the most important content near the start or end.</p></div></details>
   <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do conflicting versions affect long-context answers?</span><span class="chev"></span></summary>
     <div class="ans"><p>The model sees several plausible answers and may choose the wrong one; the more versions, the worse. Removing non-applicable content with metadata filters is more reliable than asking the model to ignore it.</p></div></details>
-</section>
-
-<section class="sec" id="when-long">
-  <h2><span class="n">7</span>Tasks where long context clearly wins</h2>
-  <ul>
-    <li><strong>Whole-document tasks:</strong> "summarise this contract", "list every deadline in this tender", "compare these two policies section by section". Retrieval of a few chunks would miss parts.</li>
-    <li><strong>Code understanding</strong> across many files of one module, where the relevant parts are hard to predict.</li>
-    <li><strong>Small, stable corpora</strong> asked about often, where prompt caching keeps the cost low.</li>
-    <li><strong>Exploration</strong> of an unfamiliar document set, before you know what to index or ask.</li>
-  </ul>
 </section>
 
 <section class="sec extra" id="misconceptions">

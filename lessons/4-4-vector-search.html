@@ -376,8 +376,105 @@ IVF, 64 of 256 lists: 23.13 ms per query, recall@10 98%</pre></div></div>
   <p>For permissions, filter before (or inside) the search, so restricted content never even appears as a candidate.</p>
 </section>
 
+<section class="sec" id="pq">
+  <h2><span class="n">8</span>Compressing vectors: product quantisation</h2>
+  <p>At 100 million vectors, float32 storage alone is hundreds of gigabytes (section 4's arithmetic). <strong>Product quantisation</strong> (PQ) compresses each vector to a few bytes, so the whole index fits in memory, and is the compression behind most billion-scale vector search.</p>
+  <h3>The idea and the formulas</h3>
+  <ul>
+    <li><strong>Split</strong> each d-dimensional vector into m parts of d / m numbers.</li>
+    <li><strong>Learn a codebook per part</strong> with k-means: 256 centroids, so each part is stored as the id of its nearest centroid, one byte. A vector becomes m bytes.</li>
+    <li><strong>Asymmetric distance:</strong> for a query, compute once per part the dot product of the query's part with all 256 centroids (a lookup table); the approximate score of any stored vector is the sum of m table lookups, no multiplication per vector.</li>
+  </ul>
+  <h3>A worked example, by hand</h3>
+  <p>768-dimensional float32 vectors take 768 × 4 = 3,072 bytes. With m = 96 parts of 8 numbers and 256 centroids each: 96 bytes per vector, <strong>32 times smaller</strong>. 100 million vectors: 307 GB as float32, <strong>9.6 GB</strong> as PQ codes, plus the codebooks: 96 × 256 × 8 numbers × 4 bytes ≈ 0.8 MB.</p>
+  <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">pq.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 47 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+rng = np.random.default_rng(<span class="tk-n">0</span>)
+<span class="tk-c"># 5,000 stand-in embeddings: 64 numbers each, grouped around 50 topics, normalised to length 1</span>
+centres = rng.normal(size=(<span class="tk-n">50</span>, <span class="tk-n">64</span>))
+X = centres[rng.integers(<span class="tk-n">0</span>, <span class="tk-n">50</span>, <span class="tk-n">5000</span>)] + <span class="tk-n">0.6</span> * rng.normal(size=(<span class="tk-n">5000</span>, <span class="tk-n">64</span>))
+X /= np.linalg.norm(X, axis=<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>)
+Q = X[rng.integers(<span class="tk-n">0</span>, <span class="tk-n">5000</span>, <span class="tk-n">200</span>)] + <span class="tk-n">0.3</span> * rng.normal(size=(<span class="tk-n">200</span>, <span class="tk-n">64</span>))      <span class="tk-c"># 200 queries near real items</span>
+Q /= np.linalg.norm(Q, axis=<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">kmeans</span>(data, k, iters=<span class="tk-n">15</span>):
+    c = data[rng.choice(<span class="tk-f">len</span>(data), k, replace=<span class="tk-k">False</span>)]
+    <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(iters):
+        lab = ((data[:, <span class="tk-k">None</span>, :] - c[<span class="tk-k">None</span>]) ** <span class="tk-n">2</span>).sum(-<span class="tk-n">1</span>).argmin(<span class="tk-n">1</span>)
+        c = np.array([data[lab == j].mean(<span class="tk-n">0</span>) <span class="tk-k">if</span> (lab == j).any() <span class="tk-k">else</span> c[j] <span class="tk-k">for</span> j <span class="tk-k">in</span> <span class="tk-f">range</span>(k)])
+    <span class="tk-k">return</span> c
+
+
+<span class="tk-k">def</span> <span class="tk-f">train_pq</span>(X, m, k=<span class="tk-n">256</span>):
+    <span class="tk-s">"""Split each vector into m parts and learn k = 256 centroids per part, so each part is stored as one byte."""</span>
+    d = X.shape[<span class="tk-n">1</span>] // m
+    books = [kmeans(X[:, i * d:(i + <span class="tk-n">1</span>) * d], k) <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(m)]
+    codes = np.stack([((X[:, i * d:(i + <span class="tk-n">1</span>) * d][:, <span class="tk-k">None</span>] - books[i][<span class="tk-k">None</span>]) ** <span class="tk-n">2</span>).sum(-<span class="tk-n">1</span>).argmin(<span class="tk-n">1</span>) <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(m)], <span class="tk-n">1</span>)
+    <span class="tk-k">return</span> books, codes, d
+
+
+<span class="tk-k">def</span> <span class="tk-f">search_pq</span>(q, books, codes, d, top=<span class="tk-n">5</span>):
+    <span class="tk-s">"""Asymmetric distance: compare the exact query with each stored code using a small lookup table per part."""</span>
+    tables = [books[i] @ q[i * d:(i + <span class="tk-n">1</span>) * d] <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-f">len</span>(books))]      <span class="tk-c"># dot products, part by part</span>
+    approx = <span class="tk-f">sum</span>(tables[i][codes[:, i]] <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-f">len</span>(books)))
+    <span class="tk-k">return</span> np.argsort(-approx)[:top], approx
+
+
+exact = [<span class="tk-f">set</span>(np.argsort(-(X @ q))[:<span class="tk-n">5</span>]) <span class="tk-k">for</span> q <span class="tk-k">in</span> Q]
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">float32 storage: </span>{X.shape[<span class="tk-n">1</span>] * <span class="tk-n">4</span>}<span class="tk-s"> bytes per vector</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"parts m   bytes per vector   recall@5   recall@5 after re-scoring top 100 exactly"</span>)
+<span class="tk-k">for</span> m <span class="tk-k">in</span> (<span class="tk-n">4</span>, <span class="tk-n">8</span>, <span class="tk-n">16</span>):
+    books, codes, d = train_pq(X, m)
+    r1 = r2 = <span class="tk-n">0</span>
+    <span class="tk-k">for</span> q, ex <span class="tk-k">in</span> <span class="tk-f">zip</span>(Q, exact):
+        top, approx = search_pq(q, books, codes, d)
+        r1 += <span class="tk-f">len</span>(<span class="tk-f">set</span>(top) &amp; ex) / <span class="tk-n">5</span>
+        short = np.argsort(-approx)[:<span class="tk-n">100</span>]
+        rescored = short[np.argsort(-(X[short] @ q))[:<span class="tk-n">5</span>]]
+        r2 += <span class="tk-f">len</span>(<span class="tk-f">set</span>(rescored) &amp; ex) / <span class="tk-n">5</span>
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">   </span>{m:<span class="tk-s">2d</span>}<span class="tk-s">            </span>{m:<span class="tk-s">3d</span>}<span class="tk-s">             </span>{r1 / <span class="tk-f">len</span>(Q):<span class="tk-s">5.0%</span>}<span class="tk-s">          </span>{r2 / <span class="tk-f">len</span>(Q):<span class="tk-s">5.0%</span>}<span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>float32 storage: 256 bytes per vector
+parts m   bytes per vector   recall@5   recall@5 after re-scoring top 100 exactly
+    4              4               17%            89%
+    8              8               26%            96%
+   16             16               53%           100%</pre></div></div>
+
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>The data</strong> is 5,000 stand-in embeddings of 64 numbers grouped around 50 topics, and 200 queries close to real items, all normalised. Tight topic groups make the test hard: many neighbours are almost equally close.</li>
+    <li><strong><code>kmeans</code></strong> is plain k-means: assign each point to its nearest centroid, move each centroid to the mean of its points, repeat.</li>
+    <li><strong><code>train_pq</code></strong> learns one codebook per part and stores each vector as m centroid ids.</li>
+    <li><strong><code>search_pq</code></strong> builds the per-part lookup tables for the query and sums the table entries for every stored code.</li>
+    <li><strong>Recall@5</strong> is the share of the true top-5 (exact search) found in the approximate top-5, alone and after re-scoring the PQ top 100 with the full vectors.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Compression is large:</strong> 256 bytes become 4, 8 or 16.</li>
+    <li><strong>Codes alone rank poorly here</strong> (17% to 53% recall@5): within a tight topic group the compressed distances blur the small differences.</li>
+    <li><strong>Re-scoring a short list fixes it:</strong> take the top 100 by PQ, compute exact scores for those 100 only, and recall@5 rises to 89%, 96% and 100%. PQ finds the neighbourhood; exact vectors (kept on disk or in cheaper memory) order it. Real systems combine this with IVF (section 5's extra) so that only a few cells are scanned at all.</li>
+  </ul>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Product quantisation: bytes against recall">
+      <text x="150" y="134" style="font-size:11px">recall@5 against exact search, 200 queries over 5,000 vectors</text>
+      <text data-k="l0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,34px);text-anchor:start;font-size:12px">codes only</text>
+      <rect data-k="b0" rx="5" class="box o" style="opacity:1;x:150px;y:16px;width:71.4px;height:28px"/>
+      <text data-k="t0" x="0" y="0" style="opacity:1;transform:translate(227.4px,35px);text-anchor:start;font-size:12px">17%</text>
+      <text data-k="l1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,80px);text-anchor:start;font-size:12px">+ exact re-score</text>
+      <rect data-k="b1" rx="5" class="box g" style="opacity:1;x:150px;y:62px;width:373.8px;height:28px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(529.8px,81px);text-anchor:start;font-size:12px">89%</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real results of pq.py.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["m = 4","m = 8","m = 16"],"interval":1300,"start":0,"notes":["<b>4 parts<\/b>, 4 bytes per vector instead of 256: recall@5 17% from the codes alone, 89% after re-scoring the top 100 with the full vectors.","<b>8 parts<\/b>, 8 bytes per vector instead of 256: recall@5 26% from the codes alone, 96% after re-scoring the top 100 with the full vectors.","<b>16 parts<\/b>, 16 bytes per vector instead of 256: recall@5 53% from the codes alone, 100% after re-scoring the top 100 with the full vectors."],"frames":[{"l0":{"tx":0,"ty":34,"t":"codes only","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":71.4,"h":28,"o":1,"c":"box o"},"t0":{"tx":227.4,"ty":35,"t":"17%","o":1,"c":""},"l1":{"tx":0,"ty":80,"t":"+ exact re-score","o":1,"c":"v"},"b1":{"x":150,"y":62,"w":373.8,"h":28,"o":1,"c":"box g"},"t1":{"tx":529.8,"ty":81,"t":"89%","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"codes only","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":109.2,"h":28,"o":1,"c":"box o"},"t0":{"tx":265.2,"ty":35,"t":"26%","o":1,"c":""},"l1":{"tx":0,"ty":80,"t":"+ exact re-score","o":1,"c":"v"},"b1":{"x":150,"y":62,"w":403.2,"h":28,"o":1,"c":"box g"},"t1":{"tx":559.2,"ty":81,"t":"96%","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"codes only","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":222.6,"h":28,"o":1,"c":"box o"},"t0":{"tx":378.6,"ty":35,"t":"53%","o":1,"c":""},"l1":{"tx":0,"ty":80,"t":"+ exact re-score","o":1,"c":"v"},"b1":{"x":150,"y":62,"w":420.0,"h":28,"o":1,"c":"box g"},"t1":{"tx":576.0,"ty":81,"t":"100%","o":1,"c":""}}]}</script>
+  </figure>
+
+</section>
+
 <section class="sec" id="interview">
-  <h2><span class="n">8</span>Interview questions</h2>
+  <h2><span class="n">9</span>Interview questions</h2>
   <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
   <details class="disc"><summary><span class="tag q">I1</span><span class="q">How does approximate nearest-neighbour search work, and what does it trade?</span><span class="chev"></span></summary>
     <div class="ans"><p>Indexes such as HNSW navigate a graph of neighbouring vectors, or IVF searches only nearby clusters, so each query examines a small fraction of the vectors. The trade is a small loss of recall (occasionally missing a true neighbour) for orders-of-magnitude speed, tuned by parameters such as ef or the number of clusters searched.</p></div></details>

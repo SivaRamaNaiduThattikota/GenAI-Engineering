@@ -202,8 +202,18 @@ image size      fixed 336px   tiled rule   native 28px
   <p>Design checks for these (lesson 7.2) and evaluate on your own images.</p>
 </section>
 
+<section class="sec" id="prompting-images">
+  <h2><span class="n">6</span>Prompting with images</h2>
+  <ul>
+    <li><strong>Say what to look at:</strong> "Read the total in the bottom right of the receipt" works better than "What does this say?". The model spends the same tokens on the whole image either way; the text tells it what matters.</li>
+    <li><strong>Several images:</strong> label them in the text ("Image 1 is the contract, image 2 is the invoice") so answers can refer to them; each image adds its own tokens.</li>
+    <li><strong>Image before question:</strong> putting the image first and the question after usually works best, the same principle as documents before the question in RAG (lesson 4.7).</li>
+    <li><strong>Text you already have:</strong> if the text of a document is available, send it as text with the image, or instead of it; text is cheaper and exact.</li>
+  </ul>
+</section>
+
 <section class="sec" id="interview">
-  <h2><span class="n">6</span>Interview questions</h2>
+  <h2><span class="n">7</span>Interview questions</h2>
   <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
   <details class="disc"><summary><span class="tag q">I1</span><span class="q">How does a vision-language model read an image?</span><span class="chev"></span></summary>
     <div class="ans"><p>The image is cut into patches, each flattened and linearly projected into a vector, with position embeddings added; a vision encoder (usually a ViT) mixes them with attention; a projector maps them into the language model's vector space, and they enter the prompt as image tokens next to the text tokens.</p></div></details>
@@ -211,16 +221,6 @@ image size      fixed 336px   tiled rule   native 28px
     <div class="ans"><p>Tokens grow with image area: (side / patch size)² for a square image, so doubling the side quadruples tokens and cost. Resize and crop to the smallest size at which the task still works.</p></div></details>
   <details class="disc"><summary><span class="tag q">I3</span><span class="q">Why do VLMs misread small text?</span><span class="chev"></span></summary>
     <div class="ans"><p>Images are often resized before patching, so small characters cover too few pixels, and each patch summarises many characters into one vector. Higher resolution, tiling, cropping or a text layer fix it.</p></div></details>
-</section>
-
-<section class="sec" id="prompting-images">
-  <h2><span class="n">7</span>Prompting with images</h2>
-  <ul>
-    <li><strong>Say what to look at:</strong> "Read the total in the bottom right of the receipt" works better than "What does this say?". The model spends the same tokens on the whole image either way; the text tells it what matters.</li>
-    <li><strong>Several images:</strong> label them in the text ("Image 1 is the contract, image 2 is the invoice") so answers can refer to them; each image adds its own tokens.</li>
-    <li><strong>Image before question:</strong> putting the image first and the question after usually works best, the same principle as documents before the question in RAG (lesson 4.7).</li>
-    <li><strong>Text you already have:</strong> if the text of a document is available, send it as text with the image, or instead of it; text is cheaper and exact.</li>
-  </ul>
 </section>
 
 <section class="sec extra" id="misconceptions">

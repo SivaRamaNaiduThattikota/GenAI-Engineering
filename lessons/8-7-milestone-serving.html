@@ -255,8 +255,18 @@ batched engine: {'count': 779, 'sequences': 9840, 'average_batch': 12.6315789473
   </ul>
 </section>
 
+<section class="sec" id="to-production">
+  <h2><span class="n">6</span>From this milestone to a real deployment</h2>
+  <ol>
+    <li>Replace the hand-written engine with a serving engine (vLLM, SGLang, TensorRT-LLM or a managed equivalent) that adds paged KV memory, prefix caching and chunked prefill.</li>
+    <li>Choose the model and quantisation by the evaluation set and by this kind of benchmark, on the hardware you will rent (lessons 8.1, 8.3).</li>
+    <li>Run at least two replicas behind a gateway (lesson 8.6) with health checks and autoscaling on queue length (lesson 6.7).</li>
+    <li>Watch time to first token, inter-token latency, queue length, batch size, GPU memory and errors (lesson 6.5), and re-benchmark on every model, engine or quantisation change.</li>
+  </ol>
+</section>
+
 <section class="sec" id="interview">
-  <h2><span class="n">6</span>Interview questions</h2>
+  <h2><span class="n">7</span>Interview questions</h2>
   <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
   <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you benchmark an LLM serving setup?</span><span class="chev"></span></summary>
     <div class="ans"><p>With realistic prompt and output lengths from traffic, rising concurrency or arrival rates, streaming clients measuring time to first token, inter-token latency, total time, throughput and errors at p50 and p95, on the target hardware and engine, long enough to reach steady state, and with sanity checks against theoretical bounds.</p></div></details>
@@ -264,16 +274,6 @@ batched engine: {'count': 779, 'sequences': 9840, 'average_batch': 12.6315789473
     <div class="ans"><p>No batching (each request runs alone on the device), a full batch limited by KV cache memory, a client-side bottleneck, or rate limits. Check the engine's batch size and memory, the client's CPU, and compare with the theoretical bound.</p></div></details>
   <details class="disc"><summary><span class="tag q">I3</span><span class="q">What is the difference between time to first token and inter-token latency?</span><span class="chev"></span></summary>
     <div class="ans"><p>Time to first token covers queueing and prefill of the prompt; inter-token latency is the time between streamed tokens during decoding. Long prompts raise the first, heavy batches the second.</p></div></details>
-</section>
-
-<section class="sec" id="to-production">
-  <h2><span class="n">7</span>From this milestone to a real deployment</h2>
-  <ol>
-    <li>Replace the hand-written engine with a serving engine (vLLM, SGLang, TensorRT-LLM or a managed equivalent) that adds paged KV memory, prefix caching and chunked prefill.</li>
-    <li>Choose the model and quantisation by the evaluation set and by this kind of benchmark, on the hardware you will rent (lessons 8.1, 8.3).</li>
-    <li>Run at least two replicas behind a gateway (lesson 8.6) with health checks and autoscaling on queue length (lesson 6.7).</li>
-    <li>Watch time to first token, inter-token latency, queue length, batch size, GPU memory and errors (lesson 6.5), and re-benchmark on every model, engine or quantisation change.</li>
-  </ol>
 </section>
 
 <section class="sec extra" id="misconceptions">

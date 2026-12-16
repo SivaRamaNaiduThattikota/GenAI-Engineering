@@ -441,8 +441,128 @@ headings                   28 chunks  median   39 tok  ends mid-sentence   0%  a
   <p><strong>Semantic chunking</strong> goes further: it embeds each sentence and starts a new chunk where the meaning shifts, measured by a drop in similarity between neighbouring sentences. It helps for long unstructured text without headings; for well-structured documents, headings are a cheaper and usually equally good boundary.</p>
 </section>
 
+<section class="sec" id="near-duplicates">
+  <h2><span class="n">8</span>Near-duplicates: shingles, Jaccard and MinHash</h2>
+  <p>The hash check of the quality filters (section 6) only catches exact copies. Real collections are full of <strong>near-duplicates</strong>: a help article pasted into a wiki with one word changed, the same FAQ with an extra sentence, last year's version of a page. Each copy competes for the top-k slots (lesson 4.6). Finding them needs a similarity measure, and comparing every pair of chunks directly is too slow for large collections; MinHash makes it cheap.</p>
+  <h3>The formulas</h3>
+  <ul>
+    <li><strong>Shingles:</strong> the set of all runs of 3 consecutive words in a chunk.</li>
+    <li><strong>Jaccard similarity:</strong> <code>J(A, B) = |A ∩ B| / |A ∪ B|</code>, the share of shingles the two chunks have in common.</li>
+    <li><strong>MinHash:</strong> apply a random hash function to every shingle and keep the smallest value. The probability that two sets get the same minimum is exactly J(A, B). With k independent hash functions, the share of positions where the two signatures agree estimates J, with a typical error of about √(J(1 − J) / k).</li>
+  </ul>
+  <h3>A worked example, by hand</h3>
+  <p>"backups are kept for 30 days" has the 3-word shingles {backups are kept, are kept for, kept for 30, for 30 days}; "backups are kept for 90 days" has {backups are kept, are kept for, kept for 90, for 90 days}. Common: 2. Union: 6. J = 2 / 6 = <strong>0.33</strong>. One changed number breaks two of the four shingles, which is why near-duplicate thresholds are usually around 0.5 to 0.8, not 0.95.</p>
+  <p>With k = 64 hash functions and J = 0.75, the estimate's typical error is √(0.75 × 0.25 / 64) = √0.00293 ≈ <strong>0.054</strong>; with k = 256 it halves to about 0.027.</p>
+  <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">minhash.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 54 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> re
+<span class="tk-k">import</span> sys
+<span class="tk-k">import</span> zlib
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+sys.path.insert(<span class="tk-n">0</span>, <span class="tk-s">r"C:\Users\THATTSR\AppData\Local\Temp\g9"</span>)
+<span class="tk-k">from</span> rag9 <span class="tk-k">import</span> DOCS, by_heading  <span class="tk-c"># noqa: E402</span>
+
+chunks = [c <span class="tk-k">for</span> d <span class="tk-k">in</span> DOCS <span class="tk-k">if</span> d[<span class="tk-s">"groups"</span>] == [<span class="tk-s">"everyone"</span>] <span class="tk-k">for</span> c <span class="tk-k">in</span> by_heading(d, with_title=<span class="tk-k">False</span>)]
+<span class="tk-c"># copies that real document collections are full of: a wiki page pasted from the help centre with one edit,</span>
+<span class="tk-c"># and the same text with an extra sentence appended</span>
+src = {c.id: c <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks}
+chunks.append(src[<span class="tk-s">"members#0"</span>].model_copy(update={<span class="tk-s">"id"</span>: <span class="tk-s">"wiki-copy#0"</span>, <span class="tk-s">"text"</span>: src[<span class="tk-s">"members#0"</span>].text.replace(<span class="tk-s">"7 days"</span>, <span class="tk-s">"seven days"</span>)}))
+chunks.append(src[<span class="tk-s">"api-keys#1"</span>].model_copy(update={<span class="tk-s">"id"</span>: <span class="tk-s">"faq-copy#0"</span>, <span class="tk-s">"text"</span>: src[<span class="tk-s">"api-keys#1"</span>].text + <span class="tk-s">" Ask your admin if you are unsure."</span>}))
+
+
+<span class="tk-k">def</span> <span class="tk-f">shingles</span>(text, n=<span class="tk-n">3</span>):
+    <span class="tk-s">"""The set of all runs of n consecutive words."""</span>
+    w = re.findall(<span class="tk-s">r"[a-z0-9]+"</span>, text.lower())
+    <span class="tk-k">return</span> {<span class="tk-s">" "</span>.join(w[i:i + n]) <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-f">len</span>(w) - n + <span class="tk-n">1</span>)}
+
+
+<span class="tk-k">def</span> <span class="tk-f">jaccard</span>(a, b):
+    <span class="tk-k">return</span> <span class="tk-f">len</span>(a &amp; b) / <span class="tk-f">len</span>(a | b)
+
+
+P = (<span class="tk-n">1</span> &lt;&lt; <span class="tk-n">31</span>) - <span class="tk-n">1</span>                                    <span class="tk-c"># a large prime</span>
+rng = np.random.default_rng(<span class="tk-n">0</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">signature</span>(sh, k):
+    <span class="tk-s">"""MinHash: for each of k random hash functions, keep the smallest hash value of any shingle."""</span>
+    a, b = rng_a[:k], rng_b[:k]
+    h = np.array([zlib.crc32(s.encode()) <span class="tk-k">for</span> s <span class="tk-k">in</span> sh], dtype=np.int64)
+    <span class="tk-k">return</span> ((np.outer(a, h) + b[:, <span class="tk-k">None</span>]) % P).min(axis=<span class="tk-n">1</span>)
+
+
+rng_a, rng_b = rng.integers(<span class="tk-n">1</span>, P, <span class="tk-n">256</span>), rng.integers(<span class="tk-n">0</span>, P, <span class="tk-n">256</span>)
+by_id = {c.id: c <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks}
+pairs = [(<span class="tk-s">"members#0"</span>, <span class="tk-s">"wiki-copy#0"</span>), (<span class="tk-s">"api-keys#1"</span>, <span class="tk-s">"faq-copy#0"</span>), (<span class="tk-s">"backups#0"</span>, <span class="tk-s">"backups-2024#0"</span>), (<span class="tk-s">"backups#0"</span>, <span class="tk-s">"plans#0"</span>)]
+<span class="tk-f">print</span>(<span class="tk-s">"pair                            exact Jaccard   MinHash 16   MinHash 64   MinHash 256"</span>)
+<span class="tk-k">for</span> x, y <span class="tk-k">in</span> pairs:
+    A, B = shingles(by_id[x].text), shingles(by_id[y].text)
+    est = [np.mean(signature(A, k) == signature(B, k)) <span class="tk-k">for</span> k <span class="tk-k">in</span> (<span class="tk-n">16</span>, <span class="tk-n">64</span>, <span class="tk-n">256</span>)]
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{x:<span class="tk-s">14s</span>}<span class="tk-s"> </span>{y:<span class="tk-s">15s</span>}<span class="tk-s">   </span>{jaccard(A, B):<span class="tk-s">6.2f</span>}<span class="tk-s">        </span><span class="tk-s">"</span> + <span class="tk-s">"   "</span>.join(<span class="tk-s">f"</span>{e:<span class="tk-s">9.2f</span>}<span class="tk-s">"</span> <span class="tk-k">for</span> e <span class="tk-k">in</span> est))
+
+<span class="tk-c"># the filter: flag every pair whose estimate is above 0.5, comparing signatures instead of texts</span>
+sigs = {c.id: signature(shingles(c.text), <span class="tk-n">128</span>) <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks}
+ids = <span class="tk-f">list</span>(sigs)
+flagged = [(a, b, np.mean(sigs[a] == sigs[b])) <span class="tk-k">for</span> i, a <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(ids) <span class="tk-k">for</span> b <span class="tk-k">in</span> ids[i + <span class="tk-n">1</span>:] <span class="tk-k">if</span> np.mean(sigs[a] == sigs[b]) &gt; <span class="tk-n">0.5</span>]
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\n</span>{<span class="tk-f">len</span>(chunks)}<span class="tk-s"> chunks, </span>{<span class="tk-f">len</span>(ids) * (<span class="tk-f">len</span>(ids) - <span class="tk-n">1</span>) // <span class="tk-n">2</span>}<span class="tk-s"> pairs compared; near-duplicates (estimate &gt; 0.5):</span><span class="tk-s">"</span>)
+<span class="tk-k">for</span> a, b, e <span class="tk-k">in</span> flagged:
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{a}<span class="tk-s"> ~ </span>{b}<span class="tk-s">  (</span>{e:<span class="tk-s">.2f</span>}<span class="tk-s">)</span><span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>pair                            exact Jaccard   MinHash 16   MinHash 64   MinHash 256
+  members#0      wiki-copy#0         0.74             0.69        0.75        0.75
+  api-keys#1     faq-copy#0          0.75             0.81        0.73        0.74
+  backups#0      backups-2024#0      0.33             0.19        0.33        0.37
+  backups#0      plans#0             0.00             0.00        0.00        0.00
+
+28 chunks, 378 pairs compared; near-duplicates (estimate &gt; 0.5):
+  members#0 ~ wiki-copy#0  (0.76)
+  api-keys#1 ~ faq-copy#0  (0.76)</pre></div></div>
+
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>Two planted copies</strong> join the help-centre chunks: <code>wiki-copy#0</code> is the members article with "7 days" written as "seven days", and <code>faq-copy#0</code> is the key-rotation section with one sentence added.</li>
+    <li><strong><code>shingles</code></strong> lower-cases the text, splits it into words with a regular expression and collects every run of three.</li>
+    <li><strong><code>signature</code></strong> hashes each shingle to a number with <code>zlib.crc32</code>, then applies k random hash functions of the form <code>(a × h + b) mod P</code> with a large prime P, and keeps the minimum for each; <code>np.outer</code> computes all k × shingles values at once.</li>
+    <li><strong>The table</strong> compares the exact Jaccard similarity with estimates from 16, 64 and 256 hash functions.</li>
+    <li><strong>The filter</strong> compares 128-number signatures for all 378 pairs and flags estimates above 0.5. In large collections, a technique called LSH banding (bucketing signatures so that only likely pairs are compared) avoids even the pairwise comparison.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The two planted copies have Jaccard 0.74 and 0.75,</strong> and the estimates approach those values as k grows: 0.69 and 0.81 with 16 hashes, 0.75 and 0.74 with 256.</li>
+    <li><strong>The 2024 backups article scores 0.33</strong> against the current one: similar wording, different numbers. That is a version problem, solved by metadata (lesson 4.8), not by a duplicate filter.</li>
+    <li><strong>The filter flags exactly the two planted copies</strong> among 378 pairs. Keep one of each (usually the official source) and drop the rest before indexing.</li>
+  </ul>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 200" role="img" aria-label="MinHash estimate against the number of hash functions">
+      <text x="230" y="192" style="font-size:11px">orange: MinHash estimate · blue line: exact Jaccard</text>
+      <text data-k="l0" x="0" y="0" style="opacity:1;transform:translate(0px,32px);text-anchor:start;font-size:11px">members#0 ~ wiki-copy#0</text>
+      <rect data-k="b0" rx="4" class="box o" style="opacity:0.9;x:230px;y:18px;width:247.5px;height:22px"/>
+      <rect data-k="x0" rx="1" class="box b" style="opacity:1;x:494.6px;y:14px;width:3px;height:30px"/>
+      <text data-k="t0" x="0" y="0" style="opacity:1;transform:translate(502.1px,34px);text-anchor:start;font-size:11px">0.69 (exact 0.74)</text>
+      <text data-k="l1" x="0" y="0" style="opacity:1;transform:translate(0px,74px);text-anchor:start;font-size:11px">api-keys#1 ~ faq-copy#0</text>
+      <rect data-k="b1" rx="4" class="box o" style="opacity:0.9;x:230px;y:60px;width:292.5px;height:22px"/>
+      <rect data-k="x1" rx="1" class="box b" style="opacity:1;x:498.5px;y:56px;width:3px;height:30px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(528.5px,76px);text-anchor:start;font-size:11px">0.81 (exact 0.75)</text>
+      <text data-k="l2" x="0" y="0" style="opacity:1;transform:translate(0px,116px);text-anchor:start;font-size:11px">backups#0 ~ backups-2024#0</text>
+      <rect data-k="b2" rx="4" class="box o" style="opacity:0.9;x:230px;y:102px;width:67.5px;height:22px"/>
+      <rect data-k="x2" rx="1" class="box b" style="opacity:1;x:348.5px;y:98px;width:3px;height:30px"/>
+      <text data-k="t2" x="0" y="0" style="opacity:1;transform:translate(356.0px,118px);text-anchor:start;font-size:11px">0.19 (exact 0.33)</text>
+      <text data-k="l3" x="0" y="0" style="opacity:1;transform:translate(0px,158px);text-anchor:start;font-size:11px">backups#0 ~ plans#0</text>
+      <rect data-k="b3" rx="4" class="box o" style="opacity:0.9;x:230px;y:144px;width:2px;height:22px"/>
+      <rect data-k="x3" rx="1" class="box b" style="opacity:1;x:228.5px;y:140px;width:3px;height:30px"/>
+      <text data-k="t3" x="0" y="0" style="opacity:1;transform:translate(236.0px,160px);text-anchor:start;font-size:11px">0.00 (exact 0.00)</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real signatures from minhash.py for four pairs of chunks.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["4","8","16","32","64","128","256"],"interval":1300,"start":2,"notes":["With <b>4<\/b> hash functions each estimate is the share of 4 positions where the two signatures agree; its typical error is about √(J(1−J)/4).","With <b>8<\/b> hash functions each estimate is the share of 8 positions where the two signatures agree; its typical error is about √(J(1−J)/8).","With <b>16<\/b> hash functions each estimate is the share of 16 positions where the two signatures agree; its typical error is about √(J(1−J)/16).","With <b>32<\/b> hash functions each estimate is the share of 32 positions where the two signatures agree; its typical error is about √(J(1−J)/32).","With <b>64<\/b> hash functions each estimate is the share of 64 positions where the two signatures agree; its typical error is about √(J(1−J)/64).","With <b>128<\/b> hash functions each estimate is the share of 128 positions where the two signatures agree; its typical error is about √(J(1−J)/128).","With <b>256<\/b> hash functions each estimate is the share of 256 positions where the two signatures agree; its typical error is about √(J(1−J)/256)."],"frames":[{"l0":{"tx":0,"ty":32,"t":"members#0 ~ wiki-copy#0","o":1,"c":""},"b0":{"x":230,"y":18,"w":270.0,"h":22,"o":0.9,"c":"box o"},"x0":{"x":494.6,"y":14,"w":3,"h":30,"o":1,"c":"box b"},"t0":{"tx":506.0,"ty":34,"t":"0.75 (exact 0.74)","o":1,"c":""},"l1":{"tx":0,"ty":74,"t":"api-keys#1 ~ faq-copy#0","o":1,"c":""},"b1":{"x":230,"y":60,"w":360.0,"h":22,"o":0.9,"c":"box o"},"x1":{"x":498.5,"y":56,"w":3,"h":30,"o":1,"c":"box b"},"t1":{"tx":596.0,"ty":76,"t":"1.00 (exact 0.75)","o":1,"c":""},"l2":{"tx":0,"ty":116,"t":"backups#0 ~ backups-2024#0","o":1,"c":""},"b2":{"x":230,"y":102,"w":2,"h":22,"o":0.9,"c":"box o"},"x2":{"x":348.5,"y":98,"w":3,"h":30,"o":1,"c":"box b"},"t2":{"tx":356.0,"ty":118,"t":"0.00 (exact 0.33)","o":1,"c":""},"l3":{"tx":0,"ty":158,"t":"backups#0 ~ plans#0","o":1,"c":""},"b3":{"x":230,"y":144,"w":2,"h":22,"o":0.9,"c":"box o"},"x3":{"x":228.5,"y":140,"w":3,"h":30,"o":1,"c":"box b"},"t3":{"tx":236.0,"ty":160,"t":"0.00 (exact 0.00)","o":1,"c":""}},{"l0":{"tx":0,"ty":32,"t":"members#0 ~ wiki-copy#0","o":1,"c":""},"b0":{"x":230,"y":18,"w":225.0,"h":22,"o":0.9,"c":"box o"},"x0":{"x":494.6,"y":14,"w":3,"h":30,"o":1,"c":"box b"},"t0":{"tx":502.1,"ty":34,"t":"0.62 (exact 0.74)","o":1,"c":""},"l1":{"tx":0,"ty":74,"t":"api-keys#1 ~ faq-copy#0","o":1,"c":""},"b1":{"x":230,"y":60,"w":270.0,"h":22,"o":0.9,"c":"box o"},"x1":{"x":498.5,"y":56,"w":3,"h":30,"o":1,"c":"box b"},"t1":{"tx":506.0,"ty":76,"t":"0.75 (exact 0.75)","o":1,"c":""},"l2":{"tx":0,"ty":116,"t":"backups#0 ~ backups-2024#0","o":1,"c":""},"b2":{"x":230,"y":102,"w":2,"h":22,"o":0.9,"c":"box o"},"x2":{"x":348.5,"y":98,"w":3,"h":30,"o":1,"c":"box b"},"t2":{"tx":356.0,"ty":118,"t":"0.00 (exact 0.33)","o":1,"c":""},"l3":{"tx":0,"ty":158,"t":"backups#0 ~ plans#0","o":1,"c":""},"b3":{"x":230,"y":144,"w":2,"h":22,"o":0.9,"c":"box o"},"x3":{"x":228.5,"y":140,"w":3,"h":30,"o":1,"c":"box b"},"t3":{"tx":236.0,"ty":160,"t":"0.00 (exact 0.00)","o":1,"c":""}},{"l0":{"tx":0,"ty":32,"t":"members#0 ~ wiki-copy#0","o":1,"c":""},"b0":{"x":230,"y":18,"w":247.5,"h":22,"o":0.9,"c":"box o"},"x0":{"x":494.6,"y":14,"w":3,"h":30,"o":1,"c":"box b"},"t0":{"tx":502.1,"ty":34,"t":"0.69 (exact 0.74)","o":1,"c":""},"l1":{"tx":0,"ty":74,"t":"api-keys#1 ~ faq-copy#0","o":1,"c":""},"b1":{"x":230,"y":60,"w":292.5,"h":22,"o":0.9,"c":"box o"},"x1":{"x":498.5,"y":56,"w":3,"h":30,"o":1,"c":"box b"},"t1":{"tx":528.5,"ty":76,"t":"0.81 (exact 0.75)","o":1,"c":""},"l2":{"tx":0,"ty":116,"t":"backups#0 ~ backups-2024#0","o":1,"c":""},"b2":{"x":230,"y":102,"w":67.5,"h":22,"o":0.9,"c":"box o"},"x2":{"x":348.5,"y":98,"w":3,"h":30,"o":1,"c":"box b"},"t2":{"tx":356.0,"ty":118,"t":"0.19 (exact 0.33)","o":1,"c":""},"l3":{"tx":0,"ty":158,"t":"backups#0 ~ plans#0","o":1,"c":""},"b3":{"x":230,"y":144,"w":2,"h":22,"o":0.9,"c":"box o"},"x3":{"x":228.5,"y":140,"w":3,"h":30,"o":1,"c":"box b"},"t3":{"tx":236.0,"ty":160,"t":"0.00 (exact 0.00)","o":1,"c":""}},{"l0":{"tx":0,"ty":32,"t":"members#0 ~ wiki-copy#0","o":1,"c":""},"b0":{"x":230,"y":18,"w":258.8,"h":22,"o":0.9,"c":"box o"},"x0":{"x":494.6,"y":14,"w":3,"h":30,"o":1,"c":"box b"},"t0":{"tx":502.1,"ty":34,"t":"0.72 (exact 0.74)","o":1,"c":""},"l1":{"tx":0,"ty":74,"t":"api-keys#1 ~ faq-copy#0","o":1,"c":""},"b1":{"x":230,"y":60,"w":270.0,"h":22,"o":0.9,"c":"box o"},"x1":{"x":498.5,"y":56,"w":3,"h":30,"o":1,"c":"box b"},"t1":{"tx":506.0,"ty":76,"t":"0.75 (exact 0.75)","o":1,"c":""},"l2":{"tx":0,"ty":116,"t":"backups#0 ~ backups-2024#0","o":1,"c":""},"b2":{"x":230,"y":102,"w":90.0,"h":22,"o":0.9,"c":"box o"},"x2":{"x":348.5,"y":98,"w":3,"h":30,"o":1,"c":"box b"},"t2":{"tx":356.0,"ty":118,"t":"0.25 (exact 0.33)","o":1,"c":""},"l3":{"tx":0,"ty":158,"t":"backups#0 ~ plans#0","o":1,"c":""},"b3":{"x":230,"y":144,"w":2,"h":22,"o":0.9,"c":"box o"},"x3":{"x":228.5,"y":140,"w":3,"h":30,"o":1,"c":"box b"},"t3":{"tx":236.0,"ty":160,"t":"0.00 (exact 0.00)","o":1,"c":""}},{"l0":{"tx":0,"ty":32,"t":"members#0 ~ wiki-copy#0","o":1,"c":""},"b0":{"x":230,"y":18,"w":270.0,"h":22,"o":0.9,"c":"box o"},"x0":{"x":494.6,"y":14,"w":3,"h":30,"o":1,"c":"box b"},"t0":{"tx":506.0,"ty":34,"t":"0.75 (exact 0.74)","o":1,"c":""},"l1":{"tx":0,"ty":74,"t":"api-keys#1 ~ faq-copy#0","o":1,"c":""},"b1":{"x":230,"y":60,"w":264.4,"h":22,"o":0.9,"c":"box o"},"x1":{"x":498.5,"y":56,"w":3,"h":30,"o":1,"c":"box b"},"t1":{"tx":506.0,"ty":76,"t":"0.73 (exact 0.75)","o":1,"c":""},"l2":{"tx":0,"ty":116,"t":"backups#0 ~ backups-2024#0","o":1,"c":""},"b2":{"x":230,"y":102,"w":118.1,"h":22,"o":0.9,"c":"box o"},"x2":{"x":348.5,"y":98,"w":3,"h":30,"o":1,"c":"box b"},"t2":{"tx":356.0,"ty":118,"t":"0.33 (exact 0.33)","o":1,"c":""},"l3":{"tx":0,"ty":158,"t":"backups#0 ~ plans#0","o":1,"c":""},"b3":{"x":230,"y":144,"w":2,"h":22,"o":0.9,"c":"box o"},"x3":{"x":228.5,"y":140,"w":3,"h":30,"o":1,"c":"box b"},"t3":{"tx":236.0,"ty":160,"t":"0.00 (exact 0.00)","o":1,"c":""}},{"l0":{"tx":0,"ty":32,"t":"members#0 ~ wiki-copy#0","o":1,"c":""},"b0":{"x":230,"y":18,"w":272.8,"h":22,"o":0.9,"c":"box o"},"x0":{"x":494.6,"y":14,"w":3,"h":30,"o":1,"c":"box b"},"t0":{"tx":508.8,"ty":34,"t":"0.76 (exact 0.74)","o":1,"c":""},"l1":{"tx":0,"ty":74,"t":"api-keys#1 ~ faq-copy#0","o":1,"c":""},"b1":{"x":230,"y":60,"w":272.8,"h":22,"o":0.9,"c":"box o"},"x1":{"x":498.5,"y":56,"w":3,"h":30,"o":1,"c":"box b"},"t1":{"tx":508.8,"ty":76,"t":"0.76 (exact 0.75)","o":1,"c":""},"l2":{"tx":0,"ty":116,"t":"backups#0 ~ backups-2024#0","o":1,"c":""},"b2":{"x":230,"y":102,"w":129.4,"h":22,"o":0.9,"c":"box o"},"x2":{"x":348.5,"y":98,"w":3,"h":30,"o":1,"c":"box b"},"t2":{"tx":365.4,"ty":118,"t":"0.36 (exact 0.33)","o":1,"c":""},"l3":{"tx":0,"ty":158,"t":"backups#0 ~ plans#0","o":1,"c":""},"b3":{"x":230,"y":144,"w":2,"h":22,"o":0.9,"c":"box o"},"x3":{"x":228.5,"y":140,"w":3,"h":30,"o":1,"c":"box b"},"t3":{"tx":236.0,"ty":160,"t":"0.00 (exact 0.00)","o":1,"c":""}},{"l0":{"tx":0,"ty":32,"t":"members#0 ~ wiki-copy#0","o":1,"c":""},"b0":{"x":230,"y":18,"w":270.0,"h":22,"o":0.9,"c":"box o"},"x0":{"x":494.6,"y":14,"w":3,"h":30,"o":1,"c":"box b"},"t0":{"tx":506.0,"ty":34,"t":"0.75 (exact 0.74)","o":1,"c":""},"l1":{"tx":0,"ty":74,"t":"api-keys#1 ~ faq-copy#0","o":1,"c":""},"b1":{"x":230,"y":60,"w":267.2,"h":22,"o":0.9,"c":"box o"},"x1":{"x":498.5,"y":56,"w":3,"h":30,"o":1,"c":"box b"},"t1":{"tx":506.0,"ty":76,"t":"0.74 (exact 0.75)","o":1,"c":""},"l2":{"tx":0,"ty":116,"t":"backups#0 ~ backups-2024#0","o":1,"c":""},"b2":{"x":230,"y":102,"w":132.2,"h":22,"o":0.9,"c":"box o"},"x2":{"x":348.5,"y":98,"w":3,"h":30,"o":1,"c":"box b"},"t2":{"tx":368.2,"ty":118,"t":"0.37 (exact 0.33)","o":1,"c":""},"l3":{"tx":0,"ty":158,"t":"backups#0 ~ plans#0","o":1,"c":""},"b3":{"x":230,"y":144,"w":2,"h":22,"o":0.9,"c":"box o"},"x3":{"x":228.5,"y":140,"w":3,"h":30,"o":1,"c":"box b"},"t3":{"tx":236.0,"ty":160,"t":"0.00 (exact 0.00)","o":1,"c":""}}]}</script>
+  </figure>
+
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Exact duplicates are found with <code>GROUP BY hash(text) HAVING COUNT(*) > 1</code>. Near-duplicates are like fuzzy matching of customer names during data cleaning ("Acme Ltd" against "ACME Limited"): you need a similarity score and a threshold, and a cheap blocking step so you do not compare every row with every other.</p></div></div>
+</section>
+
 <section class="sec" id="interview">
-  <h2><span class="n">8</span>Interview questions</h2>
+  <h2><span class="n">9</span>Interview questions</h2>
   <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
   <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you choose a chunk size?</span><span class="chev"></span></summary>
     <div class="ans"><p>Start from the document structure (sections, paragraphs) and the questions users ask, try two or three sizes, and measure retrieval on a labelled set: whether the right chunk is found and whether the answer is inside the retrieved text, together with tokens sent per question. Typical results land between 200 and 800 tokens, but the measurement decides.</p></div></details>

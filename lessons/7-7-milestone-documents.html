@@ -238,8 +238,13 @@ sys.exit(pytest.main([<span class="tk-s">"-q"</span>, <span class="tk-s">"-p"</s
   </ul>
 </section>
 
+<section class="sec" id="scale">
+  <h2><span class="n">6</span>From 60 documents to 50,000 pages a day</h2>
+  <p>The same design scales with ordinary engineering (lesson 10.3): a queue between upload and processing, workers that respect rate limits, the batch API for scans when nobody is waiting, idempotency keys on downstream writes, a failed-jobs queue, a review application with highlighted fields, and a daily audit sample. The cost balance changes too: at scale, reviewers cost far more than model calls, so every check that turns a review into a safe automatic acceptance is worth more than any model price cut.</p>
+</section>
+
 <section class="sec" id="interview">
-  <h2><span class="n">6</span>Interview questions</h2>
+  <h2><span class="n">7</span>Interview questions</h2>
   <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
   <details class="disc"><summary><span class="tag q">I1</span><span class="q">Design a pipeline that turns scanned and digital invoices into accounting entries.</span><span class="chev"></span></summary>
     <div class="ans"><p>Route by document type (text layer or scan); parse digital documents exactly and read scans with a vision model into one schema; normalise and cross-check fields; re-read once on failure; send remaining failures to a review queue with reasons; write only checked rows downstream, deduplicated by invoice number; test parsing and rules in CI; monitor review rates and audit samples.</p></div></details>
@@ -247,11 +252,6 @@ sys.exit(pytest.main([<span class="tk-s">"-q"</span>, <span class="tk-s">"-p"</s
     <div class="ans"><p>Measure: if re-reads fix most failures cheaply, allow one; if failures persist on the same documents, they are hard cases and a person is cheaper and more reliable. Re-measure on real documents, since stand-in errors are more random than real ones.</p></div></details>
   <details class="disc"><summary><span class="tag q">I3</span><span class="q">What tests would you put around a document pipeline?</span><span class="chev"></span></summary>
     <div class="ans"><p>Parsing tests per known layout, normalisation tests for every accepted format, check tests for each failure type with the expected review reason, routing tests (digital documents never call the model), duplicate detection, and a regular evaluation with real model reads on labelled documents.</p></div></details>
-</section>
-
-<section class="sec" id="scale">
-  <h2><span class="n">7</span>From 60 documents to 50,000 pages a day</h2>
-  <p>The same design scales with ordinary engineering (lesson 10.3): a queue between upload and processing, workers that respect rate limits, the batch API for scans when nobody is waiting, idempotency keys on downstream writes, a failed-jobs queue, a review application with highlighted fields, and a daily audit sample. The cost balance changes too: at scale, reviewers cost far more than model calls, so every check that turns a review into a safe automatic acceptance is worth more than any model price cut.</p>
 </section>
 
 <section class="sec extra" id="misconceptions">

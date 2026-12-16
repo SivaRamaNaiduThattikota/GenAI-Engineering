@@ -210,19 +210,8 @@ rows in customers afterwards: 40</pre></div></div>
   <p>"Sales last year" can mean calendar or fiscal year, bookings or revenue, with or without refunds. A good system asks back when the question maps to several definitions, or states its interpretation next to the answer ("revenue from paid invoices, calendar year 2025"). Showing the interpretation is cheap and catches most misunderstandings before they reach a decision.</p>
 </section>
 
-<section class="sec" id="interview">
-  <h2><span class="n">6</span>Interview questions</h2>
-  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
-  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you make text-to-SQL reliable?</span><span class="chev"></span></summary>
-    <div class="ans"><p>Give the model only relevant tables with descriptions, sample values, business rules and verified examples; better, expose curated views that encode the rules; validate the SQL (single SELECT, allowed tables, EXPLAIN), run it read-only with limits and timeouts; repair once from the database error; show the interpretation and query; and measure execution accuracy on real questions.</p></div></details>
-  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What is execution accuracy?</span><span class="chev"></span></summary>
-    <div class="ans"><p>Whether the generated query returns the same result as a correct reference query on the same database. It is the standard text-to-SQL metric because many differently written queries are equally correct.</p></div></details>
-  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What are the security risks of text-to-SQL?</span><span class="chev"></span></summary>
-    <div class="ans"><p>Writes or destructive statements, access to data the user may not see, expensive queries that overload the database, and injected instructions in data. Mitigate with a read-only role, row-level security with the user's identity, statement checks, limits and timeouts.</p></div></details>
-</section>
-
 <section class="sec" id="eval-by-hand">
-  <h2><span class="n">7</span>Scoring the run, by hand</h2>
+  <h2><span class="n">6</span>Scoring the run, by hand</h2>
   <p>Eight cases: six that should run and two that should be blocked.</p>
   <ul>
     <li><strong>Execution accuracy</strong> on the six runnable questions: 5 returned the reference result (one after a repair), 1 did not: 5 / 6 = <strong>83%</strong>.</li>
@@ -231,6 +220,17 @@ rows in customers afterwards: 40</pre></div></div>
     <li><strong>Overall handled correctly:</strong> 7 / 8, the number printed.</li>
   </ul>
   <p>Reporting the parts separately shows where to work: the repair loop is worth keeping, and the remaining failure is a business-rule error, fixed by a view rather than a better prompt.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you make text-to-SQL reliable?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Give the model only relevant tables with descriptions, sample values, business rules and verified examples; better, expose curated views that encode the rules; validate the SQL (single SELECT, allowed tables, EXPLAIN), run it read-only with limits and timeouts; repair once from the database error; show the interpretation and query; and measure execution accuracy on real questions.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What is execution accuracy?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Whether the generated query returns the same result as a correct reference query on the same database. It is the standard text-to-SQL metric because many differently written queries are equally correct.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What are the security risks of text-to-SQL?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Writes or destructive statements, access to data the user may not see, expensive queries that overload the database, and injected instructions in data. Mitigate with a read-only role, row-level security with the user's identity, statement checks, limits and timeouts.</p></div></details>
 </section>
 
 <section class="sec extra" id="misconceptions">

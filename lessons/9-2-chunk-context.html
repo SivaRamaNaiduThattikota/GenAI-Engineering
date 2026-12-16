@@ -155,8 +155,16 @@ with its context added:  'Billing and invoices &gt; Failed payments: If a card p
   </ul>
 </section>
 
+<section class="sec" id="windows">
+  <h2><span class="n">6</span>Sentence windows and late chunking</h2>
+  <ul>
+    <li><strong>Sentence windows:</strong> index single sentences, and return each hit with the two sentences before and after it. A simple form of parent-child that needs no section structure.</li>
+    <li><strong>Late chunking:</strong> run the embedding model over the whole long document once, then cut its token vectors into chunks and average each chunk's vectors. Every chunk vector was computed with the whole document in view, so pronouns and implicit topics are resolved. It needs an embedding model with a long input limit.</li>
+  </ul>
+</section>
+
 <section class="sec" id="interview">
-  <h2><span class="n">6</span>Interview questions</h2>
+  <h2><span class="n">7</span>Interview questions</h2>
   <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
   <details class="disc"><summary><span class="tag q">I1</span><span class="q">What is contextual retrieval?</span><span class="chev"></span></summary>
     <div class="ans"><p>Adding document-level context to each chunk before indexing: at minimum the document title and section path, or a short model-written summary of where the chunk fits. It helps chunks that do not repeat their topic to be found.</p></div></details>
@@ -164,14 +172,6 @@ with its context added:  'Billing and invoices &gt; Failed payments: If a card p
     <div class="ans"><p>Index small chunks (sentences or paragraphs) for precise matching, and when one matches, return its larger parent (the section) to the model, deduplicated and capped, so the model gets enough context.</p></div></details>
   <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you know chunking is the problem?</span><span class="chev"></span></summary>
     <div class="ans"><p>Measure 'answer in context' next to 'right document': if the right document is found but the answer phrase is not in the retrieved text, the chunks are cut badly or lack context.</p></div></details>
-</section>
-
-<section class="sec" id="windows">
-  <h2><span class="n">7</span>Sentence windows and late chunking</h2>
-  <ul>
-    <li><strong>Sentence windows:</strong> index single sentences, and return each hit with the two sentences before and after it. A simple form of parent-child that needs no section structure.</li>
-    <li><strong>Late chunking:</strong> run the embedding model over the whole long document once, then cut its token vectors into chunks and average each chunk's vectors. Every chunk vector was computed with the whole document in view, so pronouns and implicit topics are resolved. It needs an embedding model with a long input limit.</li>
-  </ul>
 </section>
 
 <section class="sec extra" id="misconceptions">

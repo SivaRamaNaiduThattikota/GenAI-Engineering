@@ -222,8 +222,13 @@ captioning cost at ingestion: 4 image pages, done once, not per question</pre></
   </ul>
 </section>
 
+<section class="sec" id="evaluate">
+  <h2><span class="n">6</span>Evaluating multimodal retrieval</h2>
+  <p>A text-only test set hides the whole problem of this lesson, because every question in it can be answered from text. Build the set by page type: for each chart, scan, diagram and slide in a sample of documents, write one or two questions whose answer is only visible in the image, plus the page that answers it. Measure recall at k per page type, and answer correctness for questions about numbers read from charts separately, since those are the least reliable. Re-run it when the captioning model or prompt changes.</p>
+</section>
+
 <section class="sec" id="interview">
-  <h2><span class="n">6</span>Interview questions</h2>
+  <h2><span class="n">7</span>Interview questions</h2>
   <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
   <details class="disc"><summary><span class="tag q">I1</span><span class="q">How would you build RAG over documents full of charts and scans?</span><span class="chev"></span></summary>
     <div class="ans"><p>Detect image-heavy pages at ingestion; caption or OCR them with a vision model (including all text and numbers), or embed page images with a late-interaction retriever; index descriptions with links to page images; retrieve with hybrid search; send retrieved page images plus text to a vision model at answer time; cite pages; and evaluate with figure and table questions.</p></div></details>
@@ -231,11 +236,6 @@ captioning cost at ingestion: 4 image pages, done once, not per question</pre></
     <div class="ans"><p>Captions work with any text search, are cheap to store and easy to debug, but can miss details. Image or page embeddings capture layout and visuals without a captioning step, at higher storage and search cost. Many systems combine them.</p></div></details>
   <details class="disc"><summary><span class="tag q">I3</span><span class="q">Why not send all images to the model with every question?</span><span class="chev"></span></summary>
     <div class="ans"><p>Image tokens are expensive and add latency; most images are irrelevant to a given question. Retrieve first, then send only the few retrieved page images.</p></div></details>
-</section>
-
-<section class="sec" id="evaluate">
-  <h2><span class="n">7</span>Evaluating multimodal retrieval</h2>
-  <p>A text-only test set hides the whole problem of this lesson, because every question in it can be answered from text. Build the set by page type: for each chart, scan, diagram and slide in a sample of documents, write one or two questions whose answer is only visible in the image, plus the page that answers it. Measure recall at k per page type, and answer correctness for questions about numbers read from charts separately, since those are the least reliable. Re-run it when the captioning model or prompt changes.</p>
 </section>
 
 <section class="sec extra" id="misconceptions">

@@ -265,8 +265,117 @@ where the two disagree (top article of each):
     <p>Real query logs mix both kinds, so fusing the two rankings is rarely worse than the better of the two alone and often better than both.</p></div></div>
 </section>
 
+<section class="sec" id="score-fusion">
+  <h2><span class="n">8</span>Score fusion: min-max and weights</h2>
+  <p>RRF (section 5) combines rankings by rank only. The alternative is <strong>score fusion</strong>: rescale each scorer's scores to a common range, then add them with weights. It uses more information (how much better the first result is than the second) and needs a weight to be chosen.</p>
+  <h3>The formulas</h3>
+  <ul>
+    <li><strong>Min-max normalisation</strong> per query: <code>s' = (s − min) / (max − min)</code>, so every scorer's best result gets 1 and its worst 0.</li>
+    <li><strong>Weighted fusion:</strong> <code>score = w × s'_keyword + (1 − w) × s'_dense</code>.</li>
+  </ul>
+  <h3>A worked example, by hand</h3>
+  <p>BM25 scores for three chunks: A 12.0, B 6.0, C 0.0; cosine scores: A 0.40, B 0.90, C 0.50.</p>
+  <ul>
+    <li>Normalised BM25: A 1.0, B 0.5, C 0.0. Normalised cosine: (0.40 − 0.40) / 0.50 = A 0.0, B 1.0, C 0.2.</li>
+    <li>With w = 0.5: A 0.50, B 0.75, C 0.10. B wins.</li>
+    <li>With w = 0.8: A 0.80, B 0.60, C 0.04. A wins. The weight decides, so it must be chosen on data.</li>
+  </ul>
+  <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">fusion.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 47 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> sys
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+sys.path.insert(<span class="tk-n">0</span>, <span class="tk-s">r"C:\Users\THATTSR\AppData\Local\Temp\g9"</span>)
+<span class="tk-k">from</span> rag9 <span class="tk-k">import</span> Index, chunks_by_heading, rrf  <span class="tk-c"># noqa: E402</span>
+<span class="tk-k">from</span> kb <span class="tk-k">import</span> QUESTIONS  <span class="tk-c"># noqa: E402</span>
+
+idx = Index(chunks_by_heading())
+docs = [c.doc_id <span class="tk-k">for</span> c <span class="tk-k">in</span> idx.chunks]
+
+
+<span class="tk-k">def</span> <span class="tk-f">minmax</span>(x):
+    <span class="tk-s">"""Rescale scores to 0..1 within one query, so two scorers can be added."""</span>
+    <span class="tk-k">return</span> (x - x.min()) / (x.max() - x.min() + <span class="tk-n">1e-12</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">scores</span>(q):
+    <span class="tk-k">return</span> np.array(idx.bm25.scores(q)), idx.C @ idx.lsa.embed([q])[<span class="tk-n">0</span>]
+
+
+<span class="tk-k">def</span> <span class="tk-f">mrr</span>(rank_fn):
+    <span class="tk-s">"""Mean reciprocal rank of the first chunk from the right document."""</span>
+    total = <span class="tk-n">0.0</span>
+    <span class="tk-k">for</span> q, doc, _ <span class="tk-k">in</span> QUESTIONS:
+        order = rank_fn(q)
+        r = <span class="tk-f">next</span>((i + <span class="tk-n">1</span> <span class="tk-k">for</span> i, j <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(order) <span class="tk-k">if</span> docs[j] == doc), <span class="tk-k">None</span>)
+        total += <span class="tk-n">1</span> / r <span class="tk-k">if</span> r <span class="tk-k">else</span> <span class="tk-n">0</span>
+    <span class="tk-k">return</span> total / <span class="tk-f">len</span>(QUESTIONS)
+
+
+<span class="tk-k">def</span> <span class="tk-f">weighted</span>(w):
+    <span class="tk-k">def</span> <span class="tk-f">rank</span>(q):
+        kw, de = scores(q)
+        <span class="tk-k">return</span> <span class="tk-f">list</span>(np.argsort(-(w * minmax(kw) + (<span class="tk-n">1</span> - w) * minmax(de))))
+    <span class="tk-k">return</span> rank
+
+
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">keyword only (BM25)   MRR </span>{mrr(<span class="tk-k">lambda</span> q: <span class="tk-f">list</span>(np.argsort(-scores(q)[<span class="tk-n">0</span>]))):<span class="tk-s">.3f</span>}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">dense only (LSA)      MRR </span>{mrr(<span class="tk-k">lambda</span> q: <span class="tk-f">list</span>(np.argsort(-scores(q)[<span class="tk-n">1</span>]))):<span class="tk-s">.3f</span>}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">RRF, k = 60           MRR </span>{mrr(idx.ranking):<span class="tk-s">.3f</span>}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"\nweighted fusion of min-max scores: w x keyword + (1 - w) x dense"</span>)
+<span class="tk-k">for</span> w <span class="tk-k">in</span> (<span class="tk-n">0.0</span>, <span class="tk-n">0.2</span>, <span class="tk-n">0.4</span>, <span class="tk-n">0.5</span>, <span class="tk-n">0.6</span>, <span class="tk-n">0.8</span>, <span class="tk-n">1.0</span>):
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  w = </span>{w:<span class="tk-s">.1f</span>}<span class="tk-s">             MRR </span>{mrr(weighted(w)):<span class="tk-s">.3f</span>}<span class="tk-s">"</span>)
+
+kw, de = scores(<span class="tk-s">"How long are backups kept on the Team plan?"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\nraw score ranges for one question: BM25 </span>{kw.min():<span class="tk-s">.2f</span>}<span class="tk-s"> to </span>{kw.max():<span class="tk-s">.2f</span>}<span class="tk-s">, cosine </span>{de.min():<span class="tk-s">.2f</span>}<span class="tk-s"> to </span>{de.max():<span class="tk-s">.2f</span>}<span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>keyword only (BM25)   MRR 0.858
+dense only (LSA)      MRR 0.827
+RRF, k = 60           MRR 0.835
+
+weighted fusion of min-max scores: w x keyword + (1 - w) x dense
+  w = 0.0             MRR 0.827
+  w = 0.2             MRR 0.833
+  w = 0.4             MRR 0.838
+  w = 0.5             MRR 0.861
+  w = 0.6             MRR 0.877
+  w = 0.8             MRR 0.861
+  w = 1.0             MRR 0.858
+
+raw score ranges for one question: BM25 0.00 to 12.13, cosine -0.16 to 0.95</pre></div></div>
+
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>scores</code></strong> returns the raw BM25 scores and the cosine similarities of the Stage 4 index for one question.</li>
+    <li><strong><code>minmax</code></strong> rescales one query's scores to 0..1; the small <code>1e-12</code> avoids dividing by zero when all scores are equal.</li>
+    <li><strong><code>mrr</code></strong> ranks all chunks with a given method and averages 1 / rank of the first chunk from the expected document over the 30 test questions (lesson 4.3).</li>
+    <li><strong><code>weighted(w)</code></strong> returns a ranking function for one weight, so each weight can be evaluated with the same <code>mrr</code>.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The raw scales differ completely:</strong> BM25 from 0 to 12.13, cosine from −0.16 to 0.95 for the same question. Adding them without normalising would let BM25 decide everything.</li>
+    <li><strong>On these 30 clean questions, BM25 alone is strong</strong> (0.858): the test questions use the documents' own words. RRF lands between the two scorers (0.835).</li>
+    <li><strong>Weighted fusion peaks at w = 0.6 with 0.877,</strong> the best of all methods here. But the weight was chosen on the same 30 questions it is scored on, so part of the gain is fitting this set; choose it on a separate development set, and expect the best weight to change with real user questions, which are less keyword-friendly (lesson 9.1).</li>
+    <li><strong>That is why RRF is the common default:</strong> no weight to tune, no score scales to worry about, robust when scorers change. Weighted fusion pays off when you have enough labelled queries to tune it honestly.</li>
+  </ul>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Weighted fusion against RRF">
+      <line x1="298.3" y1="30" x2="298.3" y2="82" class="ax" style="stroke:var(--label);stroke-width:2;stroke-dasharray:5 4"/>
+      <text x="298.33333333333354" y="100" style="text-anchor:middle;font-size:11px">RRF 0.835</text>
+      <text x="60" y="130" style="font-size:11px">MRR on the 30 Stage 4 questions (axis from 0.78 to 0.90)</text>
+      <text x="0" y="60" class="v" style="font-size:12px">fusion</text>
+      <rect data-k="b" rx="5" class="box o" style="opacity:1;x:60px;y:40px;width:421.7px;height:30px"/>
+      <text data-k="t" x="0" y="0" class="v" style="opacity:1;transform:translate(487.7px,60px);text-anchor:start;font-size:12px">0.877</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real MRR of weighted min-max fusion at each weight, from fusion.py.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["0.0","0.1","0.2","0.3","0.4","0.5","0.6","0.7","0.8","0.9","1.0"],"interval":1300,"start":6,"notes":["w = <b>0.0<\/b> (keyword weight): MRR 0.827, against 0.835 for RRF.","w = <b>0.1<\/b> (keyword weight): MRR 0.827, against 0.835 for RRF.","w = <b>0.2<\/b> (keyword weight): MRR 0.833, against 0.835 for RRF.","w = <b>0.3<\/b> (keyword weight): MRR 0.833, against 0.835 for RRF.","w = <b>0.4<\/b> (keyword weight): MRR 0.838, against 0.835 for RRF.","w = <b>0.5<\/b> (keyword weight): MRR 0.861, against 0.835 for RRF.","w = <b>0.6<\/b> (keyword weight): MRR 0.877, against 0.835 for RRF.","w = <b>0.7<\/b> (keyword weight): MRR 0.861, against 0.835 for RRF.","w = <b>0.8<\/b> (keyword weight): MRR 0.861, against 0.835 for RRF.","w = <b>0.9<\/b> (keyword weight): MRR 0.861, against 0.835 for RRF.","w = <b>1.0<\/b> (keyword weight): MRR 0.858, against 0.835 for RRF."],"frames":[{"b":{"x":60,"y":40,"w":205.0,"h":30,"o":1,"c":"box o"},"t":{"tx":271.0,"ty":60,"t":"0.827","o":1,"c":"v"}},{"b":{"x":60,"y":40,"w":205.0,"h":30,"o":1,"c":"box o"},"t":{"tx":271.0,"ty":60,"t":"0.827","o":1,"c":"v"}},{"b":{"x":60,"y":40,"w":229.1,"h":30,"o":1,"c":"box o"},"t":{"tx":295.1,"ty":60,"t":"0.833","o":1,"c":"v"}},{"b":{"x":60,"y":40,"w":229.1,"h":30,"o":1,"c":"box o"},"t":{"tx":295.1,"ty":60,"t":"0.833","o":1,"c":"v"}},{"b":{"x":60,"y":40,"w":253.2,"h":30,"o":1,"c":"box o"},"t":{"tx":319.2,"ty":60,"t":"0.838","o":1,"c":"v"}},{"b":{"x":60,"y":40,"w":349.5,"h":30,"o":1,"c":"box o"},"t":{"tx":415.5,"ty":60,"t":"0.861","o":1,"c":"v"}},{"b":{"x":60,"y":40,"w":421.7,"h":30,"o":1,"c":"box o"},"t":{"tx":487.7,"ty":60,"t":"0.877","o":1,"c":"v"}},{"b":{"x":60,"y":40,"w":349.5,"h":30,"o":1,"c":"box o"},"t":{"tx":415.5,"ty":60,"t":"0.861","o":1,"c":"v"}},{"b":{"x":60,"y":40,"w":349.5,"h":30,"o":1,"c":"box o"},"t":{"tx":415.5,"ty":60,"t":"0.861","o":1,"c":"v"}},{"b":{"x":60,"y":40,"w":349.5,"h":30,"o":1,"c":"box o"},"t":{"tx":415.5,"ty":60,"t":"0.861","o":1,"c":"v"}},{"b":{"x":60,"y":40,"w":339.4,"h":30,"o":1,"c":"box o"},"t":{"tx":405.4,"ty":60,"t":"0.858","o":1,"c":"v"}}]}</script>
+  </figure>
+
+</section>
+
 <section class="sec" id="interview">
-  <h2><span class="n">8</span>Interview questions</h2>
+  <h2><span class="n">9</span>Interview questions</h2>
   <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
   <details class="disc"><summary><span class="tag q">I1</span><span class="q">Explain BM25.</span><span class="chev"></span></summary>
     <div class="ans"><p>A keyword ranking function: for each query word it adds IDF (rarer words count more) times a term-frequency factor that grows with repetitions but saturates (k1), normalised for chunk length (b). It is the default in search engines and a strong baseline for retrieval.</p></div></details>

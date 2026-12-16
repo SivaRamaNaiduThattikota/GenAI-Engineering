@@ -207,19 +207,8 @@ change              cost   per 1k  p50 ms  p95 ms  calls
   <p>Routing is cheaper and faster when the router is accurate; a cascade needs no router but costs latency on hard requests. Both need the evaluation set to confirm the small model's 60% really is good enough.</p>
 </section>
 
-<section class="sec" id="interview">
-  <h2><span class="n">6</span>Interview questions</h2>
-  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
-  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you reduce the cost of an LLM feature?</span><span class="chev"></span></summary>
-    <div class="ans"><p>Measure cost per request and per step first, then: remove unnecessary calls, shorten retrieved context and outputs, order prompts for caching, cache answers to repeated questions with permission-scoped keys, route easy requests to smaller models, and move offline work to batch APIs. Re-evaluate quality after each change.</p></div></details>
-  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Why does output length matter more for latency than input length?</span><span class="chev"></span></summary>
-    <div class="ans"><p>Input is processed in one parallel prefill pass; output tokens are generated one at a time, each needing a full pass over the weights. Each output token costs much more time than an input token.</p></div></details>
-  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Routing or cascade?</span><span class="chev"></span></summary>
-    <div class="ans"><p>Routing decides up front and is cheapest when the router is reliable; a cascade tries the cheap model first and escalates on failed checks, needing no router but adding latency to escalated requests. Choose by measured router accuracy, latency budget and the cost of mistakes.</p></div></details>
-</section>
-
 <section class="sec" id="batch">
-  <h2><span class="n">7</span>Batch processing for work nobody is waiting for</h2>
+  <h2><span class="n">6</span>Batch processing for work nobody is waiting for</h2>
   <p>Nightly summaries, evaluation runs, re-embedding documents and bulk classification have no user waiting. Batch APIs take a file of requests and return results within hours, usually at about half price, with separate and larger rate limits.</p>
   <h3>A worked example</h3>
   <p>Classifying 400,000 archived tickets at 800 input and 20 output tokens each, $2.50 / $10 per million:</p>
@@ -228,6 +217,17 @@ change              cost   per 1k  p50 ms  p95 ms  calls
     <li>Batch at half price: <strong>$440</strong>, submitted in a few files, no throttling code needed.</li>
   </ul>
   <p>Design pipelines so that anything without a person waiting goes through the batch path by default (lesson 10.3).</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you reduce the cost of an LLM feature?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Measure cost per request and per step first, then: remove unnecessary calls, shorten retrieved context and outputs, order prompts for caching, cache answers to repeated questions with permission-scoped keys, route easy requests to smaller models, and move offline work to batch APIs. Re-evaluate quality after each change.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Why does output length matter more for latency than input length?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Input is processed in one parallel prefill pass; output tokens are generated one at a time, each needing a full pass over the weights. Each output token costs much more time than an input token.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Routing or cascade?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Routing decides up front and is cheapest when the router is reliable; a cascade tries the cheap model first and escalates on failed checks, needing no router but adding latency to escalated requests. Choose by measured router accuracy, latency budget and the cost of mistakes.</p></div></details>
 </section>
 
 <section class="sec extra" id="misconceptions">

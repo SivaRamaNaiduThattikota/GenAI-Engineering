@@ -162,8 +162,13 @@ path for question 1: SSO [available on] Enterprise -&gt; Enterprise [price per m
   <p>Some questions are about the whole collection: "What are the main complaints this quarter?". No single chunk answers them. One GraphRAG approach groups the graph into communities of closely connected entities, writes a summary of each with a model at ingestion, and answers global questions from those summaries. It is expensive to build and valuable for exploratory analysis of large document sets.</p>
 </section>
 
+<section class="sec" id="evaluate">
+  <h2><span class="n">6</span>Evaluating multi-hop retrieval</h2>
+  <p>Ordinary test questions rarely need two documents, so a graph's value is invisible on them. Write multi-hop questions on purpose: for pairs of linked facts in different documents, ask a question that needs both and names only one end. Measure coverage of all needed documents (as <code>covers</code> does), the number of chunks sent, and answer correctness. Compare the graph with cheaper fixes, query decomposition (lesson 9.1) and the retrieval loop (lesson 9.4), on the same set.</p>
+</section>
+
 <section class="sec" id="interview">
-  <h2><span class="n">6</span>Interview questions</h2>
+  <h2><span class="n">7</span>Interview questions</h2>
   <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
   <details class="disc"><summary><span class="tag q">I1</span><span class="q">What problem does GraphRAG solve that vector search does not?</span><span class="chev"></span></summary>
     <div class="ans"><p>Multi-hop questions whose answer needs facts from several documents linked by an entity the question does not mention, and global questions about the whole collection. A graph makes the links explicit so retrieval can follow them.</p></div></details>
@@ -171,11 +176,6 @@ path for question 1: SSO [available on] Enterprise -&gt; Enterprise [price per m
     <div class="ans"><p>Extraction quality and coverage, entity resolution (one entity, many names), keeping the graph in sync with document changes, verification against sources, and cost of model calls at ingestion.</p></div></details>
   <details class="disc"><summary><span class="tag q">I3</span><span class="q">How would you store a knowledge graph?</span><span class="chev"></span></summary>
     <div class="ans"><p>In a graph database, or simply as a relational table (subject, relation, object, source, version) with indexes on subject and object; walks become joins. Keep the source chunk for every edge.</p></div></details>
-</section>
-
-<section class="sec" id="evaluate">
-  <h2><span class="n">7</span>Evaluating multi-hop retrieval</h2>
-  <p>Ordinary test questions rarely need two documents, so a graph's value is invisible on them. Write multi-hop questions on purpose: for pairs of linked facts in different documents, ask a question that needs both and names only one end. Measure coverage of all needed documents (as <code>covers</code> does), the number of chunks sent, and answer correctness. Compare the graph with cheaper fixes, query decomposition (lesson 9.1) and the retrieval loop (lesson 9.4), on the same set.</p>
 </section>
 
 <section class="sec extra" id="misconceptions">

@@ -212,8 +212,122 @@ Which role can manage billing?
   <p>A general LLM can also rerank: give it the question and a numbered list of candidates and ask for the most relevant ones in order, or ask for a relevance score per candidate. It handles subtle relevance well and needs no training, but costs more and adds latency, and its output must be validated (numbers that exist, no duplicates). It suits low-volume, high-value searches; dedicated rerankers suit everything else.</p>
 </section>
 
+<section class="sec" id="mmr">
+  <h2><span class="n">8</span>Diversity: maximal marginal relevance</h2>
+  <p>Top-k search returns the k chunks most similar to the question, and they are often similar to each other: three sections of the same article, or an article and its old copy. That wastes context on repetition and can crowd out a different, useful source. <strong>Maximal marginal relevance</strong> (MMR) picks results one at a time, each time balancing relevance against similarity to what is already picked:</p>
+  <p style="text-align:center"><code>MMR(d) = λ × sim(d, query) − (1 − λ) × max sim(d, already picked)</code></p>
+  <p>λ = 1 is plain search; λ = 0 picks only for novelty; typical values are 0.5 to 0.8.</p>
+  <h3>A worked example, by hand</h3>
+  <p>Three candidates with relevance A 0.80, B 0.78, C 0.60; A and B are near copies (similarity 0.95), C is different (similarity 0.20 to both). With λ = 0.7:</p>
+  <ul>
+    <li>Pick 1: nothing is picked yet, so MMR = 0.7 × relevance: A wins with 0.56.</li>
+    <li>Pick 2: B scores 0.7 × 0.78 − 0.3 × 0.95 = 0.546 − 0.285 = <strong>0.261</strong>; C scores 0.7 × 0.60 − 0.3 × 0.20 = 0.420 − 0.060 = <strong>0.360</strong>. C wins, although B is more relevant: B adds almost nothing A did not already say.</li>
+  </ul>
+  <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">mmr.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 45 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> sys
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+sys.path.insert(<span class="tk-n">0</span>, <span class="tk-s">r"C:\Users\THATTSR\AppData\Local\Temp\g9"</span>)
+<span class="tk-k">from</span> rag9 <span class="tk-k">import</span> DOCS, Index, by_heading  <span class="tk-c"># noqa: E402</span>
+
+<span class="tk-c"># the public help centre plus the 2024 copy of the backups article, as an index without version control would hold it</span>
+docs = [d <span class="tk-k">for</span> d <span class="tk-k">in</span> DOCS <span class="tk-k">if</span> d[<span class="tk-s">"groups"</span>] == [<span class="tk-s">"everyone"</span>]]
+index = Index([c <span class="tk-k">for</span> d <span class="tk-k">in</span> docs <span class="tk-k">for</span> c <span class="tk-k">in</span> by_heading(d)])
+C, lsa, chunks = index.C, index.lsa, index.chunks          <span class="tk-c"># unit-length chunk vectors (lesson 4.3)</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">mmr</span>(query, k=<span class="tk-n">4</span>, lam=<span class="tk-n">0.7</span>, n_candidates=<span class="tk-n">10</span>, C=C, lsa=lsa):
+    <span class="tk-s">"""Maximal marginal relevance: each pick balances relevance to the query against similarity to what is already picked."""</span>
+    q = lsa.embed([query])[<span class="tk-n">0</span>]
+    rel = C @ q
+    cand = <span class="tk-f">list</span>(np.argsort(-rel)[:n_candidates])
+    picked = []
+    <span class="tk-k">while</span> cand <span class="tk-k">and</span> <span class="tk-f">len</span>(picked) &lt; k:
+        <span class="tk-k">def</span> <span class="tk-f">score</span>(i):
+            redundancy = <span class="tk-f">max</span>((C[i] @ C[j] <span class="tk-k">for</span> j <span class="tk-k">in</span> picked), default=<span class="tk-n">0.0</span>)
+            <span class="tk-k">return</span> lam * rel[i] - (<span class="tk-n">1</span> - lam) * redundancy
+        best = <span class="tk-f">max</span>(cand, key=score)
+        picked.append(best)
+        cand.remove(best)
+    <span class="tk-k">return</span> picked, rel
+
+
+<span class="tk-k">def</span> <span class="tk-f">show</span>(query, lams, C=C, lsa=lsa, chunks=chunks):
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">query: </span>{query!r}<span class="tk-s">"</span>)
+    <span class="tk-k">for</span> lam <span class="tk-k">in</span> lams:
+        picked, rel = mmr(query, lam=lam, C=C, lsa=lsa)
+        docs = [chunks[i].doc_id <span class="tk-k">for</span> i <span class="tk-k">in</span> picked]
+        sims = [C[a] @ C[b] <span class="tk-k">for</span> n, a <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(picked) <span class="tk-k">for</span> b <span class="tk-k">in</span> picked[n + <span class="tk-n">1</span>:]]
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  lambda </span>{lam:<span class="tk-s">.1f</span>}<span class="tk-s">: </span><span class="tk-s">"</span> + <span class="tk-s">", "</span>.join(chunks[i].id <span class="tk-k">for</span> i <span class="tk-k">in</span> picked))
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">              relevance </span>{np.mean([rel[i] <span class="tk-k">for</span> i <span class="tk-k">in</span> picked]):<span class="tk-s">.2f</span>}<span class="tk-s">   redundancy </span>{np.mean(sims):<span class="tk-s">.2f</span>}<span class="tk-s">   documents </span>{<span class="tk-f">len</span>(<span class="tk-f">set</span>(docs))}<span class="tk-s">"</span>)
+
+
+show(<span class="tk-s">"how long are backups kept on my plan"</span>, (<span class="tk-n">1.0</span>, <span class="tk-n">0.7</span>, <span class="tk-n">0.5</span>))
+
+<span class="tk-c"># the same idea on the current documents only, with a broad question</span>
+current = Index([c <span class="tk-k">for</span> d <span class="tk-k">in</span> docs <span class="tk-k">if</span> d[<span class="tk-s">"id"</span>] != <span class="tk-s">"backups-2024"</span> <span class="tk-k">for</span> c <span class="tk-k">in</span> by_heading(d)])
+<span class="tk-f">print</span>()
+show(<span class="tk-s">"my project has a problem, what can I do"</span>, (<span class="tk-n">1.0</span>, <span class="tk-n">0.5</span>), C=current.C, lsa=current.lsa, chunks=current.chunks)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>query: 'how long are backups kept on my plan'
+  lambda 1.0: backups-2024#0, backups#0, backups#1, export#1
+              relevance 0.68   redundancy 0.49   documents 3
+  lambda 0.7: backups-2024#0, backups#0, backups#1, errors#0
+              relevance 0.64   redundancy 0.33   documents 3
+  lambda 0.5: backups-2024#0, plans#0, plans#1, regions#1
+              relevance 0.37   redundancy 0.07   documents 3
+
+query: 'my project has a problem, what can I do'
+  lambda 1.0: export#1, export#0, backups#2, regions#0
+              relevance 0.59   redundancy 0.24   documents 3
+  lambda 0.5: export#1, regions#0, backups#2, errors#0
+              relevance 0.51   redundancy 0.09   documents 4</pre></div></div>
+
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>mmr</code></strong> takes the 10 most relevant chunks as candidates, then picks greedily: for each candidate it computes <code>lam × relevance − (1 − lam) × redundancy</code>, where redundancy is the highest cosine similarity to any chunk already picked, and takes the best.</li>
+    <li><strong>The first index</strong> holds the help centre plus the 2024 copy of the backups article, as an index without version control would (lesson 4.8). The second holds the current articles only.</li>
+    <li><strong><code>show</code></strong> prints the picks, their mean relevance, the mean similarity between picks (redundancy) and the number of different articles.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>With the old copy in the index,</strong> plain search (λ = 1) returns the 2024 copy and the current article as the top two, with mean similarity 0.49 between picks.</li>
+    <li><strong>At λ = 0.5,</strong> redundancy falls to 0.07, but MMR keeps the old copy (picked first, because it was slightly more similar) and pushes the current article out. MMR removes duplicates; it does not know which duplicate is right. Version filtering (lesson 4.8) must come first.</li>
+    <li><strong>On the current articles with a broad question,</strong> λ = 0.5 lowers redundancy from 0.24 to 0.09 and covers 4 articles instead of 3, at a small cost in relevance (0.59 to 0.51): more different angles in the same context budget.</li>
+  </ul>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 190" role="img" aria-label="Picks for different values of lambda">
+      <text x="10" y="20" style="font-size:11px">pick 1 → pick 4 (colour = article)</text>
+      <text x="10" y="146" style="font-size:11px">orange bars: relevance of each pick to the question</text>
+      <text x="10" y="170" style="font-size:11px">question: "my project has a problem, what can I do"</text>
+      <rect data-k="r0" rx="8" class="box o" style="opacity:1;x:10px;y:30px;width:148px;height:60px"/>
+      <text data-k="t0" x="0" y="0" class="w" style="opacity:1;transform:translate(84px,56px);text-anchor:middle;font-size:12.5px">export#1</text>
+      <text data-k="s0" x="0" y="0" class="w" style="opacity:1;transform:translate(84px,76px);text-anchor:middle;font-size:10.5px">relevance 0.64</text>
+      <rect data-k="bar0" rx="3" class="box o" style="opacity:0.85;x:10px;y:110px;width:95.2px;height:14px"/>
+      <rect data-k="r1" rx="8" class="box o" style="opacity:1;x:168px;y:30px;width:148px;height:60px"/>
+      <text data-k="t1" x="0" y="0" class="w" style="opacity:1;transform:translate(242px,56px);text-anchor:middle;font-size:12.5px">export#0</text>
+      <text data-k="s1" x="0" y="0" class="w" style="opacity:1;transform:translate(242px,76px);text-anchor:middle;font-size:10.5px">relevance 0.63</text>
+      <rect data-k="bar1" rx="3" class="box o" style="opacity:0.85;x:168px;y:110px;width:93.5px;height:14px"/>
+      <rect data-k="r2" rx="8" class="box p" style="opacity:1;x:326px;y:30px;width:148px;height:60px"/>
+      <text data-k="t2" x="0" y="0" class="w" style="opacity:1;transform:translate(400px,56px);text-anchor:middle;font-size:12.5px">backups#2</text>
+      <text data-k="s2" x="0" y="0" class="w" style="opacity:1;transform:translate(400px,76px);text-anchor:middle;font-size:10.5px">relevance 0.54</text>
+      <rect data-k="bar2" rx="3" class="box o" style="opacity:0.85;x:326px;y:110px;width:80.3px;height:14px"/>
+      <rect data-k="r3" rx="8" class="box t" style="opacity:1;x:484px;y:30px;width:148px;height:60px"/>
+      <text data-k="t3" x="0" y="0" class="w" style="opacity:1;transform:translate(558px,56px);text-anchor:middle;font-size:12.5px">regions#0</text>
+      <text data-k="s3" x="0" y="0" class="w" style="opacity:1;transform:translate(558px,76px);text-anchor:middle;font-size:10.5px">relevance 0.54</text>
+      <rect data-k="bar3" rx="3" class="box o" style="opacity:0.85;x:484px;y:110px;width:80.3px;height:14px"/>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real picks of mmr() on the current help-centre chunks.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["1.0","0.9","0.8","0.7","0.6","0.5","0.4","0.3"],"interval":1300,"start":0,"notes":["λ = <b>1.0<\/b>: mean relevance 0.59, mean similarity between picks 0.24, 3 different articles.","λ = <b>0.9<\/b>: mean relevance 0.59, mean similarity between picks 0.24, 3 different articles.","λ = <b>0.8<\/b>: mean relevance 0.59, mean similarity between picks 0.24, 3 different articles.","λ = <b>0.7<\/b>: mean relevance 0.59, mean similarity between picks 0.24, 3 different articles.","λ = <b>0.6<\/b>: mean relevance 0.59, mean similarity between picks 0.24, 3 different articles.","λ = <b>0.5<\/b>: mean relevance 0.51, mean similarity between picks 0.09, 4 different articles.","λ = <b>0.4<\/b>: mean relevance 0.51, mean similarity between picks 0.09, 4 different articles.","λ = <b>0.3<\/b>: mean relevance 0.51, mean similarity between picks 0.09, 4 different articles."],"frames":[{"r0":{"x":10,"y":30,"w":148,"h":60,"o":1,"c":"box o"},"t0":{"tx":84,"ty":56,"t":"export#1","o":1,"c":"w"},"s0":{"tx":84,"ty":76,"t":"relevance 0.64","o":1,"c":"w"},"bar0":{"x":10,"y":110,"w":95.2,"h":14,"o":0.85,"c":"box o"},"r1":{"x":168,"y":30,"w":148,"h":60,"o":1,"c":"box o"},"t1":{"tx":242,"ty":56,"t":"export#0","o":1,"c":"w"},"s1":{"tx":242,"ty":76,"t":"relevance 0.63","o":1,"c":"w"},"bar1":{"x":168,"y":110,"w":93.5,"h":14,"o":0.85,"c":"box o"},"r2":{"x":326,"y":30,"w":148,"h":60,"o":1,"c":"box p"},"t2":{"tx":400,"ty":56,"t":"backups#2","o":1,"c":"w"},"s2":{"tx":400,"ty":76,"t":"relevance 0.54","o":1,"c":"w"},"bar2":{"x":326,"y":110,"w":80.3,"h":14,"o":0.85,"c":"box o"},"r3":{"x":484,"y":30,"w":148,"h":60,"o":1,"c":"box t"},"t3":{"tx":558,"ty":56,"t":"regions#0","o":1,"c":"w"},"s3":{"tx":558,"ty":76,"t":"relevance 0.54","o":1,"c":"w"},"bar3":{"x":484,"y":110,"w":80.3,"h":14,"o":0.85,"c":"box o"}},{"r0":{"x":10,"y":30,"w":148,"h":60,"o":1,"c":"box o"},"t0":{"tx":84,"ty":56,"t":"export#1","o":1,"c":"w"},"s0":{"tx":84,"ty":76,"t":"relevance 0.64","o":1,"c":"w"},"bar0":{"x":10,"y":110,"w":95.2,"h":14,"o":0.85,"c":"box o"},"r1":{"x":168,"y":30,"w":148,"h":60,"o":1,"c":"box o"},"t1":{"tx":242,"ty":56,"t":"export#0","o":1,"c":"w"},"s1":{"tx":242,"ty":76,"t":"relevance 0.63","o":1,"c":"w"},"bar1":{"x":168,"y":110,"w":93.5,"h":14,"o":0.85,"c":"box o"},"r2":{"x":326,"y":30,"w":148,"h":60,"o":1,"c":"box t"},"t2":{"tx":400,"ty":56,"t":"regions#0","o":1,"c":"w"},"s2":{"tx":400,"ty":76,"t":"relevance 0.54","o":1,"c":"w"},"bar2":{"x":326,"y":110,"w":80.3,"h":14,"o":0.85,"c":"box o"},"r3":{"x":484,"y":30,"w":148,"h":60,"o":1,"c":"box p"},"t3":{"tx":558,"ty":56,"t":"backups#2","o":1,"c":"w"},"s3":{"tx":558,"ty":76,"t":"relevance 0.54","o":1,"c":"w"},"bar3":{"x":484,"y":110,"w":80.3,"h":14,"o":0.85,"c":"box o"}},{"r0":{"x":10,"y":30,"w":148,"h":60,"o":1,"c":"box o"},"t0":{"tx":84,"ty":56,"t":"export#1","o":1,"c":"w"},"s0":{"tx":84,"ty":76,"t":"relevance 0.64","o":1,"c":"w"},"bar0":{"x":10,"y":110,"w":95.2,"h":14,"o":0.85,"c":"box o"},"r1":{"x":168,"y":30,"w":148,"h":60,"o":1,"c":"box t"},"t1":{"tx":242,"ty":56,"t":"regions#0","o":1,"c":"w"},"s1":{"tx":242,"ty":76,"t":"relevance 0.54","o":1,"c":"w"},"bar1":{"x":168,"y":110,"w":80.3,"h":14,"o":0.85,"c":"box o"},"r2":{"x":326,"y":30,"w":148,"h":60,"o":1,"c":"box o"},"t2":{"tx":400,"ty":56,"t":"export#0","o":1,"c":"w"},"s2":{"tx":400,"ty":76,"t":"relevance 0.63","o":1,"c":"w"},"bar2":{"x":326,"y":110,"w":93.5,"h":14,"o":0.85,"c":"box o"},"r3":{"x":484,"y":30,"w":148,"h":60,"o":1,"c":"box p"},"t3":{"tx":558,"ty":56,"t":"backups#2","o":1,"c":"w"},"s3":{"tx":558,"ty":76,"t":"relevance 0.54","o":1,"c":"w"},"bar3":{"x":484,"y":110,"w":80.3,"h":14,"o":0.85,"c":"box o"}},{"r0":{"x":10,"y":30,"w":148,"h":60,"o":1,"c":"box o"},"t0":{"tx":84,"ty":56,"t":"export#1","o":1,"c":"w"},"s0":{"tx":84,"ty":76,"t":"relevance 0.64","o":1,"c":"w"},"bar0":{"x":10,"y":110,"w":95.2,"h":14,"o":0.85,"c":"box o"},"r1":{"x":168,"y":30,"w":148,"h":60,"o":1,"c":"box t"},"t1":{"tx":242,"ty":56,"t":"regions#0","o":1,"c":"w"},"s1":{"tx":242,"ty":76,"t":"relevance 0.54","o":1,"c":"w"},"bar1":{"x":168,"y":110,"w":80.3,"h":14,"o":0.85,"c":"box o"},"r2":{"x":326,"y":30,"w":148,"h":60,"o":1,"c":"box p"},"t2":{"tx":400,"ty":56,"t":"backups#2","o":1,"c":"w"},"s2":{"tx":400,"ty":76,"t":"relevance 0.54","o":1,"c":"w"},"bar2":{"x":326,"y":110,"w":80.3,"h":14,"o":0.85,"c":"box o"},"r3":{"x":484,"y":30,"w":148,"h":60,"o":1,"c":"box o"},"t3":{"tx":558,"ty":56,"t":"export#0","o":1,"c":"w"},"s3":{"tx":558,"ty":76,"t":"relevance 0.63","o":1,"c":"w"},"bar3":{"x":484,"y":110,"w":93.5,"h":14,"o":0.85,"c":"box o"}},{"r0":{"x":10,"y":30,"w":148,"h":60,"o":1,"c":"box o"},"t0":{"tx":84,"ty":56,"t":"export#1","o":1,"c":"w"},"s0":{"tx":84,"ty":76,"t":"relevance 0.64","o":1,"c":"w"},"bar0":{"x":10,"y":110,"w":95.2,"h":14,"o":0.85,"c":"box o"},"r1":{"x":168,"y":30,"w":148,"h":60,"o":1,"c":"box t"},"t1":{"tx":242,"ty":56,"t":"regions#0","o":1,"c":"w"},"s1":{"tx":242,"ty":76,"t":"relevance 0.54","o":1,"c":"w"},"bar1":{"x":168,"y":110,"w":80.3,"h":14,"o":0.85,"c":"box o"},"r2":{"x":326,"y":30,"w":148,"h":60,"o":1,"c":"box p"},"t2":{"tx":400,"ty":56,"t":"backups#2","o":1,"c":"w"},"s2":{"tx":400,"ty":76,"t":"relevance 0.54","o":1,"c":"w"},"bar2":{"x":326,"y":110,"w":80.3,"h":14,"o":0.85,"c":"box o"},"r3":{"x":484,"y":30,"w":148,"h":60,"o":1,"c":"box o"},"t3":{"tx":558,"ty":56,"t":"export#0","o":1,"c":"w"},"s3":{"tx":558,"ty":76,"t":"relevance 0.63","o":1,"c":"w"},"bar3":{"x":484,"y":110,"w":93.5,"h":14,"o":0.85,"c":"box o"}},{"r0":{"x":10,"y":30,"w":148,"h":60,"o":1,"c":"box o"},"t0":{"tx":84,"ty":56,"t":"export#1","o":1,"c":"w"},"s0":{"tx":84,"ty":76,"t":"relevance 0.64","o":1,"c":"w"},"bar0":{"x":10,"y":110,"w":95.2,"h":14,"o":0.85,"c":"box o"},"r1":{"x":168,"y":30,"w":148,"h":60,"o":1,"c":"box t"},"t1":{"tx":242,"ty":56,"t":"regions#0","o":1,"c":"w"},"s1":{"tx":242,"ty":76,"t":"relevance 0.54","o":1,"c":"w"},"bar1":{"x":168,"y":110,"w":80.3,"h":14,"o":0.85,"c":"box o"},"r2":{"x":326,"y":30,"w":148,"h":60,"o":1,"c":"box p"},"t2":{"tx":400,"ty":56,"t":"backups#2","o":1,"c":"w"},"s2":{"tx":400,"ty":76,"t":"relevance 0.54","o":1,"c":"w"},"bar2":{"x":326,"y":110,"w":80.3,"h":14,"o":0.85,"c":"box o"},"r3":{"x":484,"y":30,"w":148,"h":60,"o":1,"c":"box r"},"t3":{"tx":558,"ty":56,"t":"errors#0","o":1,"c":"w"},"s3":{"tx":558,"ty":76,"t":"relevance 0.30","o":1,"c":"w"},"bar3":{"x":484,"y":110,"w":44.4,"h":14,"o":0.85,"c":"box o"}},{"r0":{"x":10,"y":30,"w":148,"h":60,"o":1,"c":"box o"},"t0":{"tx":84,"ty":56,"t":"export#1","o":1,"c":"w"},"s0":{"tx":84,"ty":76,"t":"relevance 0.64","o":1,"c":"w"},"bar0":{"x":10,"y":110,"w":95.2,"h":14,"o":0.85,"c":"box o"},"r1":{"x":168,"y":30,"w":148,"h":60,"o":1,"c":"box t"},"t1":{"tx":242,"ty":56,"t":"regions#0","o":1,"c":"w"},"s1":{"tx":242,"ty":76,"t":"relevance 0.54","o":1,"c":"w"},"bar1":{"x":168,"y":110,"w":80.3,"h":14,"o":0.85,"c":"box o"},"r2":{"x":326,"y":30,"w":148,"h":60,"o":1,"c":"box r"},"t2":{"tx":400,"ty":56,"t":"errors#0","o":1,"c":"w"},"s2":{"tx":400,"ty":76,"t":"relevance 0.30","o":1,"c":"w"},"bar2":{"x":326,"y":110,"w":44.4,"h":14,"o":0.85,"c":"box o"},"r3":{"x":484,"y":30,"w":148,"h":60,"o":1,"c":"box p"},"t3":{"tx":558,"ty":56,"t":"backups#2","o":1,"c":"w"},"s3":{"tx":558,"ty":76,"t":"relevance 0.54","o":1,"c":"w"},"bar3":{"x":484,"y":110,"w":80.3,"h":14,"o":0.85,"c":"box o"}},{"r0":{"x":10,"y":30,"w":148,"h":60,"o":1,"c":"box o"},"t0":{"tx":84,"ty":56,"t":"export#1","o":1,"c":"w"},"s0":{"tx":84,"ty":76,"t":"relevance 0.64","o":1,"c":"w"},"bar0":{"x":10,"y":110,"w":95.2,"h":14,"o":0.85,"c":"box o"},"r1":{"x":168,"y":30,"w":148,"h":60,"o":1,"c":"box t"},"t1":{"tx":242,"ty":56,"t":"regions#0","o":1,"c":"w"},"s1":{"tx":242,"ty":76,"t":"relevance 0.54","o":1,"c":"w"},"bar1":{"x":168,"y":110,"w":80.3,"h":14,"o":0.85,"c":"box o"},"r2":{"x":326,"y":30,"w":148,"h":60,"o":1,"c":"box r"},"t2":{"tx":400,"ty":56,"t":"errors#0","o":1,"c":"w"},"s2":{"tx":400,"ty":76,"t":"relevance 0.30","o":1,"c":"w"},"bar2":{"x":326,"y":110,"w":44.4,"h":14,"o":0.85,"c":"box o"},"r3":{"x":484,"y":30,"w":148,"h":60,"o":1,"c":"box p"},"t3":{"tx":558,"ty":56,"t":"backups#2","o":1,"c":"w"},"s3":{"tx":558,"ty":76,"t":"relevance 0.54","o":1,"c":"w"},"bar3":{"x":484,"y":110,"w":80.3,"h":14,"o":0.85,"c":"box o"}}]}</script>
+  </figure>
+
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Plain top-k is <code>TOP 4 ORDER BY relevance</code>, which can return four rows from the same group. MMR is closer to "top rows, but penalise rows from a group already shown", like a report that shows the best product per category instead of the four best products of one category.</p></div></div>
+</section>
+
 <section class="sec" id="interview">
-  <h2><span class="n">8</span>Interview questions</h2>
+  <h2><span class="n">9</span>Interview questions</h2>
   <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
   <details class="disc"><summary><span class="tag q">I1</span><span class="q">Why rerank, and why not use the reranker for the whole search?</span><span class="chev"></span></summary>
     <div class="ans"><p>The first stage (bi-encoder or BM25) is fast because document vectors are precomputed, but it judges relevance coarsely. A cross-encoder reads question and chunk together and judges much better, but runs once per candidate at query time, so it is only affordable on a short candidate list.</p></div></details>

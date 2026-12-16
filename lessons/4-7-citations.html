@@ -268,8 +268,330 @@ extractive answers over 30 questions: 16 contain the right fact, 30 pass the che
     <p>A second model call asks whether each claim is supported by its source. Flexible and good with nuance; slower, and must be validated against human labels (lesson 4.9).</p></div></div>
 </section>
 
+<section class="sec" id="packing">
+  <h2><span class="n">8</span>Fitting sources into a context budget</h2>
+  <p>The grounded prompt has a fixed part (instructions, citation rules, the question) and a variable part (the sources). The sources must fit a <strong>context budget</strong>: a token limit chosen for cost and latency, well below the model's window (lesson 2.9). Filling it is a small packing problem.</p>
+  <h3>The rule, and a worked example</h3>
+  <p>Room for sources = budget − fixed tokens. Go through the ranked chunks and add each one that fits. With a 500-token budget and 120 fixed tokens, there are 380 tokens of room. Ranked chunks of 150, 260, 90 and 60 tokens:</p>
+  <ul>
+    <li>Chunk 1 (150): fits, 230 left.</li>
+    <li>Chunk 2 (260): does not fit. <strong>Stop policy:</strong> end here with one chunk. <strong>Skip policy:</strong> pass over it.</li>
+    <li>Skip policy continues: chunk 3 (90) fits, 140 left; chunk 4 (60) fits, 80 left. Three chunks, 300 tokens.</li>
+  </ul>
+  <p>Skip packs more sources into the same budget, at the price of using lower-ranked chunks instead of a large, highly ranked one.</p>
+  <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">pack.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 46 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> sys
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+sys.path.insert(<span class="tk-n">0</span>, <span class="tk-s">r"C:\Users\THATTSR\AppData\Local\Temp\g9"</span>)
+<span class="tk-k">from</span> rag9 <span class="tk-k">import</span> Index, chunks_by_heading  <span class="tk-c"># noqa: E402</span>
+<span class="tk-k">from</span> kb <span class="tk-k">import</span> QUESTIONS  <span class="tk-c"># noqa: E402</span>
+
+idx = Index(chunks_by_heading())
+TEMPLATE_TOKENS = <span class="tk-n">120</span>            <span class="tk-c"># instructions, citation rules, the question</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">pack</span>(question, budget, policy=<span class="tk-s">"skip"</span>, min_share=<span class="tk-n">0.0</span>):
+    <span class="tk-s">"""Fill the context budget with chunks in rank order. 'stop' ends at the first chunk that does not fit,
+    'skip' passes over it and tries smaller ones. min_share drops chunks scoring below a share of the best."""</span>
+    order = idx.ranking(question)
+    kw = np.array(idx.bm25.scores(question))
+    room, picked = budget - TEMPLATE_TOKENS, []
+    <span class="tk-k">for</span> i <span class="tk-k">in</span> order:
+        c = idx.chunks[i]
+        <span class="tk-k">if</span> kw[i] &lt; min_share * kw.max():
+            <span class="tk-k">continue</span>
+        <span class="tk-k">if</span> c.tokens &lt;= room:
+            picked.append(c)
+            room -= c.tokens
+        <span class="tk-k">elif</span> policy == <span class="tk-s">"stop"</span>:
+            <span class="tk-k">break</span>
+    <span class="tk-k">return</span> picked
+
+
+<span class="tk-k">def</span> <span class="tk-f">evaluate</span>(budget, policy=<span class="tk-s">"skip"</span>, min_share=<span class="tk-n">0.0</span>):
+    found = tokens = <span class="tk-n">0</span>
+    <span class="tk-k">for</span> q, doc, must <span class="tk-k">in</span> QUESTIONS:
+        ctx = pack(q, budget, policy, min_share)
+        found += <span class="tk-f">any</span>(must.lower() <span class="tk-k">in</span> c.text.lower() <span class="tk-k">for</span> c <span class="tk-k">in</span> ctx)
+        tokens += TEMPLATE_TOKENS + <span class="tk-f">sum</span>(c.tokens <span class="tk-k">for</span> c <span class="tk-k">in</span> ctx)
+    <span class="tk-k">return</span> found / <span class="tk-f">len</span>(QUESTIONS), tokens / <span class="tk-f">len</span>(QUESTIONS)
+
+
+<span class="tk-f">print</span>(<span class="tk-s">"budget   policy   answer in context   prompt tokens   $ per 1,000 prompts"</span>)
+<span class="tk-k">for</span> budget <span class="tk-k">in</span> (<span class="tk-n">200</span>, <span class="tk-n">300</span>, <span class="tk-n">500</span>, <span class="tk-n">800</span>, <span class="tk-n">1500</span>):
+    <span class="tk-k">for</span> policy <span class="tk-k">in</span> (<span class="tk-s">"stop"</span>, <span class="tk-s">"skip"</span>):
+        share, tok = evaluate(budget, policy)
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{budget:<span class="tk-s">5d</span>}<span class="tk-s">   </span>{policy:<span class="tk-s">5s</span>}<span class="tk-s">       </span>{share:<span class="tk-s">5.0%</span>}<span class="tk-s">            </span>{tok:<span class="tk-s">6.0f</span>}<span class="tk-s">          </span>{tok * <span class="tk-n">2.5</span> / <span class="tk-n">1000</span>:<span class="tk-s">.3f</span>}<span class="tk-s">"</span>)
+share, tok = evaluate(<span class="tk-n">1500</span>, <span class="tk-s">"skip"</span>, min_share=<span class="tk-n">0.3</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\n1500, skip, only chunks scoring &gt;= 30% of the best: answer in context </span>{share:<span class="tk-s">.0%</span>}<span class="tk-s">, </span>{tok:<span class="tk-s">.0f</span>}<span class="tk-s"> tokens</span><span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>budget   policy   answer in context   prompt tokens   $ per 1,000 prompts
+    200   stop          77%               173          0.433
+    200   skip          77%               190          0.475
+    300   stop          90%               278          0.696
+    300   skip          90%               292          0.730
+    500   stop          93%               475          1.187
+    500   skip          93%               487          1.217
+    800   stop          93%               776          1.941
+    800   skip          97%               787          1.967
+   1500   stop          97%              1109          2.774
+   1500   skip          97%              1109          2.774
+
+1500, skip, only chunks scoring &gt;= 30% of the best: answer in context 93%, 298 tokens</pre></div></div>
+
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>pack</code></strong> walks the hybrid ranking of lesson 4.5, adds chunks that fit in the remaining room, and either stops or skips at the first one that does not. <code>min_share</code> drops chunks whose keyword score is below a share of the best chunk's score, so weak matches never use budget.</li>
+    <li><strong><code>evaluate</code></strong> packs the context for each of the 30 test questions and counts whether the expected answer phrase is in it, and the average prompt size.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>A 300-token budget already puts the answer in the context for 90% of questions;</strong> 800 tokens reaches 97%. Beyond that, larger budgets add tokens, not answers.</li>
+    <li><strong>Skip beats stop only at 800 tokens</strong> (97% against 93%) on these short sections; with longer, uneven chunks the difference is larger.</li>
+    <li><strong>The relevance cut-off is the real saving:</strong> at a 1,500-token budget, keeping only chunks scoring at least 30% of the best gives 93% coverage with 298 tokens instead of 97% with 1,109, about a quarter of the cost for four points of coverage. Irrelevant chunks also distract the model, so the cut-off often improves answers too.</li>
+  </ul>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Context budget against answer coverage">
+      <text x="150" y="130" style="font-size:11px">skip policy; 120 tokens are reserved for instructions and the question</text>
+      <text data-k="l0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,34px);text-anchor:start;font-size:12px">answer in context</text>
+      <rect data-k="b0" rx="5" class="box g" style="opacity:1;x:150px;y:16px;width:378.0px;height:26px"/>
+      <text data-k="t0" x="0" y="0" style="opacity:1;transform:translate(534.0px,34px);text-anchor:start;font-size:12px">90%</text>
+      <text data-k="l1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,84px);text-anchor:start;font-size:12px">prompt tokens</text>
+      <rect data-k="b1" rx="5" class="box o" style="opacity:1;x:150px;y:66px;width:87.6px;height:26px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(243.6px,84px);text-anchor:start;font-size:12px">292</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real results of evaluate() in pack.py over the 30 Stage 4 questions.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["200","300","400","500","800","1500"],"interval":1300,"start":1,"notes":["Budget <b>200<\/b> tokens: the answer phrase is in the context for 77% of questions, at 190 prompt tokens on average.","Budget <b>300<\/b> tokens: the answer phrase is in the context for 90% of questions, at 292 prompt tokens on average.","Budget <b>400<\/b> tokens: the answer phrase is in the context for 90% of questions, at 392 prompt tokens on average.","Budget <b>500<\/b> tokens: the answer phrase is in the context for 93% of questions, at 487 prompt tokens on average.","Budget <b>800<\/b> tokens: the answer phrase is in the context for 97% of questions, at 787 prompt tokens on average.","Budget <b>1500<\/b> tokens: the answer phrase is in the context for 97% of questions, at 1109 prompt tokens on average."],"frames":[{"l0":{"tx":0,"ty":34,"t":"answer in context","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":322.0,"h":26,"o":1,"c":"box g"},"t0":{"tx":478.0,"ty":34,"t":"77%","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"prompt tokens","o":1,"c":"v"},"b1":{"x":150,"y":66,"w":57.0,"h":26,"o":1,"c":"box o"},"t1":{"tx":213.0,"ty":84,"t":"190","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"answer in context","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":378.0,"h":26,"o":1,"c":"box g"},"t0":{"tx":534.0,"ty":34,"t":"90%","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"prompt tokens","o":1,"c":"v"},"b1":{"x":150,"y":66,"w":87.6,"h":26,"o":1,"c":"box o"},"t1":{"tx":243.6,"ty":84,"t":"292","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"answer in context","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":378.0,"h":26,"o":1,"c":"box g"},"t0":{"tx":534.0,"ty":34,"t":"90%","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"prompt tokens","o":1,"c":"v"},"b1":{"x":150,"y":66,"w":117.5,"h":26,"o":1,"c":"box o"},"t1":{"tx":273.5,"ty":84,"t":"392","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"answer in context","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":392.0,"h":26,"o":1,"c":"box g"},"t0":{"tx":548.0,"ty":34,"t":"93%","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"prompt tokens","o":1,"c":"v"},"b1":{"x":150,"y":66,"w":146.1,"h":26,"o":1,"c":"box o"},"t1":{"tx":302.1,"ty":84,"t":"487","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"answer in context","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":406.0,"h":26,"o":1,"c":"box g"},"t0":{"tx":562.0,"ty":34,"t":"97%","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"prompt tokens","o":1,"c":"v"},"b1":{"x":150,"y":66,"w":236.0,"h":26,"o":1,"c":"box o"},"t1":{"tx":392.0,"ty":84,"t":"787","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"answer in context","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":406.0,"h":26,"o":1,"c":"box g"},"t0":{"tx":562.0,"ty":34,"t":"97%","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"prompt tokens","o":1,"c":"v"},"b1":{"x":150,"y":66,"w":332.8,"h":26,"o":1,"c":"box o"},"t1":{"tx":488.8,"ty":84,"t":"1109","o":1,"c":""}}]}</script>
+  </figure>
+
+</section>
+
+<section class="sec" id="not-covered">
+  <h2><span class="n">9</span>Knowing when the sources do not cover it</h2>
+  <p>"If the sources do not contain the answer, say I don't know" (section 4) only works if the system can tell when that is the case. The simplest signal is an <strong>evidence score</strong> computed before any model call: how strongly the best chunk matches the question. Below a threshold, refuse.</p>
+  <h3>The metrics</h3>
+  <ul>
+    <li><strong>Hallucination risk</strong> = not-covered questions that still get an answer ÷ not-covered questions.</li>
+    <li><strong>False refusals</strong> = answerable questions refused ÷ answerable questions.</li>
+    <li><strong>Safe accuracy</strong> = (right answers + correct refusals) ÷ all questions: one number that rewards both answering well and refusing when right to.</li>
+  </ul>
+  <h3>A worked example, by hand</h3>
+  <p>40 questions, 30 answerable and 10 not covered. At threshold 3: 16 answerable questions are answered right, 3 of the 30 are refused, and 7 of the 10 not-covered ones are refused. Safe accuracy = (16 + 7) / 40 = <strong>57.5%</strong>; hallucination risk = 3 / 10 = 30%; false refusals = 3 / 30 = 10%.</p>
+  <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">notcovered.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> sys
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+sys.path.insert(<span class="tk-n">0</span>, <span class="tk-s">r"C:\Users\THATTSR\AppData\Local\Temp\g9"</span>)
+<span class="tk-k">from</span> rag9 <span class="tk-k">import</span> Index, chunks_by_heading  <span class="tk-c"># noqa: E402</span>
+<span class="tk-k">from</span> grounded <span class="tk-k">import</span> answer_extractive  <span class="tk-c"># noqa: E402</span>
+<span class="tk-k">from</span> kb <span class="tk-k">import</span> QUESTIONS  <span class="tk-c"># noqa: E402</span>
+
+idx = Index(chunks_by_heading())
+<span class="tk-c"># questions the help centre does not answer, some of them close to topics it does cover</span>
+NOT_COVERED = [<span class="tk-s">"What is the capital of France?"</span>, <span class="tk-s">"Do you offer phone support?"</span>, <span class="tk-s">"Can I pay with PayPal?"</span>,
+               <span class="tk-s">"Is there a student discount?"</span>, <span class="tk-s">"How do I change the colour theme?"</span>, <span class="tk-s">"What does the Platinum plan cost?"</span>,
+               <span class="tk-s">"Can I get backups every hour?"</span>, <span class="tk-s">"Do you have a data centre in Brazil?"</span>, <span class="tk-s">"Is there a mobile app?"</span>,
+               <span class="tk-s">"How many API keys can a project have?"</span>]
+
+
+<span class="tk-k">def</span> <span class="tk-f">evidence</span>(q):
+    <span class="tk-s">"""The best keyword score among all chunks: how strongly the documents match the question at all."""</span>
+    <span class="tk-k">return</span> <span class="tk-f">float</span>(np.max(idx.bm25.scores(q)))
+
+
+<span class="tk-k">def</span> <span class="tk-f">answer</span>(q):
+    <span class="tk-k">return</span> answer_extractive(q, idx.search(q))
+
+
+cov = [(q, must, evidence(q), must.lower() <span class="tk-k">in</span> answer(q).lower()) <span class="tk-k">for</span> q, _, must <span class="tk-k">in</span> QUESTIONS]
+unc = [(q, evidence(q)) <span class="tk-k">for</span> q <span class="tk-k">in</span> NOT_COVERED]
+<span class="tk-f">print</span>(<span class="tk-s">"threshold  hallucination risk  false refusals  answered and right  safe accuracy"</span>)
+<span class="tk-k">for</span> t <span class="tk-k">in</span> (<span class="tk-n">0</span>, <span class="tk-n">2</span>, <span class="tk-n">3</span>, <span class="tk-n">4</span>, <span class="tk-n">5</span>, <span class="tk-n">6</span>, <span class="tk-n">8</span>):
+    halluc = np.mean([s &gt;= t <span class="tk-k">for</span> _, s <span class="tk-k">in</span> unc])
+    refused = np.mean([s &lt; t <span class="tk-k">for</span> _, _, s, _ <span class="tk-k">in</span> cov])
+    right = np.mean([s &gt;= t <span class="tk-k">and</span> ok <span class="tk-k">for</span> _, _, s, ok <span class="tk-k">in</span> cov])
+    safe = (<span class="tk-f">sum</span>(s &gt;= t <span class="tk-k">and</span> ok <span class="tk-k">for</span> _, _, s, ok <span class="tk-k">in</span> cov) + <span class="tk-f">sum</span>(s &lt; t <span class="tk-k">for</span> _, s <span class="tk-k">in</span> unc)) / (<span class="tk-f">len</span>(cov) + <span class="tk-f">len</span>(unc))
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">   </span>{t:<span class="tk-s">4.1f</span>}<span class="tk-s">        </span>{halluc:<span class="tk-s">5.0%</span>}<span class="tk-s">              </span>{refused:<span class="tk-s">5.0%</span>}<span class="tk-s">           </span>{right:<span class="tk-s">5.0%</span>}<span class="tk-s">            </span>{safe:<span class="tk-s">5.0%</span>}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"\nevidence scores of the not-covered questions:"</span>, <span class="tk-s">", "</span>.join(<span class="tk-s">f"</span>{s:<span class="tk-s">.1f</span>}<span class="tk-s">"</span> <span class="tk-k">for</span> _, s <span class="tk-k">in</span> unc))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>threshold  hallucination risk  false refusals  answered and right  safe accuracy
+    0.0         100%                 0%             53%              40%
+    2.0          70%                 7%             53%              48%
+    3.0          30%                10%             53%              57%
+    4.0          10%                37%             43%              55%
+    5.0           0%                50%             33%              50%
+    6.0           0%                57%             33%              50%
+    8.0           0%                67%             27%              45%
+
+evidence scores of the not-covered questions: 0.0, 2.5, 0.0, 0.0, 2.8, 2.6, 3.9, 2.2, 3.4, 4.4</pre></div></div>
+
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>NOT_COVERED</code></strong> holds ten questions the help centre does not answer. Several are close to covered topics (hourly backups, Brazil, the number of API keys), which is what makes refusal hard.</li>
+    <li><strong><code>evidence</code></strong> is the highest BM25 score over all chunks, the same signal the Stage 4 service uses for its <code>min_score</code>.</li>
+    <li><strong>The sweep</strong> tries thresholds and computes the four metrics with the extractive answerer of section 3's checks.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>No threshold:</strong> every not-covered question gets an answer (100% hallucination risk), and safe accuracy is 40%.</li>
+    <li><strong>Threshold 3, the Stage 4 setting, gives the best safe accuracy, 57%:</strong> 30% risk, 10% false refusals.</li>
+    <li><strong>Higher thresholds remove all risk at 5 but refuse half the answerable questions.</strong> The near-miss questions score as high as some real ones (up to 4.4), so no threshold separates them perfectly; a reranker score or a judge (lesson 4.6, 4.9) gives a sharper signal.</li>
+    <li>Like the support threshold of lesson 10.2, the right point depends on what a wrong answer costs compared with a refusal.</li>
+  </ul>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 190" role="img" aria-label="Refusal threshold: hallucination risk against false refusals">
+      <text data-k="l0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,34px);text-anchor:start;font-size:12px">hallucination risk</text>
+      <rect data-k="b0" rx="5" class="box r" style="opacity:1;x:150px;y:16px;width:126.0px;height:28px"/>
+      <text data-k="t0" x="0" y="0" style="opacity:1;transform:translate(282.0px,35px);text-anchor:start;font-size:12px">30%</text>
+      <text data-k="l1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,82px);text-anchor:start;font-size:12px">false refusals</text>
+      <rect data-k="b1" rx="5" class="box o" style="opacity:1;x:150px;y:64px;width:42.0px;height:28px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(198.0px,83px);text-anchor:start;font-size:12px">10%</text>
+      <text data-k="l2" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,130px);text-anchor:start;font-size:12px">safe accuracy</text>
+      <rect data-k="b2" rx="5" class="box g" style="opacity:1;x:150px;y:112px;width:241.5px;height:28px"/>
+      <text data-k="t2" x="0" y="0" style="opacity:1;transform:translate(397.5px,131px);text-anchor:start;font-size:12px">57%</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real rates from notcovered.py: 30 answerable and 10 not-covered questions.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["0","1","2","3","4","5","6","8"],"interval":1300,"start":3,"notes":["Threshold <b>0<\/b>: 100% of not-covered questions get an answer anyway, 0% of answerable ones are refused; safe accuracy 40%.","Threshold <b>1<\/b>: 70% of not-covered questions get an answer anyway, 7% of answerable ones are refused; safe accuracy 48%.","Threshold <b>2<\/b>: 70% of not-covered questions get an answer anyway, 7% of answerable ones are refused; safe accuracy 48%.","Threshold <b>3<\/b>: 30% of not-covered questions get an answer anyway, 10% of answerable ones are refused; safe accuracy 57%.","Threshold <b>4<\/b>: 10% of not-covered questions get an answer anyway, 37% of answerable ones are refused; safe accuracy 55%.","Threshold <b>5<\/b>: 0% of not-covered questions get an answer anyway, 50% of answerable ones are refused; safe accuracy 50%.","Threshold <b>6<\/b>: 0% of not-covered questions get an answer anyway, 57% of answerable ones are refused; safe accuracy 50%.","Threshold <b>8<\/b>: 0% of not-covered questions get an answer anyway, 67% of answerable ones are refused; safe accuracy 45%."],"frames":[{"l0":{"tx":0,"ty":34,"t":"hallucination risk","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":420.0,"h":28,"o":1,"c":"box r"},"t0":{"tx":576.0,"ty":35,"t":"100%","o":1,"c":""},"l1":{"tx":0,"ty":82,"t":"false refusals","o":1,"c":"v"},"b1":{"x":150,"y":64,"w":2,"h":28,"o":1,"c":"box o"},"t1":{"tx":156.0,"ty":83,"t":"0%","o":1,"c":""},"l2":{"tx":0,"ty":130,"t":"safe accuracy","o":1,"c":"v"},"b2":{"x":150,"y":112,"w":168.0,"h":28,"o":1,"c":"box g"},"t2":{"tx":324.0,"ty":131,"t":"40%","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"hallucination risk","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":294.0,"h":28,"o":1,"c":"box r"},"t0":{"tx":450.0,"ty":35,"t":"70%","o":1,"c":""},"l1":{"tx":0,"ty":82,"t":"false refusals","o":1,"c":"v"},"b1":{"x":150,"y":64,"w":28.0,"h":28,"o":1,"c":"box o"},"t1":{"tx":184.0,"ty":83,"t":"7%","o":1,"c":""},"l2":{"tx":0,"ty":130,"t":"safe accuracy","o":1,"c":"v"},"b2":{"x":150,"y":112,"w":199.5,"h":28,"o":1,"c":"box g"},"t2":{"tx":355.5,"ty":131,"t":"48%","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"hallucination risk","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":294.0,"h":28,"o":1,"c":"box r"},"t0":{"tx":450.0,"ty":35,"t":"70%","o":1,"c":""},"l1":{"tx":0,"ty":82,"t":"false refusals","o":1,"c":"v"},"b1":{"x":150,"y":64,"w":28.0,"h":28,"o":1,"c":"box o"},"t1":{"tx":184.0,"ty":83,"t":"7%","o":1,"c":""},"l2":{"tx":0,"ty":130,"t":"safe accuracy","o":1,"c":"v"},"b2":{"x":150,"y":112,"w":199.5,"h":28,"o":1,"c":"box g"},"t2":{"tx":355.5,"ty":131,"t":"48%","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"hallucination risk","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":126.0,"h":28,"o":1,"c":"box r"},"t0":{"tx":282.0,"ty":35,"t":"30%","o":1,"c":""},"l1":{"tx":0,"ty":82,"t":"false refusals","o":1,"c":"v"},"b1":{"x":150,"y":64,"w":42.0,"h":28,"o":1,"c":"box o"},"t1":{"tx":198.0,"ty":83,"t":"10%","o":1,"c":""},"l2":{"tx":0,"ty":130,"t":"safe accuracy","o":1,"c":"v"},"b2":{"x":150,"y":112,"w":241.5,"h":28,"o":1,"c":"box g"},"t2":{"tx":397.5,"ty":131,"t":"57%","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"hallucination risk","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":42.0,"h":28,"o":1,"c":"box r"},"t0":{"tx":198.0,"ty":35,"t":"10%","o":1,"c":""},"l1":{"tx":0,"ty":82,"t":"false refusals","o":1,"c":"v"},"b1":{"x":150,"y":64,"w":154.0,"h":28,"o":1,"c":"box o"},"t1":{"tx":310.0,"ty":83,"t":"37%","o":1,"c":""},"l2":{"tx":0,"ty":130,"t":"safe accuracy","o":1,"c":"v"},"b2":{"x":150,"y":112,"w":231.0,"h":28,"o":1,"c":"box g"},"t2":{"tx":387.0,"ty":131,"t":"55%","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"hallucination risk","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":2,"h":28,"o":1,"c":"box r"},"t0":{"tx":156.0,"ty":35,"t":"0%","o":1,"c":""},"l1":{"tx":0,"ty":82,"t":"false refusals","o":1,"c":"v"},"b1":{"x":150,"y":64,"w":210.0,"h":28,"o":1,"c":"box o"},"t1":{"tx":366.0,"ty":83,"t":"50%","o":1,"c":""},"l2":{"tx":0,"ty":130,"t":"safe accuracy","o":1,"c":"v"},"b2":{"x":150,"y":112,"w":210.0,"h":28,"o":1,"c":"box g"},"t2":{"tx":366.0,"ty":131,"t":"50%","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"hallucination risk","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":2,"h":28,"o":1,"c":"box r"},"t0":{"tx":156.0,"ty":35,"t":"0%","o":1,"c":""},"l1":{"tx":0,"ty":82,"t":"false refusals","o":1,"c":"v"},"b1":{"x":150,"y":64,"w":238.0,"h":28,"o":1,"c":"box o"},"t1":{"tx":394.0,"ty":83,"t":"57%","o":1,"c":""},"l2":{"tx":0,"ty":130,"t":"safe accuracy","o":1,"c":"v"},"b2":{"x":150,"y":112,"w":210.0,"h":28,"o":1,"c":"box g"},"t2":{"tx":366.0,"ty":131,"t":"50%","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"hallucination risk","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":2,"h":28,"o":1,"c":"box r"},"t0":{"tx":156.0,"ty":35,"t":"0%","o":1,"c":""},"l1":{"tx":0,"ty":82,"t":"false refusals","o":1,"c":"v"},"b1":{"x":150,"y":64,"w":280.0,"h":28,"o":1,"c":"box o"},"t1":{"tx":436.0,"ty":83,"t":"67%","o":1,"c":""},"l2":{"tx":0,"ty":130,"t":"safe accuracy","o":1,"c":"v"},"b2":{"x":150,"y":112,"w":189.0,"h":28,"o":1,"c":"box g"},"t2":{"tx":345.0,"ty":131,"t":"45%","o":1,"c":""}}]}</script>
+  </figure>
+
+</section>
+
+<section class="sec" id="sampling">
+  <h2><span class="n">10</span>Sampling a grounded answer</h2>
+  <p>A model generating a grounded answer is, roughly, choosing among the things the sources say. Temperature and top-p (lesson 2.8) decide how often it picks something other than the best-supported option, and sampling several answers and voting (self-consistency, lesson 2.5) is a common way to make the choice more reliable. This section measures both in a setting where the right answer is known.</p>
+  <h3>The formulas</h3>
+  <ul>
+    <li><strong>Logits from evidence:</strong> each candidate sentence gets <code>z = 4 × score / max score</code>, where the score is the number of words it shares with the question. This stands in for the model's preference.</li>
+    <li><strong>Temperature:</strong> <code>p_i = exp(z_i / T) / Σ exp(z_j / T)</code>. <strong>Top-p:</strong> keep the most likely candidates until their probabilities add up to p, then renormalise.</li>
+    <li><strong>Grounded probability:</strong> the total probability of sentences that contain the right answer.</li>
+  </ul>
+  <h3>A worked example, by hand</h3>
+  <p>Two candidates with logits 4 and 2. At T = 1: e⁴ = 54.6, e² = 7.39, p = 54.6 / 62.0 = <strong>0.88</strong> and 0.12. At T = 2: e² = 7.39, e¹ = 2.72, p = 7.39 / 10.11 = <strong>0.73</strong> and 0.27. Doubling the temperature more than doubles the chance of the weaker candidate.</p>
+  <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">sampling.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 61 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> re
+<span class="tk-k">import</span> sys
+<span class="tk-k">from</span> collections <span class="tk-k">import</span> Counter
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+sys.path.insert(<span class="tk-n">0</span>, <span class="tk-s">r"C:\Users\THATTSR\AppData\Local\Temp\g9"</span>)
+<span class="tk-k">from</span> rag9 <span class="tk-k">import</span> Index, chunks_by_heading  <span class="tk-c"># noqa: E402</span>
+<span class="tk-k">from</span> embed <span class="tk-k">import</span> words  <span class="tk-c"># noqa: E402</span>
+<span class="tk-k">from</span> kb <span class="tk-k">import</span> QUESTIONS  <span class="tk-c"># noqa: E402</span>
+
+idx = Index(chunks_by_heading())
+
+
+<span class="tk-k">def</span> <span class="tk-f">candidates</span>(q):
+    <span class="tk-s">"""Every sentence of the retrieved chunks, with a score: shared words with the question."""</span>
+    qw, out = <span class="tk-f">set</span>(words(q)), []
+    <span class="tk-k">for</span> c <span class="tk-k">in</span> idx.search(q):
+        <span class="tk-k">for</span> s <span class="tk-k">in</span> re.split(<span class="tk-s">r"(?&lt;=[.!?])\s+|\n"</span>, c.text.split(<span class="tk-s">"\n"</span>, <span class="tk-n">1</span>)[-<span class="tk-n">1</span>]):
+            <span class="tk-k">if</span> s.strip():
+                out.append((s.strip(), <span class="tk-f">len</span>(qw &amp; <span class="tk-f">set</span>(words(s)))))
+    <span class="tk-k">return</span> out
+
+
+<span class="tk-k">def</span> <span class="tk-f">probabilities</span>(scores, T=<span class="tk-n">1.0</span>, top_p=<span class="tk-n">1.0</span>):
+    <span class="tk-s">"""A stand-in for the model's choice: logits from the evidence scores, then temperature and top-p."""</span>
+    z = <span class="tk-n">4</span> * np.array(scores, float) / <span class="tk-f">max</span>(<span class="tk-f">max</span>(scores), <span class="tk-n">1</span>)
+    p = np.exp(z / T - (z / T).max())
+    p /= p.sum()
+    order = np.argsort(-p)
+    keep = order[: <span class="tk-f">int</span>(np.searchsorted(np.cumsum(p[order]), top_p) + <span class="tk-n">1</span>)]
+    q = np.zeros_like(p)
+    q[keep] = p[keep]
+    <span class="tk-k">return</span> q / q.sum()
+
+
+<span class="tk-k">def</span> <span class="tk-f">run</span>(T, top_p=<span class="tk-n">1.0</span>, votes=<span class="tk-n">1</span>, seed=<span class="tk-n">0</span>):
+    rng = np.random.default_rng(seed)
+    p_right = right = <span class="tk-n">0.0</span>
+    <span class="tk-k">for</span> q, _, must <span class="tk-k">in</span> QUESTIONS:
+        cand = candidates(q)
+        p = probabilities([s <span class="tk-k">for</span> _, s <span class="tk-k">in</span> cand], T, top_p)
+        good = np.array([must.lower() <span class="tk-k">in</span> s.lower() <span class="tk-k">for</span> s, _ <span class="tk-k">in</span> cand])
+        p_right += p[good].sum()
+        draws = rng.choice(<span class="tk-f">len</span>(cand), size=votes, p=p)
+        winner = Counter(draws).most_common(<span class="tk-n">1</span>)[<span class="tk-n">0</span>][<span class="tk-n">0</span>]
+        right += good[winner]
+    n = <span class="tk-f">len</span>(QUESTIONS)
+    <span class="tk-k">return</span> p_right / n, right / n
+
+
+greedy = np.mean([[must.lower() <span class="tk-k">in</span> s.lower() <span class="tk-k">for</span> s, _ <span class="tk-k">in</span> candidates(q)][<span class="tk-f">int</span>(np.argmax([sc <span class="tk-k">for</span> _, sc <span class="tk-k">in</span> candidates(q)]))]
+                  <span class="tk-k">for</span> q, _, must <span class="tk-k">in</span> QUESTIONS])
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">greedy (always the best-scoring sentence): </span>{greedy:<span class="tk-s">.0%</span>}<span class="tk-s"> right</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"\n  T    top-p   P(right sentence)   1 sample   vote of 5   vote of 15"</span>)
+<span class="tk-k">for</span> T <span class="tk-k">in</span> (<span class="tk-n">0.3</span>, <span class="tk-n">0.7</span>, <span class="tk-n">1.0</span>, <span class="tk-n">1.5</span>):
+    <span class="tk-k">for</span> top_p <span class="tk-k">in</span> (<span class="tk-n">1.0</span>, <span class="tk-n">0.8</span>):
+        pr, one = run(T, top_p, <span class="tk-n">1</span>)
+        _, v5 = run(T, top_p, <span class="tk-n">5</span>)
+        _, v15 = run(T, top_p, <span class="tk-n">15</span>)
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s"> </span>{T:<span class="tk-s">3.1f</span>}<span class="tk-s">    </span>{top_p:<span class="tk-s">3.1f</span>}<span class="tk-s">       </span>{pr:<span class="tk-s">5.0%</span>}<span class="tk-s">            </span>{one:<span class="tk-s">5.0%</span>}<span class="tk-s">      </span>{v5:<span class="tk-s">5.0%</span>}<span class="tk-s">       </span>{v15:<span class="tk-s">5.0%</span>}<span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>greedy (always the best-scoring sentence): 60% right
+
+  T    top-p   P(right sentence)   1 sample   vote of 5   vote of 15
+ 0.3    1.0         46%              50%        53%         47%
+ 0.3    0.8         46%              50%        50%         50%
+ 0.7    1.0         43%              50%        53%         47%
+ 0.7    0.8         46%              50%        50%         50%
+ 1.0    1.0         39%              40%        50%         47%
+ 1.0    0.8         44%              47%        50%         50%
+ 1.5    1.0         31%              27%        37%         40%
+ 1.5    0.8         37%              40%        47%         47%</pre></div></div>
+
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>candidates</code></strong> splits the three retrieved chunks into sentences and scores each by shared words with the question.</li>
+    <li><strong><code>probabilities</code></strong> turns scores into logits, applies temperature, then top-p: <code>np.searchsorted</code> on the cumulative sum finds how many candidates are needed to reach p.</li>
+    <li><strong><code>run</code></strong> computes the grounded probability, then draws <code>votes</code> samples with a seeded generator and takes the most common sentence as the answer.</li>
+    <li><strong><code>greedy</code></strong> always takes the best-scoring sentence, the temperature-0 behaviour.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Greedy is best here, 60% right.</strong> No temperature or vote beats it, because for extraction from sources there is one best-supported answer, and any randomness can only move away from it.</li>
+    <li><strong>Higher temperature lowers the grounded probability</strong> (46% at T = 0.3 down to 31% at T = 1.5) and the accuracy of a single sample (50% to 27%).</li>
+    <li><strong>Top-p 0.8 limits the damage at high temperature</strong> (31% to 37% grounded probability at T = 1.5) by cutting the weakest candidates before sampling.</li>
+    <li><strong>Voting helps at high temperature</strong> (27% to 40% with 15 votes at T = 1.5) but costs 15 calls and still does not reach greedy. Self-consistency pays for reasoning tasks with several valid paths to one answer, not for picking a fact from sources.</li>
+    <li>Even at T = 0.3 a sample is right only 50% of the time against 60% for greedy, because several sentences tie at the top score and sampling picks among them; greedy here takes the first, which is more often the right one.</li>
+  </ul>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 230" role="img" aria-label="Probabilities of candidate sentences at different temperatures">
+      <text x="0" y="222" style="font-size:11px">question: "How long are backups kept on the Team plan?" · green: contains "30 days"</text>
+      <text data-k="l0" x="0" y="0" style="opacity:1;transform:translate(0px,26px);text-anchor:start;font-size:10.5px">Backups are kept for 30 days on the Team plan,…</text>
+      <rect data-k="b0" rx="4" class="box g" style="opacity:1;x:300px;y:12px;width:282.7px;height:24px"/>
+      <text data-k="t0" x="0" y="0" style="opacity:1;transform:translate(588.7px,29px);text-anchor:start;font-size:11px">0.94</text>
+      <text data-k="l1" x="0" y="0" style="opacity:1;transform:translate(0px,66px);text-anchor:start;font-size:10.5px">| Plan | Price per month | Storage | Members |…</text>
+      <rect data-k="b1" rx="4" class="box b" style="opacity:1;x:300px;y:52px;width:3.9px;height:24px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(309.9px,69px);text-anchor:start;font-size:11px">0.01</text>
+      <text data-k="l2" x="0" y="0" style="opacity:1;transform:translate(0px,106px);text-anchor:start;font-size:10.5px">| Team | $49 | 500 GB | 50 | 30 |</text>
+      <rect data-k="b2" rx="4" class="box b" style="opacity:1;x:300px;y:92px;width:3.9px;height:24px"/>
+      <text data-k="t2" x="0" y="0" style="opacity:1;transform:translate(309.9px,109px);text-anchor:start;font-size:11px">0.01</text>
+      <text data-k="l3" x="0" y="0" style="opacity:1;transform:translate(0px,146px);text-anchor:start;font-size:10.5px">Backups are stored in the same region as the p…</text>
+      <rect data-k="b3" rx="4" class="box b" style="opacity:1;x:300px;y:132px;width:3.9px;height:24px"/>
+      <text data-k="t3" x="0" y="0" style="opacity:1;transform:translate(309.9px,149px);text-anchor:start;font-size:11px">0.01</text>
+      <text data-k="l4" x="0" y="0" style="opacity:1;transform:translate(0px,186px);text-anchor:start;font-size:10.5px">After that they are deleted automatically.</text>
+      <rect data-k="b4" rx="4" class="box b" style="opacity:1;x:300px;y:172px;width:2px;height:24px"/>
+      <text data-k="t4" x="0" y="0" style="opacity:1;transform:translate(306.9px,189px);text-anchor:start;font-size:11px">0.00</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real candidate sentences and the stand-in probabilities of sampling.py.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["0.2","0.5","0.7","1.0","1.5","2.0"],"interval":1300,"start":2,"notes":["T = <b>0.2<\/b>: probability of picking a sentence that contains the answer: 1.00.","T = <b>0.5<\/b>: probability of picking a sentence that contains the answer: 0.99.","T = <b>0.7<\/b>: probability of picking a sentence that contains the answer: 0.94.","T = <b>1.0<\/b>: probability of picking a sentence that contains the answer: 0.79.","T = <b>1.5<\/b>: probability of picking a sentence that contains the answer: 0.55.","T = <b>2.0<\/b>: probability of picking a sentence that contains the answer: 0.40."],"frames":[{"l0":{"tx":0,"ty":26,"t":"Backups are kept for 30 days on the Team plan,…","o":1,"c":""},"b0":{"x":300,"y":12,"w":300.0,"h":24,"o":1,"c":"box g"},"t0":{"tx":606.0,"ty":29,"t":"1.00","o":1,"c":""},"l1":{"tx":0,"ty":66,"t":"| Plan | Price per month | Storage | Members |…","o":1,"c":""},"b1":{"x":300,"y":52,"w":2,"h":24,"o":1,"c":"box b"},"t1":{"tx":306.0,"ty":69,"t":"0.00","o":1,"c":""},"l2":{"tx":0,"ty":106,"t":"| Team | $49 | 500 GB | 50 | 30 |","o":1,"c":""},"b2":{"x":300,"y":92,"w":2,"h":24,"o":1,"c":"box b"},"t2":{"tx":306.0,"ty":109,"t":"0.00","o":1,"c":""},"l3":{"tx":0,"ty":146,"t":"Backups are stored in the same region as the p…","o":1,"c":""},"b3":{"x":300,"y":132,"w":2,"h":24,"o":1,"c":"box b"},"t3":{"tx":306.0,"ty":149,"t":"0.00","o":1,"c":""},"l4":{"tx":0,"ty":186,"t":"After that they are deleted automatically.","o":1,"c":""},"b4":{"x":300,"y":172,"w":2,"h":24,"o":1,"c":"box b"},"t4":{"tx":306.0,"ty":189,"t":"0.00","o":1,"c":""}},{"l0":{"tx":0,"ty":26,"t":"Backups are kept for 30 days on the Team plan,…","o":1,"c":""},"b0":{"x":300,"y":12,"w":297.2,"h":24,"o":1,"c":"box g"},"t0":{"tx":603.2,"ty":29,"t":"0.99","o":1,"c":""},"l1":{"tx":0,"ty":66,"t":"| Plan | Price per month | Storage | Members |…","o":1,"c":""},"b1":{"x":300,"y":52,"w":2,"h":24,"o":1,"c":"box b"},"t1":{"tx":306.7,"ty":69,"t":"0.00","o":1,"c":""},"l2":{"tx":0,"ty":106,"t":"| Team | $49 | 500 GB | 50 | 30 |","o":1,"c":""},"b2":{"x":300,"y":92,"w":2,"h":24,"o":1,"c":"box b"},"t2":{"tx":306.7,"ty":109,"t":"0.00","o":1,"c":""},"l3":{"tx":0,"ty":146,"t":"Backups are stored in the same region as the p…","o":1,"c":""},"b3":{"x":300,"y":132,"w":2,"h":24,"o":1,"c":"box b"},"t3":{"tx":306.7,"ty":149,"t":"0.00","o":1,"c":""},"l4":{"tx":0,"ty":186,"t":"After that they are deleted automatically.","o":1,"c":""},"b4":{"x":300,"y":172,"w":2,"h":24,"o":1,"c":"box b"},"t4":{"tx":306.1,"ty":189,"t":"0.00","o":1,"c":""}},{"l0":{"tx":0,"ty":26,"t":"Backups are kept for 30 days on the Team plan,…","o":1,"c":""},"b0":{"x":300,"y":12,"w":282.7,"h":24,"o":1,"c":"box g"},"t0":{"tx":588.7,"ty":29,"t":"0.94","o":1,"c":""},"l1":{"tx":0,"ty":66,"t":"| Plan | Price per month | Storage | Members |…","o":1,"c":""},"b1":{"x":300,"y":52,"w":3.9,"h":24,"o":1,"c":"box b"},"t1":{"tx":309.9,"ty":69,"t":"0.01","o":1,"c":""},"l2":{"tx":0,"ty":106,"t":"| Team | $49 | 500 GB | 50 | 30 |","o":1,"c":""},"b2":{"x":300,"y":92,"w":3.9,"h":24,"o":1,"c":"box b"},"t2":{"tx":309.9,"ty":109,"t":"0.01","o":1,"c":""},"l3":{"tx":0,"ty":146,"t":"Backups are stored in the same region as the p…","o":1,"c":""},"b3":{"x":300,"y":132,"w":3.9,"h":24,"o":1,"c":"box b"},"t3":{"tx":309.9,"ty":149,"t":"0.01","o":1,"c":""},"l4":{"tx":0,"ty":186,"t":"After that they are deleted automatically.","o":1,"c":""},"b4":{"x":300,"y":172,"w":2,"h":24,"o":1,"c":"box b"},"t4":{"tx":306.9,"ty":189,"t":"0.00","o":1,"c":""}},{"l0":{"tx":0,"ty":26,"t":"Backups are kept for 30 days on the Team plan,…","o":1,"c":""},"b0":{"x":300,"y":12,"w":238.2,"h":24,"o":1,"c":"box g"},"t0":{"tx":544.2,"ty":29,"t":"0.79","o":1,"c":""},"l1":{"tx":0,"ty":66,"t":"| Plan | Price per month | Storage | Members |…","o":1,"c":""},"b1":{"x":300,"y":52,"w":11.9,"h":24,"o":1,"c":"box b"},"t1":{"tx":317.9,"ty":69,"t":"0.04","o":1,"c":""},"l2":{"tx":0,"ty":106,"t":"| Team | $49 | 500 GB | 50 | 30 |","o":1,"c":""},"b2":{"x":300,"y":92,"w":11.9,"h":24,"o":1,"c":"box b"},"t2":{"tx":317.9,"ty":109,"t":"0.04","o":1,"c":""},"l3":{"tx":0,"ty":146,"t":"Backups are stored in the same region as the p…","o":1,"c":""},"b3":{"x":300,"y":132,"w":11.9,"h":24,"o":1,"c":"box b"},"t3":{"tx":317.9,"ty":149,"t":"0.04","o":1,"c":""},"l4":{"tx":0,"ty":186,"t":"After that they are deleted automatically.","o":1,"c":""},"b4":{"x":300,"y":172,"w":4.4,"h":24,"o":1,"c":"box b"},"t4":{"tx":310.4,"ty":189,"t":"0.01","o":1,"c":""}},{"l0":{"tx":0,"ty":26,"t":"Backups are kept for 30 days on the Team plan,…","o":1,"c":""},"b0":{"x":300,"y":12,"w":164.6,"h":24,"o":1,"c":"box g"},"t0":{"tx":470.6,"ty":29,"t":"0.55","o":1,"c":""},"l1":{"tx":0,"ty":66,"t":"| Plan | Price per month | Storage | Members |…","o":1,"c":""},"b1":{"x":300,"y":52,"w":22.3,"h":24,"o":1,"c":"box b"},"t1":{"tx":328.3,"ty":69,"t":"0.07","o":1,"c":""},"l2":{"tx":0,"ty":106,"t":"| Team | $49 | 500 GB | 50 | 30 |","o":1,"c":""},"b2":{"x":300,"y":92,"w":22.3,"h":24,"o":1,"c":"box b"},"t2":{"tx":328.3,"ty":109,"t":"0.07","o":1,"c":""},"l3":{"tx":0,"ty":146,"t":"Backups are stored in the same region as the p…","o":1,"c":""},"b3":{"x":300,"y":132,"w":22.3,"h":24,"o":1,"c":"box b"},"t3":{"tx":328.3,"ty":149,"t":"0.07","o":1,"c":""},"l4":{"tx":0,"ty":186,"t":"After that they are deleted automatically.","o":1,"c":""},"b4":{"x":300,"y":172,"w":11.4,"h":24,"o":1,"c":"box b"},"t4":{"tx":317.4,"ty":189,"t":"0.04","o":1,"c":""}},{"l0":{"tx":0,"ty":26,"t":"Backups are kept for 30 days on the Team plan,…","o":1,"c":""},"b0":{"x":300,"y":12,"w":120.9,"h":24,"o":1,"c":"box g"},"t0":{"tx":426.9,"ty":29,"t":"0.40","o":1,"c":""},"l1":{"tx":0,"ty":66,"t":"| Plan | Price per month | Storage | Members |…","o":1,"c":""},"b1":{"x":300,"y":52,"w":27.0,"h":24,"o":1,"c":"box b"},"t1":{"tx":333.0,"ty":69,"t":"0.09","o":1,"c":""},"l2":{"tx":0,"ty":106,"t":"| Team | $49 | 500 GB | 50 | 30 |","o":1,"c":""},"b2":{"x":300,"y":92,"w":27.0,"h":24,"o":1,"c":"box b"},"t2":{"tx":333.0,"ty":109,"t":"0.09","o":1,"c":""},"l3":{"tx":0,"ty":146,"t":"Backups are stored in the same region as the p…","o":1,"c":""},"b3":{"x":300,"y":132,"w":27.0,"h":24,"o":1,"c":"box b"},"t3":{"tx":333.0,"ty":149,"t":"0.09","o":1,"c":""},"l4":{"tx":0,"ty":186,"t":"After that they are deleted automatically.","o":1,"c":""},"b4":{"x":300,"y":172,"w":16.4,"h":24,"o":1,"c":"box b"},"t4":{"tx":322.4,"ty":189,"t":"0.05","o":1,"c":""}}]}</script>
+  </figure>
+
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Greedy decoding is <code>TOP 1 ORDER BY score</code>; sampling is drawing a random row weighted by score; temperature flattens or sharpens the weights. For a report total you want <code>TOP 1</code>; for brainstorming titles you want the random draw.</p></div></div>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>For RAG answers use temperature 0 to 0.3 with top-p around 0.9 or less, structured output for the citations, and the checks of section 3. Reserve higher temperatures and voting for creative or multi-step reasoning tasks, and measure on your evaluation set before paying for votes.</p></div></div>
+</section>
+
 <section class="sec" id="interview">
-  <h2><span class="n">8</span>Interview questions</h2>
+  <h2><span class="n">11</span>Interview questions</h2>
   <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
   <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you reduce hallucinations in a RAG system?</span><span class="chev"></span></summary>
     <div class="ans"><p>Retrieve well (hybrid search, reranking, good chunks), instruct the model to answer only from numbered sources with citations and a fixed refusal phrase, refuse when retrieval finds nothing above a threshold, check the answer against the sources in code, and measure faithfulness on a test set.</p></div></details>
