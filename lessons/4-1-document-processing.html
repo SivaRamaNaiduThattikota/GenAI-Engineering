@@ -567,6 +567,21 @@ faq.html           page -  'Where is my data stored?'         89 chars
     <li><strong>Keep the whole table too</strong> for questions that compare rows ("which plan has the most storage?").</li>
   </ul>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Turning each table row into "header: value" text is the same idea as unpivoting a wide table before loading it: every value carries its column name with it, so it can be understood out of context.</p></div></div>
+  <p class="try-note" data-fig="tables"><strong>Try it:</strong> compare the two extractions of the same table.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 170" role="img" aria-label="A table read as text, and as records">
+      <rect data-k="r0" rx="6" class="box r" style="opacity:1;x:10px;y:20px;width:600px;height:40px"/>
+      <text data-k="t0" x="0" y="0" class="w" style="opacity:1;transform:translate(22px,45px);text-anchor:start;font-size:11.5px">Starter $0 Team $49 Enterprise custom 5 GB 500 GB unlimited 3 50 unlimited</text>
+      <rect data-k="r1" rx="6" class="box" style="opacity:0;x:10px;y:66px;width:600px;height:40px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(22px,91px);text-anchor:start;font-size:11.5px"></text>
+      <rect data-k="r2" rx="6" class="box" style="opacity:0;x:10px;y:112px;width:600px;height:40px"/>
+      <text data-k="t2" x="0" y="0" style="opacity:1;transform:translate(22px,137px);text-anchor:start;font-size:11.5px"></text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The plans table of the help centre, extracted two ways.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["naive text order","one record per row"],"interval":1300,"start":0,"notes":["<b>Naive extraction<\/b>: the cells come out in reading order and the columns are mixed. Which price belongs to which plan?","<b>One record per row<\/b>: each row carries its column names, so it still means something when retrieved alone."],"frames":[{"r0":{"x":10,"y":20,"w":600,"h":40,"o":1,"c":"box r"},"t0":{"tx":22,"ty":45,"t":"Starter $0 Team $49 Enterprise custom 5 GB 500 GB unlimited 3 50 unlimited","o":1,"c":"w"},"r1":{"x":10,"y":66,"w":600,"h":40,"o":0,"c":"box"},"t1":{"tx":22,"ty":91,"t":"","o":1,"c":""},"r2":{"x":10,"y":112,"w":600,"h":40,"o":0,"c":"box"},"t2":{"tx":22,"ty":137,"t":"","o":1,"c":""}},{"r0":{"x":10,"y":20,"w":600,"h":40,"o":1,"c":"box g"},"t0":{"tx":22,"ty":45,"t":"Plan: Starter. Price per month: $0. Storage: 5 GB. Members: 3.","o":1,"c":"w"},"r1":{"x":10,"y":66,"w":600,"h":40,"o":1,"c":"box g"},"t1":{"tx":22,"ty":91,"t":"Plan: Team. Price per month: $49. Storage: 500 GB. Members: 50.","o":1,"c":"w"},"r2":{"x":10,"y":112,"w":600,"h":40,"o":1,"c":"box g"},"t2":{"tx":22,"ty":137,"t":"Plan: Enterprise. Price per month: custom. Storage: unlimited.","o":1,"c":"w"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="cleaning">

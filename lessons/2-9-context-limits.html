@@ -330,6 +330,22 @@ retrieve 5 chunks (RAG)        1         4,300     500            $0.0158</pre><
   </ul>
   <p>Writing this table into the design (lesson 10.1) avoids the two classic bugs: answers cut off because no room was reserved for them, and costs that grow silently as conversations get longer.</p>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>The context window is like a hard row limit on a query result: everything the model can use must fit, and you decide what to select. Retrieval is the <code>WHERE</code> clause and the <code>TOP n</code>; trimming history is like keeping only the last 90 days.</p></div></div>
+  <p class="try-note" data-fig="budget-by-hand"><strong>Try it:</strong> grow the conversation history and watch the window fill and the cost rise.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Filling a 32,000-token window">
+      <rect x="10" y="40" width="600" height="40" rx="6" style="fill:none;stroke:var(--sep)"/>
+      <text x="10" y="110" style="font-size:11px">red: system · purple: tools · teal: 8 chunks · orange: history · green: reserved for the answer</text>
+      <rect data-k="p0" rx="0" class="box r" style="opacity:1;x:10px;y:40px;width:15.0px;height:40px"/>
+      <rect data-k="p1" rx="0" class="box p" style="opacity:1;x:25.0px;y:40px;width:22.5px;height:40px"/>
+      <rect data-k="p2" rx="0" class="box t" style="opacity:1;x:47.5px;y:40px;width:60.0px;height:40px"/>
+      <rect data-k="p3" rx="0" class="box o" style="opacity:1;x:107.5px;y:40px;width:75.0px;height:40px"/>
+      <rect data-k="p4" rx="0" class="box g" style="opacity:1;x:182.5px;y:40px;width:18.8px;height:40px"/>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The token budget of the worked example.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["0","2,000","4,000","8,000","16,000","25,800"],"interval":1300,"start":2,"notes":["History <b>0<\/b> tokens: 6,200 of 32,000 used; input cost $0.0130 per request.","History <b>2,000<\/b> tokens: 8,200 of 32,000 used; input cost $0.0180 per request.","History <b>4,000<\/b> tokens: 10,200 of 32,000 used; input cost $0.0230 per request.","History <b>8,000<\/b> tokens: 14,200 of 32,000 used; input cost $0.0330 per request.","History <b>16,000<\/b> tokens: 22,200 of 32,000 used; input cost $0.0530 per request.","History <b>25,800<\/b> tokens: 32,000 of 32,000 used; input cost $0.0775 per request."],"frames":[{"p0":{"x":10,"y":40,"w":15.0,"h":40,"o":1,"c":"box r"},"p1":{"x":25.0,"y":40,"w":22.5,"h":40,"o":1,"c":"box p"},"p2":{"x":47.5,"y":40,"w":60.0,"h":40,"o":1,"c":"box t"},"p3":{"x":107.5,"y":40,"w":0.5,"h":40,"o":0,"c":"box o"},"p4":{"x":107.5,"y":40,"w":18.8,"h":40,"o":1,"c":"box g"}},{"p0":{"x":10,"y":40,"w":15.0,"h":40,"o":1,"c":"box r"},"p1":{"x":25.0,"y":40,"w":22.5,"h":40,"o":1,"c":"box p"},"p2":{"x":47.5,"y":40,"w":60.0,"h":40,"o":1,"c":"box t"},"p3":{"x":107.5,"y":40,"w":37.5,"h":40,"o":1,"c":"box o"},"p4":{"x":145.0,"y":40,"w":18.8,"h":40,"o":1,"c":"box g"}},{"p0":{"x":10,"y":40,"w":15.0,"h":40,"o":1,"c":"box r"},"p1":{"x":25.0,"y":40,"w":22.5,"h":40,"o":1,"c":"box p"},"p2":{"x":47.5,"y":40,"w":60.0,"h":40,"o":1,"c":"box t"},"p3":{"x":107.5,"y":40,"w":75.0,"h":40,"o":1,"c":"box o"},"p4":{"x":182.5,"y":40,"w":18.8,"h":40,"o":1,"c":"box g"}},{"p0":{"x":10,"y":40,"w":15.0,"h":40,"o":1,"c":"box r"},"p1":{"x":25.0,"y":40,"w":22.5,"h":40,"o":1,"c":"box p"},"p2":{"x":47.5,"y":40,"w":60.0,"h":40,"o":1,"c":"box t"},"p3":{"x":107.5,"y":40,"w":150.0,"h":40,"o":1,"c":"box o"},"p4":{"x":257.5,"y":40,"w":18.8,"h":40,"o":1,"c":"box g"}},{"p0":{"x":10,"y":40,"w":15.0,"h":40,"o":1,"c":"box r"},"p1":{"x":25.0,"y":40,"w":22.5,"h":40,"o":1,"c":"box p"},"p2":{"x":47.5,"y":40,"w":60.0,"h":40,"o":1,"c":"box t"},"p3":{"x":107.5,"y":40,"w":300.0,"h":40,"o":1,"c":"box o"},"p4":{"x":407.5,"y":40,"w":18.8,"h":40,"o":1,"c":"box g"}},{"p0":{"x":10,"y":40,"w":15.0,"h":40,"o":1,"c":"box r"},"p1":{"x":25.0,"y":40,"w":22.5,"h":40,"o":1,"c":"box p"},"p2":{"x":47.5,"y":40,"w":60.0,"h":40,"o":1,"c":"box t"},"p3":{"x":107.5,"y":40,"w":483.8,"h":40,"o":1,"c":"box o"},"p4":{"x":591.2,"y":40,"w":18.8,"h":40,"o":1,"c":"box g"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="longer-windows">

@@ -195,6 +195,19 @@ Which role can manage billing?
     <li>With an LLM as the reranker at 1,000 tokens per second of prefill per request, 16,000 tokens would take 16 s: why dedicated cross-encoders are used for this step.</li>
   </ul>
   <p>The size of the candidate list is the main knob: enough candidates that the right chunk is usually among them (measure recall at 50 of the first stage), few enough to fit the latency budget.</p>
+  <p class="try-note" data-fig="rerank-cost"><strong>Try it:</strong> add candidates and watch latency grow.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 130" role="img" aria-label="What reranking costs">
+      <text x="0" y="60" class="v" style="font-size:12px">added latency</text>
+      <text x="150" y="110" style="font-size:11px">320 tokens per candidate at 100,000 tokens per second</text>
+      <rect data-k="b" rx="5" class="box g" style="opacity:1;x:150px;y:40px;width:105.0px;height:30px"/>
+      <text data-k="t" x="0" y="0" class="v" style="opacity:1;transform:translate(261.0px,60px);text-anchor:start;font-size:12px">0.16 s</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The latency model of the worked example.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["10","20","50","100","200"],"interval":1300,"start":2,"notes":["Reranking <b>10<\/b> candidates: 3,200 tokens through the cross-encoder, about 0.03 s.","Reranking <b>20<\/b> candidates: 6,400 tokens through the cross-encoder, about 0.06 s.","Reranking <b>50<\/b> candidates: 16,000 tokens through the cross-encoder, about 0.16 s.","Reranking <b>100<\/b> candidates: 32,000 tokens through the cross-encoder, about 0.32 s.","Reranking <b>200<\/b> candidates: 64,000 tokens through the cross-encoder, about 0.64 s."],"frames":[{"b":{"x":150,"y":40,"w":21.0,"h":30,"o":1,"c":"box g"},"t":{"tx":177.0,"ty":60,"t":"0.03 s","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":42.0,"h":30,"o":1,"c":"box g"},"t":{"tx":198.0,"ty":60,"t":"0.06 s","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":105.0,"h":30,"o":1,"c":"box g"},"t":{"tx":261.0,"ty":60,"t":"0.16 s","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":210.0,"h":30,"o":1,"c":"box o"},"t":{"tx":366.0,"ty":60,"t":"0.32 s","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":420.0,"h":30,"o":1,"c":"box o"},"t":{"tx":576.0,"ty":60,"t":"0.64 s","o":1,"c":"v"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="ndcg">
@@ -205,6 +218,23 @@ Which role can manage billing?
     <li>The ideal order (2, 1, 0): 2/1 + 1/1.585 + 0 = 2 + 0.631 = <strong>2.631</strong>.</li>
     <li>NDCG = 2.262 / 2.631 = <strong>0.86</strong>. A reranker that swaps the first two results raises it to 1.0.</li>
   </ul>
+  <p class="try-note" data-fig="ndcg"><strong>Try it:</strong> reorder the results and watch NDCG reward the best one first.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="NDCG of three orderings">
+      <rect data-k="r0" rx="6" class="box t" style="opacity:1;x:20px;y:30px;width:120px;height:40px"/>
+      <text data-k="t0" x="0" y="0" class="w" style="opacity:1;transform:translate(80px,55px);text-anchor:middle;font-size:12px">rank 1: rel 1</text>
+      <rect data-k="r1" rx="6" class="box g" style="opacity:1;x:160px;y:30px;width:120px;height:40px"/>
+      <text data-k="t1" x="0" y="0" class="w" style="opacity:1;transform:translate(220px,55px);text-anchor:middle;font-size:12px">rank 2: rel 2</text>
+      <rect data-k="r2" rx="6" class="box" style="opacity:1;x:300px;y:30px;width:120px;height:40px"/>
+      <text data-k="t2" x="0" y="0" style="opacity:1;transform:translate(360px,55px);text-anchor:middle;font-size:12px">rank 3: rel 0</text>
+      <rect data-k="n" rx="6" class="box o" style="opacity:1;x:460px;y:30px;width:129.0px;height:40px"/>
+      <text data-k="nt" x="0" y="0" class="v" style="opacity:1;transform:translate(466px,95px);text-anchor:start;font-size:12px">NDCG 0.86</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The three results of the worked example in three orders.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["as retrieved","ideal","worst"],"interval":1300,"start":0,"notes":["<b>as retrieved<\/b> (relevance (1, 2, 0)): DCG 2.262, NDCG 0.86.","<b>ideal<\/b> (relevance (2, 1, 0)): DCG 2.631, NDCG 1.00.","<b>worst<\/b> (relevance (0, 1, 2)): DCG 1.631, NDCG 0.62."],"frames":[{"r0":{"x":20,"y":30,"w":120,"h":40,"o":1,"c":"box t"},"t0":{"tx":80,"ty":55,"t":"rank 1: rel 1","o":1,"c":"w"},"r1":{"x":160,"y":30,"w":120,"h":40,"o":1,"c":"box g"},"t1":{"tx":220,"ty":55,"t":"rank 2: rel 2","o":1,"c":"w"},"r2":{"x":300,"y":30,"w":120,"h":40,"o":1,"c":"box"},"t2":{"tx":360,"ty":55,"t":"rank 3: rel 0","o":1,"c":""},"n":{"x":460,"y":30,"w":129.0,"h":40,"o":1,"c":"box o"},"nt":{"tx":466,"ty":95,"t":"NDCG 0.86","o":1,"c":"v"}},{"r0":{"x":20,"y":30,"w":120,"h":40,"o":1,"c":"box g"},"t0":{"tx":80,"ty":55,"t":"rank 1: rel 2","o":1,"c":"w"},"r1":{"x":160,"y":30,"w":120,"h":40,"o":1,"c":"box t"},"t1":{"tx":220,"ty":55,"t":"rank 2: rel 1","o":1,"c":"w"},"r2":{"x":300,"y":30,"w":120,"h":40,"o":1,"c":"box"},"t2":{"tx":360,"ty":55,"t":"rank 3: rel 0","o":1,"c":""},"n":{"x":460,"y":30,"w":150.0,"h":40,"o":1,"c":"box o"},"nt":{"tx":466,"ty":95,"t":"NDCG 1.00","o":1,"c":"v"}},{"r0":{"x":20,"y":30,"w":120,"h":40,"o":1,"c":"box"},"t0":{"tx":80,"ty":55,"t":"rank 1: rel 0","o":1,"c":""},"r1":{"x":160,"y":30,"w":120,"h":40,"o":1,"c":"box t"},"t1":{"tx":220,"ty":55,"t":"rank 2: rel 1","o":1,"c":"w"},"r2":{"x":300,"y":30,"w":120,"h":40,"o":1,"c":"box g"},"t2":{"tx":360,"ty":55,"t":"rank 3: rel 2","o":1,"c":"w"},"n":{"x":460,"y":30,"w":93.0,"h":40,"o":1,"c":"box o"},"nt":{"tx":466,"ty":95,"t":"NDCG 0.62","o":1,"c":"v"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="llm-rerank">

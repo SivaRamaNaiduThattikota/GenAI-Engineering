@@ -228,6 +228,37 @@ where the two disagree (top article of each):
     <li>tf = 10: 1.2 × 10 × 2.5 / 11.5 = 30 / 11.5 = <strong>2.61</strong>.</li>
   </ul>
   <p>Ten occurrences score only about twice as much as one: repetition is rewarded, but with diminishing returns (saturation), so a chunk cannot win by repeating a word. If the chunk is twice the average length, the denominator for tf = 1 becomes 1 + 1.5 × (0.25 + 1.5) = 3.625 and the score drops to 0.83: long chunks are penalised slightly, because they contain many words by chance.</p>
+  <p class="try-note" data-fig="bm25-by-hand"><strong>Try it:</strong> change k1: small values saturate quickly, large values let repetition count longer.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 200" role="img" aria-label="BM25 term-frequency saturation">
+      <text x="94" y="192" style="text-anchor:middle;font-size:10px">1</text>
+      <text x="230" y="192" style="text-anchor:middle;font-size:10px">5</text>
+      <text x="400" y="192" style="text-anchor:middle;font-size:10px">10</text>
+      <text x="570" y="192" style="text-anchor:middle;font-size:10px">15</text>
+      <text x="20" y="20" style="font-size:11px">score</text>
+      <text x="612" y="192" style="font-size:11px">tf</text>
+      <line x1="60" y1="170" x2="600" y2="170" class="ax"/>
+      <circle data-k="p1" class="box o" style="opacity:1;cx:94px;cy:132.5px;r:5px"/>
+      <circle data-k="p2" class="box o" style="opacity:1;cx:128px;cy:116.4px;r:5px"/>
+      <circle data-k="p3" class="box o" style="opacity:1;cx:162px;cy:107.5px;r:5px"/>
+      <circle data-k="p4" class="box o" style="opacity:1;cx:196px;cy:101.8px;r:5px"/>
+      <circle data-k="p5" class="box o" style="opacity:1;cx:230px;cy:97.9px;r:5px"/>
+      <circle data-k="p6" class="box o" style="opacity:1;cx:264px;cy:95.0px;r:5px"/>
+      <circle data-k="p7" class="box o" style="opacity:1;cx:298px;cy:92.8px;r:5px"/>
+      <circle data-k="p8" class="box o" style="opacity:1;cx:332px;cy:91.1px;r:5px"/>
+      <circle data-k="p9" class="box o" style="opacity:1;cx:366px;cy:89.6px;r:5px"/>
+      <circle data-k="p10" class="box o" style="opacity:1;cx:400px;cy:88.5px;r:5px"/>
+      <circle data-k="p11" class="box o" style="opacity:1;cx:434px;cy:87.5px;r:5px"/>
+      <circle data-k="p12" class="box o" style="opacity:1;cx:468px;cy:86.7px;r:5px"/>
+      <circle data-k="p13" class="box o" style="opacity:1;cx:502px;cy:85.9px;r:5px"/>
+      <circle data-k="p14" class="box o" style="opacity:1;cx:536px;cy:85.3px;r:5px"/>
+      <circle data-k="p15" class="box o" style="opacity:1;cx:570px;cy:84.8px;r:5px"/>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Score of one query word with idf 1.2 in an average-length chunk, for tf from 1 to 15.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["0.5","1.0","1.5","2.0","3.0"],"interval":1300,"start":2,"notes":["k1 = <b>0.5<\/b>: ten occurrences score 1.71, one occurrence 1.20.","k1 = <b>1.0<\/b>: ten occurrences score 2.18, one occurrence 1.20.","k1 = <b>1.5<\/b>: ten occurrences score 2.61, one occurrence 1.20.","k1 = <b>2.0<\/b>: ten occurrences score 3.00, one occurrence 1.20.","k1 = <b>3.0<\/b>: ten occurrences score 3.69, one occurrence 1.20."],"frames":[{"p1":{"cx":94,"cy":132.5,"r":5,"o":1,"c":"box o"},"p2":{"cx":128,"cy":125.0,"r":5,"o":1,"c":"box o"},"p3":{"cx":162,"cy":121.8,"r":5,"o":1,"c":"box o"},"p4":{"cx":196,"cy":120.0,"r":5,"o":1,"c":"box o"},"p5":{"cx":230,"cy":118.9,"r":5,"o":1,"c":"box o"},"p6":{"cx":264,"cy":118.1,"r":5,"o":1,"c":"box o"},"p7":{"cx":298,"cy":117.5,"r":5,"o":1,"c":"box o"},"p8":{"cx":332,"cy":117.1,"r":5,"o":1,"c":"box o"},"p9":{"cx":366,"cy":116.7,"r":5,"o":1,"c":"box o"},"p10":{"cx":400,"cy":116.4,"r":5,"o":1,"c":"box o"},"p11":{"cx":434,"cy":116.2,"r":5,"o":1,"c":"box o"},"p12":{"cx":468,"cy":116.0,"r":5,"o":1,"c":"box o"},"p13":{"cx":502,"cy":115.8,"r":5,"o":1,"c":"box o"},"p14":{"cx":536,"cy":115.7,"r":5,"o":1,"c":"box o"},"p15":{"cx":570,"cy":115.6,"r":5,"o":1,"c":"box o"}},{"p1":{"cx":94,"cy":132.5,"r":5,"o":1,"c":"box o"},"p2":{"cx":128,"cy":120.0,"r":5,"o":1,"c":"box o"},"p3":{"cx":162,"cy":113.8,"r":5,"o":1,"c":"box o"},"p4":{"cx":196,"cy":110.0,"r":5,"o":1,"c":"box o"},"p5":{"cx":230,"cy":107.5,"r":5,"o":1,"c":"box o"},"p6":{"cx":264,"cy":105.7,"r":5,"o":1,"c":"box o"},"p7":{"cx":298,"cy":104.4,"r":5,"o":1,"c":"box o"},"p8":{"cx":332,"cy":103.3,"r":5,"o":1,"c":"box o"},"p9":{"cx":366,"cy":102.5,"r":5,"o":1,"c":"box o"},"p10":{"cx":400,"cy":101.8,"r":5,"o":1,"c":"box o"},"p11":{"cx":434,"cy":101.2,"r":5,"o":1,"c":"box o"},"p12":{"cx":468,"cy":100.8,"r":5,"o":1,"c":"box o"},"p13":{"cx":502,"cy":100.4,"r":5,"o":1,"c":"box o"},"p14":{"cx":536,"cy":100.0,"r":5,"o":1,"c":"box o"},"p15":{"cx":570,"cy":99.7,"r":5,"o":1,"c":"box o"}},{"p1":{"cx":94,"cy":132.5,"r":5,"o":1,"c":"box o"},"p2":{"cx":128,"cy":116.4,"r":5,"o":1,"c":"box o"},"p3":{"cx":162,"cy":107.5,"r":5,"o":1,"c":"box o"},"p4":{"cx":196,"cy":101.8,"r":5,"o":1,"c":"box o"},"p5":{"cx":230,"cy":97.9,"r":5,"o":1,"c":"box o"},"p6":{"cx":264,"cy":95.0,"r":5,"o":1,"c":"box o"},"p7":{"cx":298,"cy":92.8,"r":5,"o":1,"c":"box o"},"p8":{"cx":332,"cy":91.1,"r":5,"o":1,"c":"box o"},"p9":{"cx":366,"cy":89.6,"r":5,"o":1,"c":"box o"},"p10":{"cx":400,"cy":88.5,"r":5,"o":1,"c":"box o"},"p11":{"cx":434,"cy":87.5,"r":5,"o":1,"c":"box o"},"p12":{"cx":468,"cy":86.7,"r":5,"o":1,"c":"box o"},"p13":{"cx":502,"cy":85.9,"r":5,"o":1,"c":"box o"},"p14":{"cx":536,"cy":85.3,"r":5,"o":1,"c":"box o"},"p15":{"cx":570,"cy":84.8,"r":5,"o":1,"c":"box o"}},{"p1":{"cx":94,"cy":132.5,"r":5,"o":1,"c":"box o"},"p2":{"cx":128,"cy":113.8,"r":5,"o":1,"c":"box o"},"p3":{"cx":162,"cy":102.5,"r":5,"o":1,"c":"box o"},"p4":{"cx":196,"cy":95.0,"r":5,"o":1,"c":"box o"},"p5":{"cx":230,"cy":89.6,"r":5,"o":1,"c":"box o"},"p6":{"cx":264,"cy":85.6,"r":5,"o":1,"c":"box o"},"p7":{"cx":298,"cy":82.5,"r":5,"o":1,"c":"box o"},"p8":{"cx":332,"cy":80.0,"r":5,"o":1,"c":"box o"},"p9":{"cx":366,"cy":78.0,"r":5,"o":1,"c":"box o"},"p10":{"cx":400,"cy":76.2,"r":5,"o":1,"c":"box o"},"p11":{"cx":434,"cy":74.8,"r":5,"o":1,"c":"box o"},"p12":{"cx":468,"cy":73.6,"r":5,"o":1,"c":"box o"},"p13":{"cx":502,"cy":72.5,"r":5,"o":1,"c":"box o"},"p14":{"cx":536,"cy":71.6,"r":5,"o":1,"c":"box o"},"p15":{"cx":570,"cy":70.7,"r":5,"o":1,"c":"box o"}},{"p1":{"cx":94,"cy":132.5,"r":5,"o":1,"c":"box o"},"p2":{"cx":128,"cy":110.0,"r":5,"o":1,"c":"box o"},"p3":{"cx":162,"cy":95.0,"r":5,"o":1,"c":"box o"},"p4":{"cx":196,"cy":84.3,"r":5,"o":1,"c":"box o"},"p5":{"cx":230,"cy":76.2,"r":5,"o":1,"c":"box o"},"p6":{"cx":264,"cy":70.0,"r":5,"o":1,"c":"box o"},"p7":{"cx":298,"cy":65.0,"r":5,"o":1,"c":"box o"},"p8":{"cx":332,"cy":60.9,"r":5,"o":1,"c":"box o"},"p9":{"cx":366,"cy":57.5,"r":5,"o":1,"c":"box o"},"p10":{"cx":400,"cy":54.6,"r":5,"o":1,"c":"box o"},"p11":{"cx":434,"cy":52.1,"r":5,"o":1,"c":"box o"},"p12":{"cx":468,"cy":50.0,"r":5,"o":1,"c":"box o"},"p13":{"cx":502,"cy":48.1,"r":5,"o":1,"c":"box o"},"p14":{"cx":536,"cy":46.5,"r":5,"o":1,"c":"box o"},"p15":{"cx":570,"cy":45.0,"r":5,"o":1,"c":"box o"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="rrf-by-hand">

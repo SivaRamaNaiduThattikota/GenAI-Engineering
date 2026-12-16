@@ -316,6 +316,29 @@ refunds actually issued: []</pre></div></div>
   <div class="point"><div class="point-n">3</div><div>
     <div class="point-t">A step limit</div>
     <p>Cap the number of tool rounds (for example 5). Without it, a confused model can call tools in a loop and run up cost (lesson 5.1).</p></div></div>
+  <p class="try-note" data-fig="parallel"><strong>Try it:</strong> add calls: sequential time adds up, parallel time is the slowest single call.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 220" role="img" aria-label="Tool calls in sequence and in parallel">
+      <text x="0" y="48" class="v" style="font-size:12px">in sequence</text>
+      <text x="0" y="130" class="v" style="font-size:12px">in parallel</text>
+      <rect data-k="s0" rx="4" class="box o" style="opacity:1;x:120px;y:30px;width:108.0px;height:26px"/>
+      <rect data-k="q0" rx="4" class="box t" style="opacity:1;x:120px;y:100px;width:108.0px;height:20px"/>
+      <text data-k="qt0" x="0" y="0" style="opacity:1;transform:translate(234.0px,115px);text-anchor:start;font-size:10.5px">get_invoice</text>
+      <rect data-k="s1" rx="4" class="box o" style="opacity:1;x:228.0px;y:30px;width:72.0px;height:26px"/>
+      <rect data-k="q1" rx="4" class="box t" style="opacity:1;x:120px;y:126px;width:72.0px;height:20px"/>
+      <text data-k="qt1" x="0" y="0" style="opacity:1;transform:translate(198.0px,141px);text-anchor:start;font-size:10.5px">get_plan</text>
+      <rect data-k="s2" rx="4" class="box o" style="opacity:1;x:300.0px;y:30px;width:135.0px;height:26px"/>
+      <rect data-k="q2" rx="4" class="box t" style="opacity:1;x:120px;y:152px;width:135.0px;height:20px"/>
+      <text data-k="qt2" x="0" y="0" style="opacity:1;transform:translate(261.0px,167px);text-anchor:start;font-size:10.5px">get_errors</text>
+      <rect data-k="s3" rx="4" class="box o" style="opacity:1;x:435.0px;y:30px;width:54.0px;height:26px"/>
+      <rect data-k="q3" rx="4" class="box t" style="opacity:1;x:120px;y:178px;width:54.0px;height:20px"/>
+      <text data-k="qt3" x="0" y="0" style="opacity:1;transform:translate(180.0px,193px);text-anchor:start;font-size:10.5px">get_usage</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Four independent lookups with typical times; 90 px is one second.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["1","2","3","4"],"interval":1300,"start":3,"notes":["<b>1<\/b> independent tool call: 1.2 s one after another, 1.2 s at the same time.","<b>2<\/b> independent tool calls: 2.0 s one after another, 1.2 s at the same time.","<b>3<\/b> independent tool calls: 3.5 s one after another, 1.5 s at the same time.","<b>4<\/b> independent tool calls: 4.1 s one after another, 1.5 s at the same time."],"frames":[{"s0":{"x":120,"y":30,"w":108.0,"h":26,"o":1,"c":"box o"},"q0":{"x":120,"y":100,"w":108.0,"h":20,"o":1,"c":"box t"},"qt0":{"tx":234.0,"ty":115,"t":"get_invoice","o":1,"c":""},"s1":{"x":228.0,"y":30,"w":1,"h":26,"o":0,"c":"box o"},"q1":{"x":120,"y":126,"w":1,"h":20,"o":0,"c":"box t"},"qt1":{"tx":198.0,"ty":141,"t":"","o":1,"c":""},"s2":{"x":228.0,"y":30,"w":1,"h":26,"o":0,"c":"box o"},"q2":{"x":120,"y":152,"w":1,"h":20,"o":0,"c":"box t"},"qt2":{"tx":261.0,"ty":167,"t":"","o":1,"c":""},"s3":{"x":228.0,"y":30,"w":1,"h":26,"o":0,"c":"box o"},"q3":{"x":120,"y":178,"w":1,"h":20,"o":0,"c":"box t"},"qt3":{"tx":180.0,"ty":193,"t":"","o":1,"c":""}},{"s0":{"x":120,"y":30,"w":108.0,"h":26,"o":1,"c":"box o"},"q0":{"x":120,"y":100,"w":108.0,"h":20,"o":1,"c":"box t"},"qt0":{"tx":234.0,"ty":115,"t":"get_invoice","o":1,"c":""},"s1":{"x":228.0,"y":30,"w":72.0,"h":26,"o":1,"c":"box o"},"q1":{"x":120,"y":126,"w":72.0,"h":20,"o":1,"c":"box t"},"qt1":{"tx":198.0,"ty":141,"t":"get_plan","o":1,"c":""},"s2":{"x":300.0,"y":30,"w":1,"h":26,"o":0,"c":"box o"},"q2":{"x":120,"y":152,"w":1,"h":20,"o":0,"c":"box t"},"qt2":{"tx":261.0,"ty":167,"t":"","o":1,"c":""},"s3":{"x":300.0,"y":30,"w":1,"h":26,"o":0,"c":"box o"},"q3":{"x":120,"y":178,"w":1,"h":20,"o":0,"c":"box t"},"qt3":{"tx":180.0,"ty":193,"t":"","o":1,"c":""}},{"s0":{"x":120,"y":30,"w":108.0,"h":26,"o":1,"c":"box o"},"q0":{"x":120,"y":100,"w":108.0,"h":20,"o":1,"c":"box t"},"qt0":{"tx":234.0,"ty":115,"t":"get_invoice","o":1,"c":""},"s1":{"x":228.0,"y":30,"w":72.0,"h":26,"o":1,"c":"box o"},"q1":{"x":120,"y":126,"w":72.0,"h":20,"o":1,"c":"box t"},"qt1":{"tx":198.0,"ty":141,"t":"get_plan","o":1,"c":""},"s2":{"x":300.0,"y":30,"w":135.0,"h":26,"o":1,"c":"box o"},"q2":{"x":120,"y":152,"w":135.0,"h":20,"o":1,"c":"box t"},"qt2":{"tx":261.0,"ty":167,"t":"get_errors","o":1,"c":""},"s3":{"x":435.0,"y":30,"w":1,"h":26,"o":0,"c":"box o"},"q3":{"x":120,"y":178,"w":1,"h":20,"o":0,"c":"box t"},"qt3":{"tx":180.0,"ty":193,"t":"","o":1,"c":""}},{"s0":{"x":120,"y":30,"w":108.0,"h":26,"o":1,"c":"box o"},"q0":{"x":120,"y":100,"w":108.0,"h":20,"o":1,"c":"box t"},"qt0":{"tx":234.0,"ty":115,"t":"get_invoice","o":1,"c":""},"s1":{"x":228.0,"y":30,"w":72.0,"h":26,"o":1,"c":"box o"},"q1":{"x":120,"y":126,"w":72.0,"h":20,"o":1,"c":"box t"},"qt1":{"tx":198.0,"ty":141,"t":"get_plan","o":1,"c":""},"s2":{"x":300.0,"y":30,"w":135.0,"h":26,"o":1,"c":"box o"},"q2":{"x":120,"y":152,"w":135.0,"h":20,"o":1,"c":"box t"},"qt2":{"tx":261.0,"ty":167,"t":"get_errors","o":1,"c":""},"s3":{"x":435.0,"y":30,"w":54.0,"h":26,"o":1,"c":"box o"},"q3":{"x":120,"y":178,"w":54.0,"h":20,"o":1,"c":"box t"},"qt3":{"tx":180.0,"ty":193,"t":"get_usage","o":1,"c":""}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="interview">

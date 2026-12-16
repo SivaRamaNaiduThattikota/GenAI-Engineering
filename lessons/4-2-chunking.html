@@ -415,6 +415,22 @@ headings                   28 chunks  median   39 tok  ends mid-sentence   0%  a
     <li>With 200-token chunks and the same overlap: 12,000 ÷ 150 = 80 chunks, 16,000 stored tokens, and top 5 sends only 1,000 tokens, but each chunk carries less context.</li>
   </ul>
   <p>Smaller chunks match more precisely and cost less per question; larger chunks carry more context per hit. Section 3 measures the trade-off instead of guessing it.</p>
+  <p class="try-note" data-fig="size-by-hand"><strong>Try it:</strong> change the chunk size: small chunks mean many chunks and short prompts, large chunks the reverse.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Chunk size against count and prompt size">
+      <text x="160" y="130" style="font-size:11px">a 12,000-token manual</text>
+      <text data-k="l0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,34px);text-anchor:start;font-size:12px">chunks</text>
+      <rect data-k="b0" rx="5" class="box o" style="opacity:1;x:160px;y:16px;width:58.3px;height:26px"/>
+      <text data-k="t0" x="0" y="0" style="opacity:1;transform:translate(224.3px,34px);text-anchor:start;font-size:12px">35</text>
+      <text data-k="l1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,78px);text-anchor:start;font-size:12px">tokens per question</text>
+      <rect data-k="b1" rx="5" class="box t" style="opacity:1;x:160px;y:60px;width:100.0px;height:26px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(266.0px,78px);text-anchor:start;font-size:12px">2,000</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The arithmetic of the worked example for five chunk sizes.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["100","200","400","800","1600"],"interval":1300,"start":2,"notes":["<b>100<\/b>-token chunks with 50 overlap: 240 chunks, 24,000 stored tokens, top 5 sends 500 tokens per question.","<b>200<\/b>-token chunks with 50 overlap: 80 chunks, 16,000 stored tokens, top 5 sends 1,000 tokens per question.","<b>400<\/b>-token chunks with 50 overlap: 35 chunks, 14,000 stored tokens, top 5 sends 2,000 tokens per question.","<b>800<\/b>-token chunks with 50 overlap: 16 chunks, 12,800 stored tokens, top 5 sends 4,000 tokens per question.","<b>1600<\/b>-token chunks with 50 overlap: 8 chunks, 12,800 stored tokens, top 5 sends 8,000 tokens per question."],"frames":[{"l0":{"tx":0,"ty":34,"t":"chunks","o":1,"c":"v"},"b0":{"x":160,"y":16,"w":400.0,"h":26,"o":1,"c":"box o"},"t0":{"tx":566.0,"ty":34,"t":"240","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"tokens per question","o":1,"c":"v"},"b1":{"x":160,"y":60,"w":25.0,"h":26,"o":1,"c":"box t"},"t1":{"tx":191.0,"ty":78,"t":"500","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"chunks","o":1,"c":"v"},"b0":{"x":160,"y":16,"w":133.3,"h":26,"o":1,"c":"box o"},"t0":{"tx":299.3,"ty":34,"t":"80","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"tokens per question","o":1,"c":"v"},"b1":{"x":160,"y":60,"w":50.0,"h":26,"o":1,"c":"box t"},"t1":{"tx":216.0,"ty":78,"t":"1,000","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"chunks","o":1,"c":"v"},"b0":{"x":160,"y":16,"w":58.3,"h":26,"o":1,"c":"box o"},"t0":{"tx":224.3,"ty":34,"t":"35","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"tokens per question","o":1,"c":"v"},"b1":{"x":160,"y":60,"w":100.0,"h":26,"o":1,"c":"box t"},"t1":{"tx":266.0,"ty":78,"t":"2,000","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"chunks","o":1,"c":"v"},"b0":{"x":160,"y":16,"w":26.7,"h":26,"o":1,"c":"box o"},"t0":{"tx":192.7,"ty":34,"t":"16","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"tokens per question","o":1,"c":"v"},"b1":{"x":160,"y":60,"w":200.0,"h":26,"o":1,"c":"box t"},"t1":{"tx":366.0,"ty":78,"t":"4,000","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"chunks","o":1,"c":"v"},"b0":{"x":160,"y":16,"w":13.3,"h":26,"o":1,"c":"box o"},"t0":{"tx":179.3,"ty":34,"t":"8","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"tokens per question","o":1,"c":"v"},"b1":{"x":160,"y":60,"w":400.0,"h":26,"o":1,"c":"box t"},"t1":{"tx":566.0,"ty":78,"t":"8,000","o":1,"c":""}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="quality-filters">

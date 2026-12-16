@@ -188,6 +188,31 @@ after deleting 'export': ['plans#1', 'backups#2', 'regions#1']
     <li><strong>Worse, if the filter is skipped by a bug</strong> or applied in the prompt ("do not use staff documents"), the staff-only text reaches the model and can appear in the answer.</li>
     <li><strong>Filter before ranking:</strong> the search runs over the 90 allowed chunks; the sales document comes first, and restricted text never leaves the index.</li>
   </ul>
+  <p class="try-note" data-fig="pre-post"><strong>Try it:</strong> switch the filter position and compare what reaches the user.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 170" role="img" aria-label="Filtering after ranking against before">
+      <text x="10" y="20" style="font-size:11px">ranked candidates for "What discount can I offer?" (bright = top 3)</text>
+      <rect data-k="c0" rx="6" class="box r" style="opacity:1;x:10px;y:30px;width:78px;height:40px"/>
+      <text data-k="t0" x="0" y="0" class="w" style="opacity:1;transform:translate(49px,55px);text-anchor:middle;font-size:12px">staff</text>
+      <rect data-k="c1" rx="6" class="box r" style="opacity:1;x:96px;y:30px;width:78px;height:40px"/>
+      <text data-k="t1" x="0" y="0" class="w" style="opacity:1;transform:translate(135px,55px);text-anchor:middle;font-size:12px">staff</text>
+      <rect data-k="c2" rx="6" class="box r" style="opacity:1;x:182px;y:30px;width:78px;height:40px"/>
+      <text data-k="t2" x="0" y="0" class="w" style="opacity:1;transform:translate(221px,55px);text-anchor:middle;font-size:12px">staff</text>
+      <rect data-k="c3" rx="6" class="box g" style="opacity:0.3;x:268px;y:30px;width:78px;height:40px"/>
+      <text data-k="t3" x="0" y="0" class="w" style="opacity:1;transform:translate(307px,55px);text-anchor:middle;font-size:12px">sales</text>
+      <rect data-k="c4" rx="6" class="box g" style="opacity:0.3;x:354px;y:30px;width:78px;height:40px"/>
+      <text data-k="t4" x="0" y="0" class="w" style="opacity:1;transform:translate(393px,55px);text-anchor:middle;font-size:12px">public</text>
+      <rect data-k="c5" rx="6" class="box r" style="opacity:0.3;x:440px;y:30px;width:78px;height:40px"/>
+      <text data-k="t5" x="0" y="0" class="w" style="opacity:1;transform:translate(479px,55px);text-anchor:middle;font-size:12px">staff</text>
+      <rect data-k="c6" rx="6" class="box g" style="opacity:0.3;x:526px;y:30px;width:78px;height:40px"/>
+      <text data-k="t6" x="0" y="0" class="w" style="opacity:1;transform:translate(565px,55px);text-anchor:middle;font-size:12px">sales</text>
+      <text data-k="res" x="0" y="0" class="v" style="opacity:1;transform:translate(10px,110px);text-anchor:start;font-size:13px">chunks the user gets: 0</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The sales user of the worked example.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["filter after top 3","filter before ranking"],"interval":1300,"start":0,"notes":["<b>After<\/b>: the top 3 are all staff-only; removing them leaves the sales user with nothing.","<b>Before<\/b>: search runs only over allowed chunks; the sales document comes first."],"frames":[{"c0":{"x":10,"y":30,"w":78,"h":40,"o":1,"c":"box r"},"t0":{"tx":49,"ty":55,"t":"staff","o":1,"c":"w"},"c1":{"x":96,"y":30,"w":78,"h":40,"o":1,"c":"box r"},"t1":{"tx":135,"ty":55,"t":"staff","o":1,"c":"w"},"c2":{"x":182,"y":30,"w":78,"h":40,"o":1,"c":"box r"},"t2":{"tx":221,"ty":55,"t":"staff","o":1,"c":"w"},"c3":{"x":268,"y":30,"w":78,"h":40,"o":0.3,"c":"box g"},"t3":{"tx":307,"ty":55,"t":"sales","o":1,"c":"w"},"c4":{"x":354,"y":30,"w":78,"h":40,"o":0.3,"c":"box g"},"t4":{"tx":393,"ty":55,"t":"public","o":1,"c":"w"},"c5":{"x":440,"y":30,"w":78,"h":40,"o":0.3,"c":"box r"},"t5":{"tx":479,"ty":55,"t":"staff","o":1,"c":"w"},"c6":{"x":526,"y":30,"w":78,"h":40,"o":0.3,"c":"box g"},"t6":{"tx":565,"ty":55,"t":"sales","o":1,"c":"w"},"res":{"tx":10,"ty":110,"t":"chunks the user gets: 0","o":1,"c":"v"}},{"c0":{"x":10,"y":30,"w":78,"h":40,"o":1,"c":"box g"},"t0":{"tx":49,"ty":55,"t":"sales","o":1,"c":"w"},"c1":{"x":96,"y":30,"w":78,"h":40,"o":1,"c":"box g"},"t1":{"tx":135,"ty":55,"t":"public","o":1,"c":"w"},"c2":{"x":182,"y":30,"w":78,"h":40,"o":1,"c":"box g"},"t2":{"tx":221,"ty":55,"t":"sales","o":1,"c":"w"},"c3":{"x":268,"y":30,"w":78,"h":40,"o":0,"c":"box g"},"t3":{"tx":307,"ty":55,"t":"","o":1,"c":"w"},"c4":{"x":354,"y":30,"w":78,"h":40,"o":0,"c":"box g"},"t4":{"tx":393,"ty":55,"t":"","o":1,"c":"w"},"c5":{"x":440,"y":30,"w":78,"h":40,"o":0,"c":"box g"},"t5":{"tx":479,"ty":55,"t":"","o":1,"c":"w"},"c6":{"x":526,"y":30,"w":78,"h":40,"o":0,"c":"box g"},"t6":{"tx":565,"ty":55,"t":"","o":1,"c":"w"},"res":{"tx":10,"ty":110,"t":"chunks the user gets: 3","o":1,"c":"v"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="sync">

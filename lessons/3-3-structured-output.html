@@ -331,6 +331,30 @@ accepted on attempt 2: category='billing' priority=5 summary='Charged twice' nee
     <li><code>summary</code>: a string of 13 characters: passes.</li>
   </ul>
   <p>One error in lax mode, two in strict mode, each with a precise message, which is exactly what the repair step of section 4 sends back to the model. With the provider's strict structured-output mode, the decoder could not have produced these values in the first place (lesson 2.8).</p>
+  <p class="try-note" data-fig="schema-by-hand"><strong>Try it:</strong> switch between lax and strict mode: the same reply has one or two errors.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 170" role="img" aria-label="Validating one reply">
+      <text data-k="n0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,36px);text-anchor:start;font-size:12px">category</text>
+      <rect data-k="v0" rx="6" class="box" style="opacity:1;x:110px;y:16px;width:220px;height:30px"/>
+      <text data-k="vt0" x="0" y="0" style="opacity:1;transform:translate(122px,36px);text-anchor:start;font-size:12px">"Billing"</text>
+      <rect data-k="r0" rx="6" class="box r" style="opacity:1;x:350px;y:16px;width:250px;height:30px"/>
+      <text data-k="rt0" x="0" y="0" class="w" style="opacity:1;transform:translate(362px,36px);text-anchor:start;font-size:12px">not one of billing, bug, other</text>
+      <text data-k="n1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,82px);text-anchor:start;font-size:12px">urgent</text>
+      <rect data-k="v1" rx="6" class="box" style="opacity:1;x:110px;y:62px;width:220px;height:30px"/>
+      <text data-k="vt1" x="0" y="0" style="opacity:1;transform:translate(122px,82px);text-anchor:start;font-size:12px">"yes"</text>
+      <rect data-k="r1" rx="6" class="box g" style="opacity:1;x:350px;y:62px;width:250px;height:30px"/>
+      <text data-k="rt1" x="0" y="0" class="w" style="opacity:1;transform:translate(362px,82px);text-anchor:start;font-size:12px">passes</text>
+      <text data-k="n2" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,128px);text-anchor:start;font-size:12px">summary</text>
+      <rect data-k="v2" rx="6" class="box" style="opacity:1;x:110px;y:108px;width:220px;height:30px"/>
+      <text data-k="vt2" x="0" y="0" style="opacity:1;transform:translate(122px,128px);text-anchor:start;font-size:12px">"Charged twice"</text>
+      <rect data-k="r2" rx="6" class="box g" style="opacity:1;x:350px;y:108px;width:250px;height:30px"/>
+      <text data-k="rt2" x="0" y="0" class="w" style="opacity:1;transform:translate(362px,128px);text-anchor:start;font-size:12px">passes</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The reply from the worked example checked against the Ticket schema.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["lax mode (default)","strict mode"],"interval":1300,"start":0,"notes":["<b>Lax mode<\/b>: 1 error sent back for repair.","<b>Strict mode<\/b>: 2 errors sent back for repair."],"frames":[{"n0":{"tx":0,"ty":36,"t":"category","o":1,"c":"v"},"v0":{"x":110,"y":16,"w":220,"h":30,"o":1,"c":"box"},"vt0":{"tx":122,"ty":36,"t":"\"Billing\"","o":1,"c":""},"r0":{"x":350,"y":16,"w":250,"h":30,"o":1,"c":"box r"},"rt0":{"tx":362,"ty":36,"t":"not one of billing, bug, other","o":1,"c":"w"},"n1":{"tx":0,"ty":82,"t":"urgent","o":1,"c":"v"},"v1":{"x":110,"y":62,"w":220,"h":30,"o":1,"c":"box"},"vt1":{"tx":122,"ty":82,"t":"\"yes\"","o":1,"c":""},"r1":{"x":350,"y":62,"w":250,"h":30,"o":1,"c":"box g"},"rt1":{"tx":362,"ty":82,"t":"passes","o":1,"c":"w"},"n2":{"tx":0,"ty":128,"t":"summary","o":1,"c":"v"},"v2":{"x":110,"y":108,"w":220,"h":30,"o":1,"c":"box"},"vt2":{"tx":122,"ty":128,"t":"\"Charged twice\"","o":1,"c":""},"r2":{"x":350,"y":108,"w":250,"h":30,"o":1,"c":"box g"},"rt2":{"tx":362,"ty":128,"t":"passes","o":1,"c":"w"}},{"n0":{"tx":0,"ty":36,"t":"category","o":1,"c":"v"},"v0":{"x":110,"y":16,"w":220,"h":30,"o":1,"c":"box"},"vt0":{"tx":122,"ty":36,"t":"\"Billing\"","o":1,"c":""},"r0":{"x":350,"y":16,"w":250,"h":30,"o":1,"c":"box r"},"rt0":{"tx":362,"ty":36,"t":"not one of billing, bug, other","o":1,"c":"w"},"n1":{"tx":0,"ty":82,"t":"urgent","o":1,"c":"v"},"v1":{"x":110,"y":62,"w":220,"h":30,"o":1,"c":"box"},"vt1":{"tx":122,"ty":82,"t":"\"yes\"","o":1,"c":""},"r1":{"x":350,"y":62,"w":250,"h":30,"o":1,"c":"box r"},"rt1":{"tx":362,"ty":82,"t":"not a boolean","o":1,"c":"w"},"n2":{"tx":0,"ty":128,"t":"summary","o":1,"c":"v"},"v2":{"x":110,"y":108,"w":220,"h":30,"o":1,"c":"box"},"vt2":{"tx":122,"ty":128,"t":"\"Charged twice\"","o":1,"c":""},"r2":{"x":350,"y":108,"w":250,"h":30,"o":1,"c":"box g"},"rt2":{"tx":362,"ty":128,"t":"passes","o":1,"c":"w"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="schema-design">

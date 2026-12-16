@@ -606,6 +606,20 @@ simulated, a=0.7 k=4: 2.77 tokens per pass</pre></div></div>
     <li>Decode: 300 ÷ 40 = 7.5 s.</li>
     <li>Total about 8.5 s; with streaming, the user sees text after 1 s. Halving the answer length saves 3.75 s; halving the prompt saves only 0.5 s.</li>
   </ul>
+  <p class="try-note" data-fig="candidates"><strong>Try it:</strong> change the answer length: decode time grows, prefill stays the same.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 130" role="img" aria-label="Prefill against decode time">
+      <text x="0" y="52" class="v" style="font-size:11px">2,000-token prompt</text>
+      <text x="120" y="100" style="font-size:11px">teal: prefill (0.5 ms per prompt token) · orange: decode (40 tokens per second)</text>
+      <rect data-k="p" rx="5" class="box t" style="opacity:1;x:120px;y:30px;width:25.0px;height:34px"/>
+      <rect data-k="d" rx="5" class="box o" style="opacity:1;x:145.0px;y:30px;width:187.5px;height:34px"/>
+      <text data-k="tt" x="0" y="0" style="opacity:1;transform:translate(338.5px,52px);text-anchor:start;font-size:12px">8.5 s</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The timing model of the worked example.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["50","100","200","300","500","800"],"interval":1300,"start":3,"notes":["A <b>50<\/b>-token answer: prefill 1.0 s, decoding 1.2 s, total 2.2 s.","A <b>100<\/b>-token answer: prefill 1.0 s, decoding 2.5 s, total 3.5 s.","A <b>200<\/b>-token answer: prefill 1.0 s, decoding 5.0 s, total 6.0 s.","A <b>300<\/b>-token answer: prefill 1.0 s, decoding 7.5 s, total 8.5 s.","A <b>500<\/b>-token answer: prefill 1.0 s, decoding 12.5 s, total 13.5 s.","A <b>800<\/b>-token answer: prefill 1.0 s, decoding 20.0 s, total 21.0 s."],"frames":[{"p":{"x":120,"y":30,"w":25.0,"h":34,"o":1,"c":"box t"},"d":{"x":145.0,"y":30,"w":31.2,"h":34,"o":1,"c":"box o"},"tt":{"tx":182.2,"ty":52,"t":"2.2 s","o":1,"c":""}},{"p":{"x":120,"y":30,"w":25.0,"h":34,"o":1,"c":"box t"},"d":{"x":145.0,"y":30,"w":62.5,"h":34,"o":1,"c":"box o"},"tt":{"tx":213.5,"ty":52,"t":"3.5 s","o":1,"c":""}},{"p":{"x":120,"y":30,"w":25.0,"h":34,"o":1,"c":"box t"},"d":{"x":145.0,"y":30,"w":125.0,"h":34,"o":1,"c":"box o"},"tt":{"tx":276.0,"ty":52,"t":"6.0 s","o":1,"c":""}},{"p":{"x":120,"y":30,"w":25.0,"h":34,"o":1,"c":"box t"},"d":{"x":145.0,"y":30,"w":187.5,"h":34,"o":1,"c":"box o"},"tt":{"tx":338.5,"ty":52,"t":"8.5 s","o":1,"c":""}},{"p":{"x":120,"y":30,"w":25.0,"h":34,"o":1,"c":"box t"},"d":{"x":145.0,"y":30,"w":312.5,"h":34,"o":1,"c":"box o"},"tt":{"tx":463.5,"ty":52,"t":"13.5 s","o":1,"c":""}},{"p":{"x":120,"y":30,"w":25.0,"h":34,"o":1,"c":"box t"},"d":{"x":145.0,"y":30,"w":500.0,"h":34,"o":1,"c":"box o"},"tt":{"tx":651.0,"ty":52,"t":"21.0 s","o":1,"c":""}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="interview">

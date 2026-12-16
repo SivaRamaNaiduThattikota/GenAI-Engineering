@@ -380,6 +380,28 @@ bytes_per_param = {<span class="tk-s">"fp32"</span>: <span class="tk-n">4</span>
     <div class="point-t">Summarise patient letters inside a hospital network</div>
     <p>Data may not leave the network: an open-weight model run on the hospital's own hardware (Stage 8), chosen by its licence and by an evaluation on de-identified letters.</p></div></div>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Like choosing between Import mode, DirectQuery and a dataflow: no option is best in general; volume, freshness, data rules and cost decide. Write the deciding facts down, then the choice follows.</p></div></div>
+  <p class="try-note" data-fig="choose-example"><strong>Try it:</strong> switch between the tasks and see which factor dominates each decision.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 200" role="img" aria-label="What decides the model">
+      <text data-k="fl0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,34.0px);text-anchor:start;font-size:12px">volume</text>
+      <rect data-k="fb0" rx="5" class="box o" style="opacity:1;x:150px;y:16px;width:324.0px;height:26px"/>
+      <text data-k="ft0" x="0" y="0" style="opacity:1;transform:translate(480.0px,34.0px);text-anchor:start;font-size:12px">9</text>
+      <text data-k="fl1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,78.0px);text-anchor:start;font-size:12px">difficulty</text>
+      <rect data-k="fb1" rx="5" class="box t" style="opacity:1;x:150px;y:60px;width:108.0px;height:26px"/>
+      <text data-k="ft1" x="0" y="0" style="opacity:1;transform:translate(264.0px,78.0px);text-anchor:start;font-size:12px">3</text>
+      <text data-k="fl2" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,122.0px);text-anchor:start;font-size:12px">data sensitivity</text>
+      <rect data-k="fb2" rx="5" class="box t" style="opacity:1;x:150px;y:104px;width:144.0px;height:26px"/>
+      <text data-k="ft2" x="0" y="0" style="opacity:1;transform:translate(300.0px,122.0px);text-anchor:start;font-size:12px">4</text>
+      <text data-k="fl3" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,166.0px);text-anchor:start;font-size:12px">cost pressure</text>
+      <rect data-k="fb3" rx="5" class="box o" style="opacity:1;x:150px;y:148px;width:324.0px;height:26px"/>
+      <text data-k="ft3" x="0" y="0" style="opacity:1;transform:translate(480.0px,166.0px);text-anchor:start;font-size:12px">9</text>
+      <text data-k="c" x="0" y="0" class="v" style="opacity:1;transform:translate(150px,192px);text-anchor:start;font-size:12px">choice: small hosted model + good prompt</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Scores from 1 to 10 for the three tasks of the worked example; orange marks the deciding factors.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["tickets","contracts","patient letters"],"interval":1300,"start":0,"notes":["<b>Classify 200,000 tickets a month<\/b>: the deciding factors point to a <b>small hosted model + good prompt<\/b>.","<b>Contract questions for lawyers<\/b>: the deciding factors point to a <b>frontier model with retrieval<\/b>.","<b>Summarise patient letters in-house<\/b>: the deciding factors point to a <b>open-weight model on own hardware<\/b>."],"frames":[{"fl0":{"tx":0,"ty":34.0,"t":"volume","o":1,"c":"v"},"fb0":{"x":150,"y":16,"w":324.0,"h":26,"o":1,"c":"box o"},"ft0":{"tx":480.0,"ty":34.0,"t":"9","o":1,"c":""},"fl1":{"tx":0,"ty":78.0,"t":"difficulty","o":1,"c":"v"},"fb1":{"x":150,"y":60,"w":108.0,"h":26,"o":1,"c":"box t"},"ft1":{"tx":264.0,"ty":78.0,"t":"3","o":1,"c":""},"fl2":{"tx":0,"ty":122.0,"t":"data sensitivity","o":1,"c":"v"},"fb2":{"x":150,"y":104,"w":144.0,"h":26,"o":1,"c":"box t"},"ft2":{"tx":300.0,"ty":122.0,"t":"4","o":1,"c":""},"fl3":{"tx":0,"ty":166.0,"t":"cost pressure","o":1,"c":"v"},"fb3":{"x":150,"y":148,"w":324.0,"h":26,"o":1,"c":"box o"},"ft3":{"tx":480.0,"ty":166.0,"t":"9","o":1,"c":""},"c":{"tx":150,"ty":192,"t":"choice: small hosted model + good prompt","o":1,"c":"v"}},{"fl0":{"tx":0,"ty":34.0,"t":"volume","o":1,"c":"v"},"fb0":{"x":150,"y":16,"w":72.0,"h":26,"o":1,"c":"box t"},"ft0":{"tx":228.0,"ty":34.0,"t":"2","o":1,"c":""},"fl1":{"tx":0,"ty":78.0,"t":"difficulty","o":1,"c":"v"},"fb1":{"x":150,"y":60,"w":324.0,"h":26,"o":1,"c":"box o"},"ft1":{"tx":480.0,"ty":78.0,"t":"9","o":1,"c":""},"fl2":{"tx":0,"ty":122.0,"t":"data sensitivity","o":1,"c":"v"},"fb2":{"x":150,"y":104,"w":216.0,"h":26,"o":1,"c":"box t"},"ft2":{"tx":372.0,"ty":122.0,"t":"6","o":1,"c":""},"fl3":{"tx":0,"ty":166.0,"t":"cost pressure","o":1,"c":"v"},"fb3":{"x":150,"y":148,"w":72.0,"h":26,"o":1,"c":"box t"},"ft3":{"tx":228.0,"ty":166.0,"t":"2","o":1,"c":""},"c":{"tx":150,"ty":192,"t":"choice: frontier model with retrieval","o":1,"c":"v"}},{"fl0":{"tx":0,"ty":34.0,"t":"volume","o":1,"c":"v"},"fb0":{"x":150,"y":16,"w":180.0,"h":26,"o":1,"c":"box t"},"ft0":{"tx":336.0,"ty":34.0,"t":"5","o":1,"c":""},"fl1":{"tx":0,"ty":78.0,"t":"difficulty","o":1,"c":"v"},"fb1":{"x":150,"y":60,"w":180.0,"h":26,"o":1,"c":"box t"},"ft1":{"tx":336.0,"ty":78.0,"t":"5","o":1,"c":""},"fl2":{"tx":0,"ty":122.0,"t":"data sensitivity","o":1,"c":"v"},"fb2":{"x":150,"y":104,"w":360.0,"h":26,"o":1,"c":"box o"},"ft2":{"tx":516.0,"ty":122.0,"t":"10","o":1,"c":""},"fl3":{"tx":0,"ty":166.0,"t":"cost pressure","o":1,"c":"v"},"fb3":{"x":150,"y":148,"w":180.0,"h":26,"o":1,"c":"box t"},"ft3":{"tx":336.0,"ty":166.0,"t":"5","o":1,"c":""},"c":{"tx":150,"ty":192,"t":"choice: open-weight model on own hardware","o":1,"c":"v"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="interview">

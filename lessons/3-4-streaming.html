@@ -263,6 +263,25 @@ a full 40-token answer would have taken about 1.29 s</pre></div></div>
     <li>After piece 3: <code>[DONE]</code>, stop.</li>
   </ol>
   <p>Network pieces and events do not line up; that is the single most common streaming bug. SDKs handle it for you, but anyone writing a proxy or a browser client meets it.</p>
+  <p class="try-note" data-fig="sse-by-hand"><strong>Try it:</strong> step through the pieces and see why the reader waits after the first one.</p>
+  <figure class="fig viz" data-mode="steps">
+    <div class="sv"><svg viewBox="0 0 640 170" role="img" aria-label="A stream decoded by hand">
+      <rect data-k="p0" rx="6" class="box" style="opacity:0.3;x:10px;y:20px;width:200px;height:30px"/>
+      <text data-k="pt0" x="0" y="0" style="opacity:1;transform:translate(18px,40px);text-anchor:start;font-size:10px">data: {"delta": "Hel</text>
+      <rect data-k="p1" rx="6" class="box" style="opacity:0.3;x:220px;y:20px;width:200px;height:30px"/>
+      <text data-k="pt1" x="0" y="0" style="opacity:1;transform:translate(228px,40px);text-anchor:start;font-size:10px">lo"}\n\ndata: {"delta": " wo</text>
+      <rect data-k="p2" rx="6" class="box" style="opacity:0.3;x:430px;y:20px;width:200px;height:30px"/>
+      <text data-k="pt2" x="0" y="0" style="opacity:1;transform:translate(438px,40px);text-anchor:start;font-size:10px">data: [DONE]\n\n</text>
+      <text data-k="bl" x="0" y="0" class="v" style="opacity:1;transform:translate(10px,82px);text-anchor:start;font-size:12px">buffer:</text>
+      <text data-k="b" x="0" y="0" style="opacity:1;transform:translate(80px,82px);text-anchor:start;font-size:12px">(empty)</text>
+      <text data-k="sl" x="0" y="0" class="v" style="opacity:1;transform:translate(10px,122px);text-anchor:start;font-size:12px">shown:</text>
+      <text data-k="s" x="0" y="0" style="opacity:1;transform:translate(80px,122px);text-anchor:start;font-size:12px">(nothing)</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The three network pieces of the worked example; an event is complete only after a blank line.</figcaption>
+    <script type="application/json">{"mode":"steps","name":"","labels":null,"interval":1700,"start":0,"notes":["Before any bytes arrive.","After piece 1: <b>no complete event: wait<\/b>.","After piece 2: <b>two complete events parsed<\/b>.","After piece 3: <b>[DONE]: stop<\/b>."],"frames":[{"p0":{"x":10,"y":20,"w":200,"h":30,"o":0.3,"c":"box"},"pt0":{"tx":18,"ty":40,"t":"data: {\"delta\": \"Hel","o":1,"c":""},"p1":{"x":220,"y":20,"w":200,"h":30,"o":0.3,"c":"box"},"pt1":{"tx":228,"ty":40,"t":"lo\"}\\n\\ndata: {\"delta\": \" wo","o":1,"c":""},"p2":{"x":430,"y":20,"w":200,"h":30,"o":0.3,"c":"box"},"pt2":{"tx":438,"ty":40,"t":"data: [DONE]\\n\\n","o":1,"c":""},"bl":{"tx":10,"ty":82,"t":"buffer:","o":1,"c":"v"},"b":{"tx":80,"ty":82,"t":"(empty)","o":1,"c":""},"sl":{"tx":10,"ty":122,"t":"shown:","o":1,"c":"v"},"s":{"tx":80,"ty":122,"t":"(nothing)","o":1,"c":""}},{"p0":{"x":10,"y":20,"w":200,"h":30,"o":1,"c":"box o"},"pt0":{"tx":18,"ty":40,"t":"data: {\"delta\": \"Hel","o":1,"c":"w"},"p1":{"x":220,"y":20,"w":200,"h":30,"o":0.3,"c":"box"},"pt1":{"tx":228,"ty":40,"t":"lo\"}\\n\\ndata: {\"delta\": \" wo","o":1,"c":""},"p2":{"x":430,"y":20,"w":200,"h":30,"o":0.3,"c":"box"},"pt2":{"tx":438,"ty":40,"t":"data: [DONE]\\n\\n","o":1,"c":""},"bl":{"tx":10,"ty":82,"t":"buffer:","o":1,"c":"v"},"b":{"tx":80,"ty":82,"t":"data: {\"delta\": \"Hel","o":1,"c":""},"sl":{"tx":10,"ty":122,"t":"shown:","o":1,"c":"v"},"s":{"tx":80,"ty":122,"t":"(nothing)","o":1,"c":""}},{"p0":{"x":10,"y":20,"w":200,"h":30,"o":1,"c":"box o"},"pt0":{"tx":18,"ty":40,"t":"data: {\"delta\": \"Hel","o":1,"c":"w"},"p1":{"x":220,"y":20,"w":200,"h":30,"o":1,"c":"box o"},"pt1":{"tx":228,"ty":40,"t":"lo\"}\\n\\ndata: {\"delta\": \" wo","o":1,"c":"w"},"p2":{"x":430,"y":20,"w":200,"h":30,"o":0.3,"c":"box"},"pt2":{"tx":438,"ty":40,"t":"data: [DONE]\\n\\n","o":1,"c":""},"bl":{"tx":10,"ty":82,"t":"buffer:","o":1,"c":"v"},"b":{"tx":80,"ty":82,"t":"(empty)","o":1,"c":""},"sl":{"tx":10,"ty":122,"t":"shown:","o":1,"c":"v"},"s":{"tx":80,"ty":122,"t":"Hello, then \" world\"","o":1,"c":""}},{"p0":{"x":10,"y":20,"w":200,"h":30,"o":1,"c":"box o"},"pt0":{"tx":18,"ty":40,"t":"data: {\"delta\": \"Hel","o":1,"c":"w"},"p1":{"x":220,"y":20,"w":200,"h":30,"o":1,"c":"box o"},"pt1":{"tx":228,"ty":40,"t":"lo\"}\\n\\ndata: {\"delta\": \" wo","o":1,"c":"w"},"p2":{"x":430,"y":20,"w":200,"h":30,"o":1,"c":"box o"},"pt2":{"tx":438,"ty":40,"t":"data: [DONE]\\n\\n","o":1,"c":"w"},"bl":{"tx":10,"ty":82,"t":"buffer:","o":1,"c":"v"},"b":{"tx":80,"ty":82,"t":"(empty)","o":1,"c":""},"sl":{"tx":10,"ty":122,"t":"shown:","o":1,"c":"v"},"s":{"tx":80,"ty":122,"t":"Hello world","o":1,"c":""}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="ttft">

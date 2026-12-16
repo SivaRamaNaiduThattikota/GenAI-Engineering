@@ -339,6 +339,22 @@ IVF, 64 of 256 lists: 23.13 ms per query, recall@10 98%</pre></div></div>
     <li>Memory: 10 million × 768 × 4 bytes = <strong>30.7 GB</strong> of float32 vectors.</li>
   </ul>
   <p>Below a few hundred thousand vectors, exact search is simple, exact and fast enough. Above that, approximate indexes (section 2) trade a little recall for orders of magnitude in speed.</p>
+  <p class="try-note" data-fig="exact-cost"><strong>Try it:</strong> grow the collection and see where exact search stops being enough.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Cost of exact search">
+      <text x="0" y="38" class="v" style="font-size:12px">time</text>
+      <text x="0" y="84" class="v" style="font-size:12px">memory</text>
+      <text x="150" y="130" style="font-size:11px">log scale; orange when exact search is too slow for chat</text>
+      <rect data-k="t" rx="5" class="box g" style="opacity:1;x:150px;y:20px;width:200.0px;height:26px"/>
+      <text data-k="tt" x="0" y="0" style="opacity:1;transform:translate(356.0px,38px);text-anchor:start;font-size:12px">0.0768 s per query</text>
+      <rect data-k="m" rx="5" class="box t" style="opacity:1;x:150px;y:66px;width:200.0px;height:26px"/>
+      <text data-k="mt" x="0" y="0" style="opacity:1;transform:translate(356.0px,84px);text-anchor:start;font-size:12px">0.307 GB</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>About a billion multiply-adds per second, as in the worked example.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["10k","100k","1M","10M","100M"],"interval":1300,"start":1,"notes":["<b>10,000<\/b> vectors of 768 numbers: about 0.00768 s per query on one CPU core, 0.0307 GB of float32.","<b>100,000<\/b> vectors of 768 numbers: about 0.0768 s per query on one CPU core, 0.307 GB of float32.","<b>1,000,000<\/b> vectors of 768 numbers: about 0.768 s per query on one CPU core, 3.07 GB of float32.","<b>10,000,000<\/b> vectors of 768 numbers: about 7.68 s per query on one CPU core, 30.7 GB of float32.","<b>100,000,000<\/b> vectors of 768 numbers: about 76.8 s per query on one CPU core, 307 GB of float32."],"frames":[{"t":{"x":150,"y":20,"w":100.0,"h":26,"o":1,"c":"box g"},"tt":{"tx":256.0,"ty":38,"t":"0.00768 s per query","o":1,"c":""},"m":{"x":150,"y":66,"w":100.0,"h":26,"o":1,"c":"box t"},"mt":{"tx":256.0,"ty":84,"t":"0.0307 GB","o":1,"c":""}},{"t":{"x":150,"y":20,"w":200.0,"h":26,"o":1,"c":"box g"},"tt":{"tx":356.0,"ty":38,"t":"0.0768 s per query","o":1,"c":""},"m":{"x":150,"y":66,"w":200.0,"h":26,"o":1,"c":"box t"},"mt":{"tx":356.0,"ty":84,"t":"0.307 GB","o":1,"c":""}},{"t":{"x":150,"y":20,"w":300.0,"h":26,"o":1,"c":"box o"},"tt":{"tx":456.0,"ty":38,"t":"0.768 s per query","o":1,"c":""},"m":{"x":150,"y":66,"w":300.0,"h":26,"o":1,"c":"box t"},"mt":{"tx":456.0,"ty":84,"t":"3.07 GB","o":1,"c":""}},{"t":{"x":150,"y":20,"w":400.0,"h":26,"o":1,"c":"box o"},"tt":{"tx":556.0,"ty":38,"t":"7.68 s per query","o":1,"c":""},"m":{"x":150,"y":66,"w":400.0,"h":26,"o":1,"c":"box t"},"mt":{"tx":556.0,"ty":84,"t":"30.7 GB","o":1,"c":""}},{"t":{"x":150,"y":20,"w":500.0,"h":26,"o":1,"c":"box o"},"tt":{"tx":656.0,"ty":38,"t":"76.8 s per query","o":1,"c":""},"m":{"x":150,"y":66,"w":500.0,"h":26,"o":1,"c":"box t"},"mt":{"tx":656.0,"ty":84,"t":"307 GB","o":1,"c":""}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="hnsw">
