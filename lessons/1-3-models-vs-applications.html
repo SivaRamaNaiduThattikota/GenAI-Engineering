@@ -601,6 +601,17 @@ FAIL ['not valid JSON']</pre></div></div>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>You already test reports this way. Code checks are like data-quality rules (no nulls in the key, totals reconcile). A reference test set is like comparing a report against figures finance has signed off. Human review is the business user looking at the dashboard. Nobody tests a report by comparing its pixels to a screenshot, and nobody should test an LLM by comparing exact strings.</p></div></div>
 </section>
 
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Where does chat memory live in an LLM application?</span><span class="chev"></span></summary>
+    <div class="ans"><p>In the application. The model is stateless: every request contains the whole conversation the application chose to send. Memory is therefore a design decision: how much history to send, when to trim or summarise, and what to retrieve from long-term storage.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you test a component whose output varies between runs?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Test properties instead of exact strings: valid JSON against a schema, required facts present, forbidden content absent, citations that point to real sources, length within limits. Run each case several times and on a test set, and measure pass rates rather than expecting identical outputs.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What is prompt caching and how do you design for it?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Providers reuse the processed form of a prompt prefix they saw recently, so repeated beginnings are cheaper and faster. Put stable content first (instructions, tool definitions, reference documents) and variable content last (history, the new question), and avoid anything that changes early in the prompt, such as timestamps.</p></div></details>
+</section>
+
 <section class="sec extra" id="misconceptions">
   <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
   <div class="list plain" style="margin:12px 0">

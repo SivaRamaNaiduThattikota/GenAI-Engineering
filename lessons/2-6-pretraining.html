@@ -519,6 +519,44 @@ Chinchilla-optimal tokens for 8B parameters (20 per parameter): 1.61e+11</pre></
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>For an application engineer, pretraining explains three everyday facts. The model does not know your company's documents (they were not in the data), so you retrieve them. It does not know last month's news (knowledge cutoff), so you supply it. And it is sometimes confidently wrong, because it learned to write plausible text, so you verify outputs (lesson 1.3).</p></div></div>
 </section>
 
+<section class="sec" id="contamination">
+  <h2><span class="n">7</span>Data mixtures, cut-offs and contamination</h2>
+  <p>What goes into pretraining explains several behaviours you will meet in applications:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">The mixture</div>
+    <p>Web text, books, code, papers and other sources are mixed in chosen proportions, and some (code, maths) are often up-weighted because they improve reasoning. A model's strengths follow its mixture: one trained on little Telugu text will be weak in Telugu.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">The knowledge cut-off</div>
+    <p>Data is collected up to a date. Anything after it is unknown to the model unless you provide it in the prompt, which is a main reason for retrieval (Stage 4).</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Contamination</div>
+    <p>If benchmark questions appear in the training data, the model may have memorised answers, and its benchmark score overstates its ability. That is why your own, private test set matters more than public scores (lesson 6.1).</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Memorisation</div>
+    <p>Text repeated many times can be reproduced word for word, which is why deduplication (section 2) matters for privacy and copyright as well as quality.</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Pretraining data is like the source tables of a warehouse: deduplication, filtering of bad rows and the choice of which sources to load decide what every report can ever show. A model cannot know what was never loaded, just as a report cannot show a table that was never imported.</p></div></div>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">What does pretraining optimise, and what does it produce?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Next-token prediction loss (cross-entropy) over trillions of tokens. It produces a base model that continues text well and holds broad knowledge and skills, but does not yet follow instructions reliably; post-training adds that.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Estimate the compute to train a 7B model on 2 trillion tokens.</span><span class="chev"></span></summary>
+    <div class="ans"><p>About 6 × N × D floating-point operations: 6 × 7e9 × 2e12 = 8.4e22 FLOPs. At an effective 4e14 FLOPs per second per GPU that is about 2.1e8 GPU-seconds, roughly 58,000 GPU-hours.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Why is so much web data thrown away?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Most raw web text is duplicated, low quality, spam, boilerplate or harmful. Filtering and deduplication improve the model per token of compute and reduce memorisation, so quality of data matters as much as quantity.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The model read the whole internet."</div><div class="d">It saw a filtered, deduplicated sample, often a small fraction of what was collected.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"It knows today's news."</div><div class="d">It knows up to its data cut-off. Newer facts must come from the prompt or tools.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Benchmark scores show real ability."</div><div class="d">Scores can be inflated by contamination; private, task-specific tests are more reliable.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Drag through the training run and watch the two losses and the learning-rate schedule together.</p>

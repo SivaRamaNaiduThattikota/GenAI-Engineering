@@ -979,6 +979,26 @@ KV cache per token: 131,072 bytes
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>When a provider advertises a 200,000-token context, the model can attend over that much, but it pays for it in memory, time and money, and quality often drops for facts buried in the middle of very long inputs. For applications this is the argument for RAG (Stage 4): retrieve the few chunks that matter instead of sending everything and hoping attention finds it.</p></div></div>
 </section>
 
+<section class="sec" id="interview">
+  <h2><span class="n">10</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Explain attention in two minutes.</span><span class="chev"></span></summary>
+    <div class="ans"><p>Each token builds a query, a key and a value from its embedding. Its query is compared with every allowed key by a scaled dot product; a softmax turns the scores into weights that sum to 1; the output is the weighted average of the values. So each token gathers information from the tokens most relevant to it. Several heads do this in parallel with different projections, and a causal mask stops tokens from seeing the future.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Why divide the scores by the square root of the dimension?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Dot products of random d-dimensional vectors have a spread that grows like √d. Without scaling, large scores push the softmax into near one-hot outputs with tiny gradients, and training stalls. Dividing by √d keeps the scores in a range where the softmax stays smooth.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What is the computational cost of attention, and how is it handled?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Every token attends to every other: n² scores per layer and head, so cost and memory grow with the square of the context length. At inference the KV cache avoids recomputing past keys and values; methods such as FlashAttention compute it without storing the full matrix, and sparse or sliding-window variants reduce n².</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Attention weights explain why the model answered."</div><div class="d">They show where information was mixed in one layer and head, not the reasons for an output. Treat them as a hint, not an explanation.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Attention knows word order."</div><div class="d">On its own it is order-blind; position information must be added (lesson 2.4).</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"More heads always means better."</div><div class="d">Heads split the same width into smaller pieces. Their number is a design choice traded against head size.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Choose which word is doing the looking, and compare how it spreads its attention with and without the causal mask.</p>

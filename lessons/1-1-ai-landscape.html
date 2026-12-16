@@ -230,6 +230,38 @@ response = existing_model.generate(
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">Industry pattern</div><p>Hybrids are common: an LLM extracts structured fields from messy text (emails, tickets, contracts), then a classical model or plain SQL scores or aggregates those fields.</p></div></div>
 </section>
 
+<section class="sec" id="place-a-task">
+  <h2><span class="n">7</span>A worked example: placing real tasks on the map</h2>
+  <p>The vocabulary only helps if you can use it on a real request. Take five requests a data team might receive and place each one, step by step: what is the input, what is the output, is the output a label or number (predictive) or new content (generative), and what is the simplest tool that would work?</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">"Forecast next month's sales per store"</div>
+    <p>Input: a table of past sales, promotions, holidays. Output: a number per store. Predictive, tabular: classical ML (gradient boosting, or a time-series model). An LLM adds nothing here except perhaps explaining the forecast in words afterwards.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">"Flag fraudulent card transactions"</div>
+    <p>Input: transaction rows. Output: a probability. Predictive, with strict latency and a need for calibrated scores: classical ML, possibly deep learning on sequences. An LLM would be slow, expensive and hard to calibrate.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">"Sort incoming support emails into 12 categories"</div>
+    <p>Input: free text. Output: a label. Predictive, but on language. With thousands of labelled emails, a fine-tuned small text classifier is cheap and accurate; with few labels, an LLM prompt with the 12 category descriptions works on day one. Both are reasonable; the label count and volume decide.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">"Draft a reply to each support email"</div>
+    <p>Input: the email and the help-centre articles. Output: new text. Generative: an LLM with retrieval (Stage 4), with a person checking before sending at first.</p></div></div>
+  <div class="point"><div class="point-n">5</div><div>
+    <div class="point-t">"Answer questions about our 400-page policy manual"</div>
+    <p>Input: a question. Output: an answer grounded in the manual. Generative with retrieval: this is the course's running project. A keyword search box might already solve half of it, which is worth checking first.</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>The same habit as deciding between a calculated column, a measure and a Python visual: pick the simplest tool that produces the output the user needs. A <code>GROUP BY</code> beats a model when the answer is already in the data, a classical model beats an LLM when the output is a number from a table, and an LLM earns its cost when the input or the output is language.</p></div></div>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">What is the difference between AI, machine learning, deep learning and generative AI?</span><span class="chev"></span></summary>
+    <div class="ans"><p>AI is the whole field of making computers do tasks that need intelligence. Machine learning is the part where behaviour is learned from data instead of written as rules. Deep learning is machine learning with multi-layer neural networks that learn their own features. Generative AI describes what a system does, producing new content, not how it is built; today it is mostly done with deep learning, so the two overlap but are different axes.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">When would you not use an LLM?</span><span class="chev"></span></summary>
+    <div class="ans"><p>When the output is a number or label from structured data (forecasts, fraud scores), when exact repeatable answers or strict latency are required, when a rule or a query already answers it, or when there is no way to check the output. In those cases a classical model, SQL or plain code is cheaper, faster and easier to test.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What changes between training and inference?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Training changes the model's parameters using a loss on data; it is done rarely and costs a lot. Inference runs the frozen model on new input; it is done for every request. Everything an application does at request time, prompts, retrieval, tools, works through the input, never by changing weights.</p></div></details>
+</section>
+
 <section class="sec extra" id="misconceptions">
   <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
   <div class="callout c-bad"><div class="ci">✕</div><div><p><strong>"The model remembers our chat."</strong> The app re-sends history every call; the model keeps no state between requests.</p></div></div>

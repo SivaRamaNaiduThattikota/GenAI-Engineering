@@ -625,6 +625,55 @@ What is overdue?&lt;|end|&gt;
     <p><code>" Paris"</code> and <code>"Paris"</code> are different tokens. Trailing spaces, odd line breaks or inconsistent casing in prompts and few-shot examples change what the model sees. Keep prompt templates clean and consistent.</p></div></div>
 </section>
 
+<section class="sec" id="bpe-by-hand">
+  <h2><span class="n">8</span>A worked example: BPE merges by hand</h2>
+  <p>Byte-pair encoding (section 4) is easiest to understand by doing three merges on paper. Take a tiny corpus where each word is split into characters, with an end marker <code>_</code>:</p>
+  <ul>
+    <li><code>l o w _</code> appears 5 times, <code>l o w e r _</code> 2 times, <code>n e w e s t _</code> 6 times, <code>w i d e s t _</code> 3 times.</li>
+  </ul>
+  <p><strong>Merge 1.</strong> Count every adjacent pair, weighted by word frequency. <code>e s</code> appears in "newest" (6) and "widest" (3): 9 times, the most frequent pair. Merge it into a new token <code>es</code>. Now "newest" is <code>n e w es t _</code>.</p>
+  <p><strong>Merge 2.</strong> Count again. <code>es t</code> appears 9 times (6 + 3). Merge into <code>est</code>.</p>
+  <p><strong>Merge 3.</strong> <code>est _</code> appears 9 times; <code>l o</code> appears 7 times (5 + 2). Merge <code>est_</code>.</p>
+  <p>After three merges the vocabulary has learned the suffix "est_", because it was frequent. A new word like "lowest" now splits as <code>l o w est_</code>: the tokenizer has never seen it, but it reuses the learned piece. Real tokenizers do the same with tens of thousands of merges on bytes, which is why common words become one token and rare words split into several.</p>
+  <div class="callout c-extra"><div class="ci">+</div><div><div class="ct">Extra · why the merge order is saved</div><p>Encoding a new text replays the merges in the order they were learned, not "longest match first". Two tokenizers with the same vocabulary but different merge orders can split the same word differently, which is one reason a model only works with the exact tokenizer it was trained with.</p></div></div>
+</section>
+
+<section class="sec" id="token-traps">
+  <h2><span class="n">9</span>Where tokenization causes surprises</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Numbers</div>
+    <p>"1234567" may split into "123", "456", "7". The model sees pieces, not a number, which is part of why exact arithmetic and digit counting are unreliable. Use code for calculations.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Languages</div>
+    <p>Tokenizers trained mostly on English split other languages and scripts into more tokens per word. The same message can cost two to four times as many tokens in Hindi, Telugu or Thai, and use more of the context window.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Whitespace and case</div>
+    <p>" Invoice", "invoice" and "INVOICE" are often different tokens. Prompts that depend on exact strings (stop sequences, labels) must match the spacing the model produces.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Letters inside a word</div>
+    <p>"How many r's in strawberry?" is hard because the model sees "str", "aw", "berry", not letters. Spelling questions are a tokenization problem, not a reasoning problem.</p></div></div>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">10</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Why do LLMs use subword tokens instead of words or characters?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Words give an unbounded vocabulary and fail on unseen words; characters make sequences very long and costly for attention. Subwords keep common words as single tokens and build rare words from pieces, so the vocabulary stays fixed (tens of thousands) and any text can be encoded.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Why does the same text cost different amounts on different models?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Each model family has its own tokenizer with its own vocabulary, so the same text becomes a different number of tokens. Prices and context limits are per token, so always count with the model's own tokenizer.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Why are LLMs bad at counting letters or doing exact arithmetic?</span><span class="chev"></span></summary>
+    <div class="ans"><p>They see tokens, not characters or digits, and a number may be split into arbitrary pieces. They can learn patterns, but exact symbol-level work is unreliable; give them a tool (code execution, a calculator) for it.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"One token is one word."</div><div class="d">About 0.75 English words per token on average; rare words, numbers and other languages take more.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Token IDs carry meaning."</div><div class="d">They are row numbers in a table. Meaning comes from the learned embedding of each row (lesson 2.2).</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Any tokenizer works with any model."</div><div class="d">A model only understands the exact tokenizer it was trained with; a different one gives it meaningless input.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Step through the BPE training run from section 4 and watch frequent pairs fuse into longer and longer symbols.</p>

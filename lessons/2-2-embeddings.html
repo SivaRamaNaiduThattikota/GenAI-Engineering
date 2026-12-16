@@ -842,6 +842,54 @@ best = chunks[scores.argmax()]</code></pre></div>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Keyword search is <code>WHERE text LIKE '%password%'</code>: it finds rows that share the exact word. Embedding search ranks rows by meaning, so "I forgot my password" can match a chunk titled "How to reset a password" even with few shared words. In practice teams often use both together.</p></div></div>
 </section>
 
+<section class="sec" id="cosine-by-hand">
+  <h2><span class="n">8</span>A worked example: cosine similarity by hand</h2>
+  <p>Take three tiny 3-number embeddings: <code>invoice = (2, 1, 0)</code>, <code>bill = (3, 1, 1)</code>, <code>river = (0, 1, 4)</code>.</p>
+  <p style="text-align:center"><code>cos(a, b) = (a · b) / (|a| × |b|)</code></p>
+  <ul>
+    <li><strong>invoice · bill</strong> = 2×3 + 1×1 + 0×1 = 7. |invoice| = √(4 + 1 + 0) = √5 ≈ 2.236; |bill| = √(9 + 1 + 1) = √11 ≈ 3.317. Cosine = 7 / (2.236 × 3.317) = 7 / 7.416 ≈ <strong>0.94</strong>.</li>
+    <li><strong>invoice · river</strong> = 0 + 1 + 0 = 1. |river| = √(0 + 1 + 16) = √17 ≈ 4.123. Cosine = 1 / (2.236 × 4.123) = 1 / 9.220 ≈ <strong>0.11</strong>.</li>
+  </ul>
+  <p>"invoice" and "bill" point in almost the same direction; "river" is nearly at a right angle. Note that <code>bill</code> is longer than <code>invoice</code>; cosine ignores length and compares only direction, which is why it is the standard similarity for embeddings. If all vectors are normalised to length 1 first, cosine is just the dot product, which is what vector databases compute (lesson 4.4).</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>The dot product is a <code>SUMX</code> over two columns multiplied row by row; dividing by the two lengths normalises it, the way a percentage-of-total measure removes the effect of size so that a small store and a big store can be compared by their mix.</p></div></div>
+</section>
+
+<section class="sec" id="embedding-uses">
+  <h2><span class="n">9</span>What embeddings are used for in applications</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Semantic search</div>
+    <p>Find documents whose embedding is closest to the question's (Stage 4). The main use in RAG.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Clustering and topic discovery</div>
+    <p>Group thousands of support tickets or reviews by meaning to see what customers talk about, then label the clusters (lesson 6.8 used this idea for drift).</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Classification with few labels</div>
+    <p>Embed texts and train a small classifier (logistic regression) on the vectors; often strong with a few hundred labels.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Deduplication and caching</div>
+    <p>Near-identical texts have near-identical vectors: remove duplicates, or reuse an answer for a reworded question (lesson 6.6).</p></div></div>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">10</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">What is an embedding?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A learned vector of numbers that represents a token or a text so that similar meanings get nearby vectors. Token embeddings are rows of a table inside the model; text embeddings are produced by an embedding model for a whole passage and used for search and clustering.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Why use cosine similarity rather than Euclidean distance?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Cosine compares direction and ignores vector length, which often reflects text length or frequency rather than meaning. For vectors normalised to length 1, cosine, dot product and Euclidean distance give the same ranking, so systems normalise once and use the fast dot product.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How are embeddings learned?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Not by hand: they start random and are adjusted by gradient descent as part of a training objective, next-token prediction for an LLM's token embeddings, or a contrastive objective (pull matching pairs together, push others apart) for text embedding models.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Each dimension means something like 'royalty'."</div><div class="d">Single dimensions rarely have a clean meaning; meaning is spread across many dimensions and shows up as directions and distances.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The model's token embeddings are good for search."</div><div class="d">Search needs text embeddings trained for similarity of whole passages. Averaging token embeddings works poorly.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Higher similarity means the same fact."</div><div class="d">Similar topics score high even when the facts differ: '30 days' and '90 days' sentences can be near-identical vectors.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Drag the slider through training and watch the cosine similarity of each word pair change as the embedding rows learn.</p>

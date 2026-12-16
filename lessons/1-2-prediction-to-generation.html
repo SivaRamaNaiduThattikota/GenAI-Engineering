@@ -497,6 +497,26 @@ step_probs = [<span class="tk-n">0.9</span>, <span class="tk-n">0.7</span>, <spa
     </tbody></table></div>
 </section>
 
+<section class="sec" id="interview">
+  <h2><span class="n">6</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How does a model that predicts one token produce a whole answer?</span><span class="chev"></span></summary>
+    <div class="ans"><p>It runs in a loop: predict a probability for every possible next token, pick one (greedy or by sampling), append it to the input, and predict again, until an end token or a length limit. The answer is many single predictions chained together, which is why it takes time proportional to its length and why an early bad choice can steer everything after it.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What is the difference between a discriminative and a generative model?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A discriminative model learns p(label | input): it separates classes, such as spam or not spam. A generative model learns the distribution of the data itself, p(x), or p(next token | previous tokens), so it can produce new examples. An LLM is generative over text, but it can be used for discriminative tasks by asking it to output a label.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Why can a fluent answer be false?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Training rewards text that is likely given the context, not text that is true. A smooth, confident sentence can be very likely and still wrong, especially for rare facts the model saw seldom. Grounding in sources, checking and measuring are needed because fluency is not evidence.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The model looks up answers in a database."</div><div class="d">It has no database. It computes probabilities for the next token from its weights and the input; facts are stored only as patterns in those weights.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Temperature makes the model more or less intelligent."</div><div class="d">Temperature only changes how the probabilities are turned into a choice: sharper or flatter. The underlying predictions are the same.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A base model is a worse chat model."</div><div class="d">It is a different tool: it continues text. Instruction tuning teaches the format of following requests; the knowledge comes mostly from pretraining.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Step through generation: one prediction, one appended token, repeat.</p>

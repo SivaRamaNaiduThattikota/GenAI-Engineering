@@ -323,6 +323,57 @@ uniform model perplexity: 200000</pre></div></div>
   </div>
 </section>
 
+<section class="sec" id="smoothing">
+  <h2><span class="n">5</span>Fixing zeros by hand: smoothing</h2>
+  <p>Section 1 ended with a problem: one unseen pair of words gives a whole sentence probability 0. Before neural models, the standard fix was <strong>smoothing</strong>: pretend every possible next word was seen a little.</p>
+  <p>The simplest version, <strong>add-one (Laplace) smoothing</strong>, adds 1 to every count:</p>
+  <p style="text-align:center"><code>P(next | word) = (count(word, next) + 1) / (count(word) + V)</code></p>
+  <p>where <code>V</code> is the vocabulary size.</p>
+  <h3>A worked example</h3>
+  <p>Suppose "invoice" appeared 4 times in training, followed by "is" 3 times and "was" never, and the vocabulary has 10 words.</p>
+  <ul>
+    <li>Without smoothing: P(was | invoice) = 0 / 4 = <strong>0</strong>, so any sentence containing "invoice was" has probability 0.</li>
+    <li>With add-one: P(was | invoice) = (0 + 1) / (4 + 10) = 1/14 ≈ <strong>0.071</strong>.</li>
+    <li>The seen pair loses a little: P(is | invoice) = (3 + 1) / 14 = 4/14 ≈ 0.286 instead of 3/4 = 0.75.</li>
+  </ul>
+  <p>The zero is gone, but at a price: with a real vocabulary of 50,000 words, adding 1 to every possible pair moves far too much probability to things never seen. Better counting methods (Kneser-Ney smoothing) were the state of the art for decades, and they still could not tell that "invoice" and "bill" behave alike. That was the deeper limit neural models removed.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>A count-based language model is a <code>GROUP BY previous_word, next_word</code> with <code>COUNT(*)</code>, divided by the total per previous word. Smoothing is like replacing blanks in a matrix visual with a small default value so ratios do not break; it fixes the arithmetic, not the missing knowledge.</p></div></div>
+</section>
+
+<section class="sec" id="score-limits">
+  <h2><span class="n">6</span>What a language-model score does not tell you</h2>
+  <p>Perplexity measures how well a model predicts text. It is the right number for comparing training runs of the same model family on the same tokenizer, and it tracked progress across the history of section 2. For choosing a model for an application, it says little:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">It measures prediction, not usefulness</div>
+    <p>A model can predict typical text very well and still follow instructions badly, refuse too often, or make up facts confidently.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">It depends on the tokenizer and the text</div>
+    <p>Different tokenizers make the numbers incomparable, and perplexity on news text says little about perplexity on your contracts.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Benchmarks leak and saturate</div>
+    <p>Public benchmark questions can end up in training data, and top models cluster near the maximum score. Your own test set, built from your task, is the only number that decides (lesson 6.1).</p></div></div>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">What is perplexity, intuitively?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The exponential of the average negative log-probability the model gives to each true next token. A perplexity of 10 means the model is, on average, as unsure as if it were choosing among 10 equally likely tokens at every step. Lower is better, but only comparable on the same text and tokenizer.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Why did Transformers replace RNNs?</span><span class="chev"></span></summary>
+    <div class="ans"><p>RNNs read tokens one after another, so training cannot be parallelised over the sequence, and information from far back fades. Self-attention lets every position look directly at every earlier position, and with a causal mask all positions train in parallel on GPUs, which made scaling to huge data practical.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What do scaling laws say, and what did Chinchilla add?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Loss falls smoothly and predictably as parameters, data and compute grow, as a power law. Chinchilla showed that many large models had been undertrained: for a fixed compute budget, it is better to train a smaller model on more tokens, roughly 20 tokens per parameter.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Lower perplexity always means a better assistant."</div><div class="d">It means better next-token prediction on that text. Instruction following, factuality and safety are measured separately.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"LLMs appeared suddenly in 2022."</div><div class="d">They are the end of a long line: n-grams, neural language models, word vectors, RNNs, attention, Transformers, then scaling and instruction tuning.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Bigger models are always better."</div><div class="d">Chinchilla showed that data matters as much as size, and many smaller, well-trained models beat larger ones.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Drag the probability the model gives to the right token and watch perplexity and its "number of choices" change.</p>

@@ -669,6 +669,26 @@ after 'my': {'cat': 0.498, 'dog': 0.498, 'car': 0.0}</pre></div></div>
   <p>Two caveats. Defaults differ between providers and models, so check the documentation. And some reasoning models accept no temperature at all or fix it, because their training assumed a particular setting; follow the model card.</p>
 </section>
 
+<section class="sec" id="interview">
+  <h2><span class="n">9</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Temperature, top-k and top-p: what does each do?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Temperature divides the logits before the softmax: below 1 sharpens the distribution, above 1 flattens it. Top-k keeps only the k most likely tokens; top-p keeps the smallest set whose probabilities add up to p. Both remove the unlikely tail before sampling, and are combined with temperature.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Which settings would you use for extraction, and which for brainstorming?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Extraction and classification: temperature 0 or near it, plus structured output, for repeatable answers. Brainstorming or creative text: temperature around 0.7 to 1 with top-p near 0.9, to get variety without nonsense. Then evaluate both on examples.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How can you guarantee valid JSON from a model?</span><span class="chev"></span></summary>
+    <div class="ans"><p>With constrained decoding: at every step only tokens that keep the output valid under a grammar or JSON schema are allowed, so the result always parses. Many APIs offer it as structured output. You still validate the content, because valid JSON can hold wrong values.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Temperature 0 gives exactly the same output every time."</div><div class="d">Much more repeatable, but hosted systems can still vary slightly because of batching and floating-point effects.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Beam search gives better chat answers."</div><div class="d">It finds likely sequences, which for open-ended text tend to be bland and repetitive; it suits translation-like tasks more.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Logprobs are calibrated confidence."</div><div class="d">They are the model's probabilities for tokens, useful as a signal, but not a guarantee that a fact is right.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Drag the slider to change the top-p threshold and watch which words survive and how their probabilities are rescaled.</p>

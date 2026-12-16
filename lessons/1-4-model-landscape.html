@@ -367,6 +367,41 @@ bytes_per_param = {<span class="tk-s">"fp32"</span>: <span class="tk-n">4</span>
   <p>Treat its benchmark numbers as a first filter only. The deciding test is always your own test set, on your own data (Lesson 1.3).</p>
 </section>
 
+<section class="sec" id="choose-example">
+  <h2><span class="n">7</span>A worked example: choosing a model for three tasks</h2>
+  <p>The landscape becomes useful when you have to pick. Three tasks from one company, reasoned through with the ladder of section 4:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Classify 200,000 support tickets a month into 12 topics</div>
+    <p>High volume, simple output, cost matters. Start with a small, cheap hosted model and a good prompt with the topic definitions; measure accuracy on 300 labelled tickets. If it is not good enough, try a larger model on the hard cases only, or fine-tune a small model on the labels (lesson 6.2). A frontier model for every ticket would multiply cost for little gain.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Draft answers to complex contract questions for lawyers</div>
+    <p>Low volume, hard reasoning, errors are expensive, a person reviews. A frontier model with retrieval over the contracts is justified; cost per request barely matters at this volume.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Summarise patient letters inside a hospital network</div>
+    <p>Data may not leave the network: an open-weight model run on the hospital's own hardware (Stage 8), chosen by its licence and by an evaluation on de-identified letters.</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Like choosing between Import mode, DirectQuery and a dataflow: no option is best in general; volume, freshness, data rules and cost decide. Write the deciding facts down, then the choice follows.</p></div></div>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">What is the difference between pretraining, fine-tuning and RLHF?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Pretraining teaches a model language and knowledge by predicting the next token on huge text corpora; it is where most capability comes from. Supervised fine-tuning teaches it to follow instructions from example conversations. Preference tuning (RLHF, DPO) pushes it towards answers people prefer, using comparisons between answers. Each later step changes behaviour more than knowledge.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Open-weight or closed model: how do you decide?</span><span class="chev"></span></summary>
+    <div class="ans"><p>By the requirements: data rules (may data leave the company?), quality on your evaluation set, cost at your volume, latency, licence terms, and the team's ability to run models. Closed models are usually strongest and easiest to start with; open models give control, privacy and sometimes lower cost at scale.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What does the parameter count of a model tell you?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Roughly its capacity and its cost: memory needed (parameters × bytes per parameter), speed, and price per token. It does not tell you quality on your task directly; a smaller, newer or better-trained model can beat a larger one. Measure on your own test set.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The biggest model is the safest choice."</div><div class="d">It is the most expensive and often the slowest. For many tasks a smaller model passes the same evaluation.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Fine-tuning teaches the model our documents."</div><div class="d">Fine-tuning is poor at adding facts reliably; retrieval is the usual way to give a model your documents. Fine-tuning shapes format, style and narrow skills.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Open weights means free to use for anything."</div><div class="d">Licences differ: some restrict commercial use, large services or uses. Read the licence before building on a model.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Drag the model size and see what hardware its weights need at each precision.</p>

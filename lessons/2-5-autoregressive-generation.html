@@ -587,6 +587,47 @@ simulated, a=0.7 k=4: 2.77 tokens per pass</pre></div></div>
   </ul>
 </section>
 
+<section class="sec" id="candidates">
+  <h2><span class="n">8</span>Several answers from one prompt</h2>
+  <p>Because each run samples its own path through the loop, one prompt can produce several different answers. Applications use that on purpose:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Best of n</div>
+    <p>Generate n candidates and pick the best with a checker, a test (for code), or a judge model. Quality rises, and so does cost, n times.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Self-consistency</div>
+    <p>For a question with one right answer, sample several reasoning paths and take the most common final answer. Disagreement between samples is also a useful confidence signal (lesson 10.2).</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Shared prompt work</div>
+    <p>The prompt is processed once (prefill) and its KV cache shared by all candidates, so n candidates cost much less than n separate requests in time to first token; output tokens still cost n times.</p></div></div>
+  <h3>A worked example: how long will the answer take?</h3>
+  <p>A 2,000-token prompt, 0.5 ms per prompt token of prefill, a 300-token answer at 40 tokens per second:</p>
+  <ul>
+    <li>Prefill: 2,000 × 0.5 ms = 1.0 s before the first token.</li>
+    <li>Decode: 300 ÷ 40 = 7.5 s.</li>
+    <li>Total about 8.5 s; with streaming, the user sees text after 1 s. Halving the answer length saves 3.75 s; halving the prompt saves only 0.5 s.</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">9</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Why is generation slow compared with reading the prompt?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The prompt is processed in one parallel pass, but output tokens are produced one at a time, each needing a full pass that reads all weights from memory. Output length therefore dominates latency; stream the answer and keep it short.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How does a model know when to stop?</span><span class="chev"></span></summary>
+    <div class="ans"><p>It generates a special end-of-sequence token, the application hits a stop sequence, or a maximum token limit is reached. The finish reason in the API response tells you which; a 'length' finish means the answer was cut off.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What is the KV cache and what does it cost?</span><span class="chev"></span></summary>
+    <div class="ans"><p>It stores each layer's keys and values for past tokens so each step processes only the newest token, turning quadratic work into linear. It costs memory per token per conversation, which limits how many users a GPU can serve (lesson 8.1).</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The model plans the whole answer first."</div><div class="d">It commits one token at a time. Any plan exists only as patterns in its internal state, and early tokens constrain later ones.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Streaming makes generation faster."</div><div class="d">It makes the wait feel shorter by showing tokens as they come. Total time is the same.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"max_tokens sets how long the answer will be."</div><div class="d">It is a cap. The answer ends earlier when the model emits its end token; a hit cap cuts the answer off mid-sentence.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Step through generation: each step runs only the newest token, reuses the cached keys and values, and picks the next token.</p>

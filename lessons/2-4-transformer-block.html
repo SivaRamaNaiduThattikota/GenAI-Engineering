@@ -1733,6 +1733,41 @@ Llama 3 8B: 8,030,261,248 parameters
     <p>Each parameter in 16-bit format is 2 bytes, so Llama 3 8B needs about 16 GB just to hold its weights, before any KV cache (lesson 2.3). Quantised to 4 bits (lesson 1.4) it needs about 4 GB. This multiplication is the first thing to do when someone asks whether a model fits on a given GPU.</p></div></div>
 </section>
 
+<section class="sec" id="variants">
+  <h2><span class="n">8</span>Encoders, decoders and both</h2>
+  <p>The same block is assembled in three ways, and knowing which one a model is tells you what it is good for:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Decoder-only (GPT, Llama, most chat models)</div>
+    <p>Causal attention: each token sees only earlier tokens. Trained to predict the next token, so it generates text naturally. This is the architecture of every model you call for chat and generation.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Encoder-only (BERT and its descendants)</div>
+    <p>Full attention in both directions: each token sees the whole input. Trained to fill in masked words, so it builds excellent representations of a text but does not generate. Most embedding models and rerankers (lessons 4.3, 4.6) are encoders.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Encoder-decoder (the original Transformer, T5)</div>
+    <p>An encoder reads the input; a decoder generates the output while attending to the encoder's vectors through cross-attention. Natural for translation and summarisation; less common for chat today.</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>A block is like one step of a Power Query pipeline applied to every row: attention is a step that lets each row look up and blend values from other rows, the feed-forward layer is a per-row calculated column, and the residual connection keeps the original column while adding the new one. Stacking 32 blocks is 32 such steps in sequence.</p></div></div>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">9</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">What are the parts of a transformer block and what does each do?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Normalisation, multi-head self-attention (tokens exchange information), a residual add, normalisation again, and a feed-forward network applied to each token separately (most of the parameters, where much knowledge is stored), with another residual add. Positions are injected with positional encodings such as RoPE.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Why are residual connections needed?</span><span class="chev"></span></summary>
+    <div class="ans"><p>They let each block add a change to its input instead of replacing it, so gradients flow straight through many layers during training and deep stacks train stably. Without them, very deep networks are hard to train.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Why are positional encodings needed, and what is RoPE?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Attention treats its input as a set, so the model would not know word order. Positional information fixes that. RoPE rotates query and key vectors by an angle that depends on position, so their dot product depends on the relative distance between tokens, which generalises well.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Attention holds most of the parameters."</div><div class="d">In typical models the feed-forward layers hold about two thirds of the parameters.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Each layer does one clear job."</div><div class="d">Work is spread across layers; interpretability research finds tendencies, not a tidy pipeline.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"BERT and GPT are the same kind of model."</div><div class="d">Both use transformer blocks, but BERT is an encoder (sees both directions, does not generate) and GPT a decoder.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Slide the query position: RoPE turns both vectors by their positions, and the attention score depends only on how far apart they are.</p>

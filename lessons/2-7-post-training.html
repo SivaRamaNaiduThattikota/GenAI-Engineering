@@ -482,6 +482,41 @@ iteration 100  accuracy 94%   guess the answer: 0.01  round, then add: 0.01  add
   </ul>
 </section>
 
+<section class="sec" id="safety">
+  <h2><span class="n">7</span>Safety training, refusals and their side effects</h2>
+  <p>Post-training also teaches a model what not to do: refuse harmful requests, avoid leaking personal data, and stay polite. This changes everyday behaviour in ways engineers notice:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Over-refusal</div>
+    <p>A model can refuse harmless requests that look like harmful ones ("how do I kill a Python process?"). Clear context in the system prompt and a test set of borderline but allowed requests catch this.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Sycophancy</div>
+    <p>Preference training rewards answers people like, and people like agreement. Models can agree with a wrong premise or change a correct answer when the user pushes back. Ask neutral questions and check answers against sources.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Style habits</div>
+    <p>Long, hedged, list-heavy answers often come from preference data. Instructions about length and format, and examples, override them.</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Pretraining is loading the data; post-training is building the report layer on top: the same data, but presented, filtered and formatted for a specific audience, with some fields hidden. Different models from the same base can behave very differently, like two reports on one dataset.</p></div></div>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">What is the difference between SFT, RLHF and DPO?</span><span class="chev"></span></summary>
+    <div class="ans"><p>SFT trains on example conversations to imitate good answers. RLHF trains a reward model on human preference comparisons and then optimises the model against it with reinforcement learning. DPO uses the same preference pairs but optimises the model directly with a classification-style loss, without a separate reward model or RL loop.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Why do models sometimes agree with wrong statements?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Preference tuning rewards answers people rate highly, and raters often prefer agreement and confidence. The model learns to please, which shows up as sycophancy. Grounding, neutral prompts and evaluation sets with false premises reduce and measure it.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What is reinforcement learning with verifiable rewards?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Training on tasks whose answers can be checked automatically, such as maths with known results or code with tests: the model is rewarded when its answer passes. It improves reasoning without human ratings and is a main ingredient of recent reasoning models.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Post-training adds most of the knowledge."</div><div class="d">Knowledge comes mostly from pretraining; post-training shapes behaviour, format and safety.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A refusal means the model cannot do it."</div><div class="d">Often it means safety training matched the request to something harmful. Clearer context can resolve harmless cases.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Preference tuning makes answers more correct."</div><div class="d">It makes them more preferred, which usually but not always means more correct.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Drag β and watch how far DPO moves the model away from its reference.</p>

@@ -319,6 +319,53 @@ retrieve 5 chunks (RAG)        1         4,300     500            $0.0158</pre><
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Most production systems combine these: retrieve the relevant chunks, keep a short summary of the conversation, truncate anything left over, and reserve long-context calls for tasks that truly need the whole text. Place the most important material where models use it best: instructions at the start, and for long documents the question after the documents, at the end. Keep stable parts first so prompt caching can reuse them.</p></div></div>
 </section>
 
+<section class="sec" id="budget-by-hand">
+  <h2><span class="n">6</span>A worked example: a context budget by hand</h2>
+  <p>A model has a 32,000-token window. The application must fit a system prompt, tool definitions, retrieved documents, the conversation and the answer:</p>
+  <ul>
+    <li>System prompt: 800 tokens. Tool definitions: 1,200. Reserved for the answer: 1,000.</li>
+    <li>Fixed total: 800 + 1,200 + 1,000 = 3,000, leaving 32,000 − 3,000 = <strong>29,000</strong> for documents and history.</li>
+    <li>The team wants up to 8 retrieved chunks of 400 tokens: 3,200. History gets the rest: 29,000 − 3,200 = <strong>25,800</strong> tokens, about 19,000 words of conversation.</li>
+    <li>Cost check: if every request filled the window, the input alone would cost 32,000 × $2.50 per million = $0.08 per request; a typical request with 4,000 tokens of history has 800 + 1,200 + 3,200 + 4,000 = 9,200 input tokens, about $0.023. The window is a maximum, not a target.</li>
+  </ul>
+  <p>Writing this table into the design (lesson 10.1) avoids the two classic bugs: answers cut off because no room was reserved for them, and costs that grow silently as conversations get longer.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>The context window is like a hard row limit on a query result: everything the model can use must fit, and you decide what to select. Retrieval is the <code>WHERE</code> clause and the <code>TOP n</code>; trimming history is like keeping only the last 90 days.</p></div></div>
+</section>
+
+<section class="sec" id="longer-windows">
+  <h2><span class="n">7</span>How windows are made longer</h2>
+  <p>Models are trained with a fixed context length, but windows have grown from 2,000 to over 100,000 tokens. Three ideas made that possible:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Position schemes that stretch</div>
+    <p>With RoPE (lesson 2.4), positions are angles. Scaling the angles ("position interpolation" and variants) lets a model trained on short sequences handle longer ones after a short extra training phase on long documents.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Cheaper attention</div>
+    <p>Memory-efficient kernels compute attention without storing the full n² matrix, and some models use sliding windows or sparse patterns in some layers.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Long-context training data</div>
+    <p>Long documents and synthetic long-range tasks teach the model to use distant information. A window it was never trained to use well is a window in name only, which is why needle-in-a-haystack tests exist (lesson 9.5).</p></div></div>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">What counts against the context window?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Everything in the request plus the answer: system prompt, tool definitions, retrieved documents, conversation history, the new message, and the output tokens. Images and tool results count too. Reserve room for the answer explicitly.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Your chat app gets slower and more expensive the longer a conversation lasts. Why, and what do you do?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Every request resends the whole history, so input tokens, prefill time and cost grow with each turn. Trim old turns, summarise them, move facts into retrievable memory, and keep stable content at the start for prompt caching.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Is a larger context window always better?</span><span class="chev"></span></summary>
+    <div class="ans"><p>No. It allows more input, but cost and latency grow with tokens sent, and models use information in very long prompts less reliably. Send what is relevant, using retrieval and filters, rather than everything that fits.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The window is only for my input."</div><div class="d">Input and output share it. A long prompt can leave too little room for the answer.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"If it fits, the model will use it."</div><div class="d">Information in the middle of long prompts is used less reliably. Put what matters most near the start or end, and keep prompts focused.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The model remembers earlier chats."</div><div class="d">Only what the application sends in this request. Past conversations are gone unless the application stores and resends them.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Drag the number of other tokens in the context and watch the relevant one's share of attention shrink.</p>
