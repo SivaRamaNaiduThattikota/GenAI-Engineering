@@ -654,6 +654,26 @@ turn 2 without history: 'chased the dog chased the dog chased the' prompt tokens
   </ul>
 </section>
 
+<section class="sec" id="interview">
+  <h2><span class="n">10</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">What happens, step by step, when your code calls a hosted LLM?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The client builds a JSON body (model, messages, settings), sends it over HTTPS with an API key in a header, the provider tokenises the messages, runs the model, and returns JSON with the generated message, a finish reason and token usage. Your code checks the status code, parses the JSON, and handles errors such as 429 or 500.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How should API keys be handled?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Never in code or in the repository. Load them from environment variables or a secrets manager, give each application its own key with the smallest permissions and spending limit, rotate them, and revoke them immediately if exposed.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Why does an LLM API not remember the previous call?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Each call is stateless: the model sees only what is in that request. Conversation history, user data and instructions must be resent by the application each time, which is also why long conversations cost more.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The SDK is the API."</div><div class="d">The SDK is a convenience library; underneath it sends the same HTTP request with JSON you can make by hand.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A 200 status means the answer is good."</div><div class="d">It means the request succeeded. The content can still be truncated (finish reason 'length'), wrong or badly formatted.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Keys in a private repository are safe."</div><div class="d">Repositories get shared, cloned and leaked. Keys belong in environment variables or a secrets manager.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Drag the length of the answer and watch what one call, and a month of calls, costs.</p>

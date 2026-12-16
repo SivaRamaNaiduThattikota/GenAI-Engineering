@@ -288,6 +288,56 @@ refunds actually issued: []</pre></div></div>
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Rules that hold up in production: offer each request only the tools it needs; run tools with the current user's permissions, never an admin account; validate every argument as untrusted input; require confirmation for anything that spends money, sends messages or changes data; return errors as text instead of crashing; cap the number of rounds; and log every call with its arguments and result. Stage 5 builds agents on top of exactly this loop.</p></div></div>
 </section>
 
+<section class="sec" id="under-hood">
+  <h2><span class="n">5</span>What a tool call is, underneath</h2>
+  <p>The model does not run anything. It was trained to produce, when useful, a special structured message instead of text: the tool's name and a JSON object of arguments. The API returns that message to your code with a finish reason such as <code>tool_calls</code>. Your code decides whether to run the tool, runs it, and sends the result back as a new message; the model then continues. The tool descriptions you send are just more input tokens that tell the model what is available.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Think of the model as an analyst who can only write requests on a form: "please run stored procedure <code>get_invoice</code> with <code>@id = 'INV-204'</code>". Your application is the database administrator who reads the form, checks the analyst is allowed, runs the procedure and hands back the result set. The analyst never touches the database.</p></div></div>
+</section>
+
+<section class="sec" id="descriptions">
+  <h2><span class="n">6</span>A worked example: improving a tool description</h2>
+  <p>A weak tool: <code>search(q: str)</code> with the description "Searches." The model must guess what it searches, when to use it, and what to pass. A stronger version:</p>
+  <ul>
+    <li><strong>Name:</strong> <code>search_help_articles</code> says what is searched.</li>
+    <li><strong>Description:</strong> "Search the public help centre. Use for questions about plans, billing, errors and settings. Not for questions about the customer's own account; use <code>get_account</code> for those."</li>
+    <li><strong>Parameters:</strong> <code>query</code> with the description "A short search query in English, for example 'refund policy annual plan'"; <code>top_k</code> as an integer from 1 to 10, default 3.</li>
+  </ul>
+  <p>Each line answers a question the model would otherwise guess: what the tool is for, when not to use it, and what a good argument looks like. Tool choice errors on a test set usually drop sharply after such rewrites, and they are cheap to make.</p>
+</section>
+
+<section class="sec" id="parallel">
+  <h2><span class="n">7</span>Several tools at once, and errors</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Parallel calls</div>
+    <p>A model can request several tools in one turn ("get the invoice and the customer's plan"). Run independent calls at the same time and return all results together; the turn takes as long as the slowest call, not the sum.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Errors go back to the model</div>
+    <p>If a tool fails or the arguments are invalid, return a clear error message as the tool result ("invoice INV-99 not found"). The model can then try another argument, ask the user, or explain. Crashing the loop loses the conversation.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">A step limit</div>
+    <p>Cap the number of tool rounds (for example 5). Without it, a confused model can call tools in a loop and run up cost (lesson 5.1).</p></div></div>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How does tool calling work?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The application sends tool definitions (name, description, JSON Schema of arguments) with the request. The model may answer with a tool call instead of text; the application validates the arguments, runs the tool, appends the result as a tool message and calls the model again, until it answers in text or a step limit is reached. The model never executes anything itself.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you make tool use safe?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Least privilege: only the tools a task needs, with the user's own permissions; validate arguments; read-only by default; approvals for actions with consequences; idempotency keys for writes; limits on steps and cost; and logging of every call.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">The model keeps choosing the wrong tool. What do you change?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Tool names and descriptions first: say what each tool is for and when not to use it, with example arguments. Reduce overlapping tools, add the case to a tool-choice test set, and only then consider a stronger model.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The model runs the tools."</div><div class="d">It only asks. Your code runs them, and can refuse.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"More tools make a more capable assistant."</div><div class="d">Many overlapping tools confuse tool choice and add input tokens. Give each task the few it needs.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Tool results can be trusted."</div><div class="d">Results from the web or documents can carry injected instructions; treat them as data (lesson 6.4).</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Step through one tool-calling round and watch the message list grow.</p>

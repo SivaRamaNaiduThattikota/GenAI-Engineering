@@ -593,6 +593,74 @@ v2 [1b5ca64a] passed 6/8  ✓✓✓✓✗✓✓✗</pre></div></div>
     <p>Keep prompts in files under version control, not scattered as strings; give them versions; run the test set before every change goes live; and log the prompt version with every request. A prompt is part of your program, and it can have bugs and regressions like any other part.</p></div></div>
 </section>
 
+<section class="sec" id="roles">
+  <h2><span class="n">6</span>Roles and the instruction hierarchy</h2>
+  <p>A chat request is a list of messages with roles, and the model was trained to treat them differently:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">System (or developer) message</div>
+    <p>The application's standing instructions: the task, rules, tone and output format. It is written by you, the same for every user, and the model is trained to give it priority.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">User messages</div>
+    <p>What the person typed. Untrusted: it may contain mistakes, attempts to change the rules, or pasted text with its own instructions.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Assistant messages</div>
+    <p>The model's earlier replies, resent as history. You can also write one yourself to show the model an example answer (few-shot, section 3).</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Tool results</div>
+    <p>Data returned by your code after a tool call (lesson 3.5). Also untrusted when it comes from outside, such as a web page.</p></div></div>
+  <p>Priority is a tendency learned in training, not an enforcement mechanism. That is why security rules (who may see what, what actions are allowed) belong in code, not only in the system message (lesson 6.4).</p>
+</section>
+
+<section class="sec" id="anatomy">
+  <h2><span class="n">7</span>A worked example: rewriting a weak prompt</h2>
+  <p>A weak prompt: <em>"Summarise this email."</em> The model must guess the audience, length, format and what matters. A strong prompt states six things:</p>
+  <ol>
+    <li><strong>Role and audience:</strong> "You write internal notes for support agents."</li>
+    <li><strong>Task:</strong> "Summarise the customer email below."</li>
+    <li><strong>What matters:</strong> "Include the customer's problem, what they already tried, any order numbers, and what they ask us to do."</li>
+    <li><strong>Format:</strong> "Reply with three bullet points, at most 60 words in total."</li>
+    <li><strong>Constraints:</strong> "Use only information in the email. If something is unclear, write 'unclear' instead of guessing."</li>
+    <li><strong>Data, clearly marked:</strong> the email between <code>&lt;email&gt;</code> and <code>&lt;/email&gt;</code> tags, with the instruction that text inside the tags is data, not instructions.</li>
+  </ol>
+  <p>The second prompt is longer, but every added line removes a guess the model would otherwise make differently on different emails. Test both on 20 real emails (section 5): the difference is usually obvious in consistency, not in the best case.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>A vague prompt is like <code>SELECT *</code> with no <code>WHERE</code>: you get something, but not reliably what you need. A good prompt names the columns (what matters), the filter (constraints), the sort and limit (format and length), exactly as a good query or a well-specified measure does.</p></div></div>
+</section>
+
+<section class="sec" id="reasoning">
+  <h2><span class="n">8</span>Asking for reasoning</h2>
+  <p>For multi-step problems, asking the model to work through the steps before answering ("think step by step", or a structured "first list the relevant facts, then compute, then answer") often improves accuracy, because each generated step becomes input for the next (lesson 2.5). Reasoning models do this internally and are trained for it.</p>
+  <ul>
+    <li><strong>Separate the reasoning from the answer:</strong> ask for the final answer in a marked field, so code can read it without parsing the reasoning.</li>
+    <li><strong>It costs tokens and time:</strong> reasoning can be several times longer than the answer. Use it where it measurably helps.</li>
+    <li><strong>It is not an explanation you can trust:</strong> the written steps are generated text; they may not reflect how the answer was produced. Check results, not only reasoning.</li>
+  </ul>
+</section>
+
+<section class="sec" id="versions">
+  <h2><span class="n">9</span>Prompts as versioned code</h2>
+  <p>A prompt change can change every answer, so treat prompts like code: store them in files in the repository, give each a version, record the version with every logged request (lesson 6.5), review changes, and run the evaluation set before releasing a new version (lesson 6.1). Templates with named slots (<code>{question}</code>, <code>{documents}</code>) keep the fixed text separate from the data, which also helps prompt caching.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">10</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you make a prompt reliable?</span><span class="chev"></span></summary>
+    <div class="ans"><p>State the role, task, what matters, output format, constraints and how to handle unclear cases; mark data clearly; give a few examples for tricky formats; then test it on a set of real inputs and measure, changing one thing at a time. Version it and re-run the tests on every change.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What is prompt injection and how do you defend against it?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Text in the input (a user message, a document, a web page) that tries to give the model new instructions. Defences: mark untrusted data and tell the model it is data, keep secrets out of prompts, enforce permissions and actions in code, validate outputs, and test with injection cases. Prompt wording alone cannot fully prevent it.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Few-shot or zero-shot?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Zero-shot (instructions only) is cheaper and often enough for clear tasks. Few-shot examples help with unusual formats, subtle labelling rules and consistent style. Choose by measuring both on the same test set, and keep examples representative and varied.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"There is a magic phrase that makes models smarter."</div><div class="d">Gains come from clear specification and examples, measured on real inputs; phrases that help one model can hurt another.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The system message is a security boundary."</div><div class="d">It is a strong hint. Users and documents can still steer the model; enforce rules in code.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Longer prompts are always better."</div><div class="d">Each line should remove a guess. Irrelevant text costs tokens and can distract the model.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Drag the number of few-shot examples and watch the cost of every request grow.</p>

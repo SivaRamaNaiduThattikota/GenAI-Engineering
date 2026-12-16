@@ -410,6 +410,56 @@ sys.exit(pytest.main([<span class="tk-s">"-q"</span>, <span class="tk-s">"-p"</s
   </ul>
 </section>
 
+<section class="sec" id="decisions">
+  <h2><span class="n">6</span>The design decisions, and why</h2>
+    <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">One place for every setting</div>
+    <p><code>Config</code> holds the base URL, model, timeout, retry count, history budget and prices, so switching from the stand-in server to a real provider, or from one model to another, is a configuration change (lesson 3.7).</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">A validated record of every call</div>
+    <p><code>CallLog</code> is a Pydantic model: each call's model, prompt version, attempts, time, tokens, cost and finish reason is checked and written as one JSON line. Cost and failures are visible from the first day (lessons 3.1, 3.3).</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Retries with backoff, and a timeout on every call</div>
+    <p>The flaky-server run showed why: without them, one slow or failing call would hang or crash the conversation (lesson 3.6). The SDK's own retries are switched off (<code>max_retries=0</code>) so the behaviour is explicit.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Two routes: tools or streamed chat</div>
+    <p>Questions that need tools get one round of validated tool calls (lesson 3.5); everything else is streamed so the user sees text at once (lesson 3.4). History is trimmed to a word budget so long chats do not grow without limit (lesson 2.9).</p></div></div>
+  <div class="point"><div class="point-n">5</div><div>
+    <div class="point-t">Tests against a local stand-in server</div>
+    <p>Tests run without paid keys, fast and repeatable, and can force failures on purpose. Real-model tests are added later as a separate, slower evaluation (lesson 6.1).</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Testing against a stand-in server is like developing a report against a small, fixed sample dataset: results are predictable, so you can tell whether a change broke something. The production dataset is used later to check real performance.</p></div></div>
+</section>
+
+<section class="sec" id="gaps">
+  <h2><span class="n">7</span>What this assistant does not handle yet</h2>
+  <ul>
+    <li><strong>Your own documents:</strong> it knows only what is in the prompt and its tools. Stage 4 adds retrieval with citations.</li>
+    <li><strong>Long tasks:</strong> no saved state or recovery across crashes (Stage 5).</li>
+    <li><strong>Measurement:</strong> tests check behaviour, not answer quality on real questions (Stage 6).</li>
+    <li><strong>Security:</strong> no defences yet against injected instructions in tool results (lesson 6.4).</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Walk me through the architecture of a simple LLM assistant.</span><span class="chev"></span></summary>
+    <div class="ans"><p>A client sends the conversation; the application builds the prompt from a versioned template, trims history to a budget, routes the request (tools or plain chat), calls the model with tool definitions when needed, runs requested tools with validated arguments, streams plain answers, and returns the reply. Around it: settings in one config, timeouts, retries with backoff, a validated log of tokens and cost per call, and tests against a stand-in server. In production a fallback model and a step-limited tool loop are added.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you test code that calls an LLM?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Unit tests with a stand-in or mocked model that returns fixed responses, including malformed ones and errors, to test parsing, validation, retries and tool handling deterministically. Separately, an evaluation suite with the real model on labelled cases measures quality.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What would you add before putting this assistant in front of customers?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Grounding in company documents with citations, an evaluation set and release gate, injection defences and permission checks, observability with traces and cost, rate limiting, and a staged rollout with monitoring.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"If the tests pass, the assistant is good."</div><div class="d">Stand-in tests prove the code handles responses correctly; answer quality needs an evaluation with the real model.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Error handling can come later."</div><div class="d">The flaky-server run showed failures are normal; designs without timeouts and retries fail on day one.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A milestone app is ready for users."</div><div class="d">It is a foundation: documents, measurement, security and operations come in Stages 4 to 6.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Replay the logged calls of the milestone session one by one.</p>

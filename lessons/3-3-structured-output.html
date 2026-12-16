@@ -318,6 +318,73 @@ accepted on attempt 2: category='billing' priority=5 summary='Charged twice' nee
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Use this order: a Pydantic model as the single definition of the shape; schema-constrained output where the provider supports it; validation of every reply in your code; a bounded repair loop; and logging of every validation failure with the prompt version, so you can see which fields the model struggles with and improve the prompt or the schema.</p></div></div>
 </section>
 
+<section class="sec" id="schema-by-hand">
+  <h2><span class="n">5</span>What the model actually sees: the JSON Schema</h2>
+  <p>A Pydantic model is turned into a <strong>JSON Schema</strong> before it is sent: a JSON description of the expected object. For a model like</p>
+  <p><code>class Ticket(BaseModel): category: Literal["billing", "bug", "other"]; urgent: bool; summary: str = Field(max_length=200)</code></p>
+  <p>the schema says, in plain terms: an object with three required properties; <code>category</code> is a string restricted to three values (<code>"enum"</code>); <code>urgent</code> is a boolean; <code>summary</code> is a string of at most 200 characters. The field names, the allowed values and any <code>description</code> you add are all the model learns about the task from the schema, so they deserve the same care as the prompt.</p>
+  <h3>A worked example: validating by hand</h3>
+  <p>The model returns <code>{"category": "Billing", "urgent": "yes", "summary": "Charged twice"}</code>. Check each field against the schema:</p>
+  <ul>
+    <li><code>category</code>: "Billing" is not one of "billing", "bug", "other" (case matters): <strong>fails</strong>.</li>
+    <li><code>urgent</code>: "yes" is a string, not a boolean. In strict mode it <strong>fails</strong>; Pydantic's default lax mode converts common strings such as "yes", "true" and "1" to <code>True</code>, so there it passes. Decide which behaviour you want and set it explicitly.</li>
+    <li><code>summary</code>: a string of 13 characters: passes.</li>
+  </ul>
+  <p>One error in lax mode, two in strict mode, each with a precise message, which is exactly what the repair step of section 4 sends back to the model. With the provider's strict structured-output mode, the decoder could not have produced these values in the first place (lesson 2.8).</p>
+</section>
+
+<section class="sec" id="schema-design">
+  <h2><span class="n">6</span>Designing schemas that models fill well</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Enums instead of free text</div>
+    <p>A fixed list of categories is easier to fill and to check than "describe the category". Add an "other" or "unclear" value so the model is not forced to pick a wrong one.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Descriptions on fields</div>
+    <p><code>Field(description="ISO date of the invoice, not the due date")</code> resolves ambiguity where it occurs.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Optional when unknown</div>
+    <p>A required field the input does not contain invites invention. Make it optional (or allow null) and handle the missing case in code.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Reasoning before the answer, if needed</div>
+    <p>Fields are generated in order. Putting a short <code>reasoning</code> field before <code>category</code> lets the model think before committing, at the cost of tokens.</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>A schema is a table definition with constraints: column types, <code>NOT NULL</code>, <code>CHECK (category IN ('billing', 'bug', 'other'))</code>. Validation is the insert failing on a bad row. Just as you would never load a CSV into a warehouse without a schema, never pass model output to other code without one.</p></div></div>
+</section>
+
+<section class="sec" id="business-rules">
+  <h2><span class="n">7</span>Valid is not the same as correct</h2>
+  <p>A schema guarantees shape and types. It cannot know that the total should equal the sum of the lines, that an end date must follow a start date, or that the customer id must exist. Add those as validators (<code>@field_validator</code>, <code>@model_validator</code>) or as checks after parsing, and decide what failure means: repair, retry, or send to a person (lessons 7.2, 7.7).</p>
+</section>
+
+<section class="sec" id="modes">
+  <h2><span class="n">8</span>Three ways to get structure</h2>
+  <ul>
+    <li><strong>Instructions only</strong> ("reply with JSON"): works most of the time, needs parsing, validation and repair.</li>
+    <li><strong>JSON mode:</strong> the provider guarantees valid JSON, but not your schema.</li>
+    <li><strong>Strict structured output / constrained decoding:</strong> the output must match the schema; still validate business rules.</li>
+  </ul>
+  <p>Tool calling (lesson 3.5) uses the same mechanism: tool arguments are structured output described by a schema.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">9</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you get reliable JSON out of an LLM?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Define the schema (for example with Pydantic), use the provider's strict structured-output mode when available, validate every response, send precise validation errors back for one repair attempt, and treat repeated failure as an error to handle. Then check business rules that a schema cannot express.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How would you design a schema for extracting invoice data?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Typed fields with descriptions, enums for categories, optional fields for things not always present, a list of line items with their own schema, and validators for formats and cross-field rules such as lines summing to the total.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What is the difference between JSON mode and structured outputs?</span><span class="chev"></span></summary>
+    <div class="ans"><p>JSON mode guarantees syntactically valid JSON. Structured outputs guarantee JSON that matches a given schema, by constraining which tokens may be generated. Neither guarantees the values are right.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Structured output means correct output."</div><div class="d">It means correctly shaped output. Values can still be wrong; validate business rules.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Make every field required."</div><div class="d">Required fields the input does not contain push the model to invent values. Allow 'unknown'.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Retry until it passes."</div><div class="d">Unlimited retries waste money on inputs the model cannot handle. Repair once, then fail or route to a person.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Step through one repair: an invalid reply, the feedback, and the corrected reply.</p>

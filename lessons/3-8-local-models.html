@@ -239,6 +239,61 @@ data left this computer: no (the server address is 127.0.0.1)</pre></div></div>
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Typical setups: Ollama or LM Studio for development and single users on a laptop; llama.cpp where only a CPU is available; vLLM (with the continuous batching of lesson 2.5) to serve many users from GPUs. In a company, "local" often means a model hosted inside the company's own cloud account, which gives the same data control with professional hardware. Before choosing it for data-protection reasons, confirm with the security or legal team what the hosted provider's contract already guarantees.</p></div></div>
 </section>
 
+<section class="sec" id="tools">
+  <h2><span class="n">5</span>The local toolbox</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">llama.cpp, Ollama, LM Studio</div>
+    <p>Run quantised models (GGUF files) on laptops, CPUs and small GPUs. Ollama and LM Studio add a model library, a simple command or app, and an OpenAI-compatible endpoint, so the code of this stage works with a base URL change (lesson 8.6).</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Hugging Face Transformers</div>
+    <p>A Python library that loads almost any open model; best for experiments, fine-tuning and research, slower for serving many users.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">vLLM, SGLang, TensorRT-LLM</div>
+    <p>Serving engines for GPUs with continuous batching and paged KV cache memory (lesson 8.4), for many users at once.</p></div></div>
+</section>
+
+<section class="sec" id="speed-by-hand">
+  <h2><span class="n">6</span>A worked example: how fast will it run?</h2>
+  <p>Generating one token reads all the weights from memory once (lesson 8.2). So a quick estimate of decode speed is memory bandwidth divided by model size:</p>
+  <ul>
+    <li>A 7B model in 4-bit is about 7 × 0.5 = 3.5 GB (plus a little overhead).</li>
+    <li>A laptop with 60 GB/s memory bandwidth: 60 ÷ 3.5 ≈ <strong>17 tokens per second</strong> at best.</li>
+    <li>A desktop GPU with 900 GB/s: 900 ÷ 3.5 ≈ <strong>250 tokens per second</strong> at best, in practice often half of that.</li>
+    <li>The same model in 16-bit (14 GB) on the laptop: 60 ÷ 14 ≈ 4 tokens per second, too slow for chat.</li>
+  </ul>
+  <p>This is why quantisation is the norm locally: it fits the model in memory and multiplies the speed at the same time. Prompt processing (prefill) uses the compute units instead and is usually much faster per token.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Like a query that scans a whole table on every run: its speed is set by how fast the disk can read the table, not by the arithmetic. Making the table smaller (compression, like quantisation) is the most direct way to make it faster.</p></div></div>
+</section>
+
+<section class="sec" id="when-local">
+  <h2><span class="n">7</span>Privacy, licences and quality</h2>
+  <ul>
+    <li><strong>Privacy:</strong> nothing leaves the machine, which makes local models attractive for sensitive drafts and offline work. The machine itself must still be secured, and logs protected.</li>
+    <li><strong>Licences:</strong> open weights come with licences that may limit commercial use or large deployments (lesson 8.1). Check before building a product on one.</li>
+    <li><strong>Quality:</strong> small local models are good at summarising, rewriting, classification and simple extraction, and weaker at complex reasoning and rare knowledge. Evaluate on your task; do not assume.</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How much memory does a 7B model need, and how fast will it run?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Parameters × bytes per parameter: about 14 GB in 16-bit, 7 GB in 8-bit, 3.5 GB in 4-bit, plus the KV cache and overhead. Decode speed is roughly memory bandwidth ÷ model size, for example 60 GB/s ÷ 3.5 GB ≈ 17 tokens per second on a laptop.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">When would you run a model locally rather than call an API?</span><span class="chev"></span></summary>
+    <div class="ans"><p>When data must not leave the device or network, when offline use is needed, for cheap high-volume simple tasks on owned hardware, or for development and testing. Not when the task needs the strongest models or when operating hardware is not worth it at the volume.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What does quantisation trade away?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Precision of the weights: fewer bits per weight reduce memory and raise speed, at a small quality cost that grows below 4 bits and is larger for small models. Measure the quantised model on your evaluation set.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Local models are free."</div><div class="d">Hardware, electricity and maintenance cost money, and speed may be low. They are free of per-token fees, not of cost.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A model that fits in memory will be fast enough."</div><div class="d">Fitting is the first check; tokens per second (bandwidth ÷ size) decides whether it is usable.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Local means private by default."</div><div class="d">The data stays local, but the machine, logs and any downloaded tools still need securing.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Drag the number of bits per weight and watch the size fall and, at some point, the quality break.</p>

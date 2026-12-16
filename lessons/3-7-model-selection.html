@@ -163,6 +163,70 @@ needs accuracy &gt;= 50% and p95 &lt;= 0.2s -&gt; tiny-1</pre></div></div>
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Make the model a configuration value, not something hard-coded across the program: one setting per task, read at start-up. Then trying a new model is a config change plus one evaluation run, and a fallback (lesson 3.6) is just a second entry. Teams that do this re-evaluate when prices drop or a new model appears, and often find a model several times cheaper that is just as good for their task.</p></div></div>
 </section>
 
+<section class="sec" id="benchmarks">
+  <h2><span class="n">4</span>Public benchmarks against your own test</h2>
+  <p>Leaderboards rank models on public test sets: knowledge quizzes, maths problems, coding tasks, human preference votes. They are useful for a first shortlist and nearly useless for the final choice:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">They measure someone else's task</div>
+    <p>A model that wins at competition maths may be average at extracting fields from your invoices.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">They saturate and leak</div>
+    <p>Top models cluster near the maximum score, and benchmark questions can end up in training data (lesson 2.6).</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">They ignore your constraints</div>
+    <p>Latency, cost, data rules, context length and feature support (structured output, tools, images) decide as much as quality.</p></div></div>
+  <p>The method is the one of section 2: shortlist three or four models, run them on 50 to 300 of your own labelled cases, and compare quality, cost and latency side by side.</p>
+</section>
+
+<section class="sec" id="cost-per-task">
+  <h2><span class="n">5</span>A worked example: cost per task, not per token</h2>
+  <p>Two models for summarising support tickets. Model A costs $0.15 / $0.60 per million input / output tokens; model B costs $2.50 / $10. Each ticket is 1,500 tokens in, 150 out.</p>
+  <ul>
+    <li>Model A per ticket: (1,500 × 0.15 + 150 × 0.60) ÷ 1,000,000 = (225 + 90) ÷ 1,000,000 = <strong>$0.000315</strong>.</li>
+    <li>Model B per ticket: (1,500 × 2.50 + 150 × 10) ÷ 1,000,000 = (3,750 + 1,500) ÷ 1,000,000 = <strong>$0.00525</strong>, about 17 times more.</li>
+    <li>At 200,000 tickets a month: A about $63, B about $1,050.</li>
+  </ul>
+  <p>Now quality: on 200 labelled tickets, A is acceptable on 88%, B on 95%. If every unacceptable summary costs an agent 2 minutes at $0.50 a minute ($1), the monthly cost of errors is 200,000 × 0.12 × $1 = $24,000 for A and 200,000 × 0.05 × $1 = $10,000 for B. Model B is the cheaper choice overall, by about $13,000 a month, even though it is 17 times more expensive per token. The cost of errors usually dominates the cost of tokens.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Like choosing a capacity tier by total cost of ownership rather than list price: a cheaper tier that makes reports time out costs more in analysts' time than the price difference. Put both costs in one measure before deciding.</p></div></div>
+</section>
+
+<section class="sec" id="features">
+  <h2><span class="n">6</span>A checklist beyond quality</h2>
+  <ul>
+    <li><strong>Context window and output limit</strong> for your longest inputs and answers (lesson 2.9).</li>
+    <li><strong>Features:</strong> strict structured output, tool calling, parallel tools, images, audio, prompt caching, batch API.</li>
+    <li><strong>Latency:</strong> time to first token and tokens per second at your prompt sizes, at your peak hours.</li>
+    <li><strong>Limits:</strong> rate limits for your account tier, and how quickly they can be raised.</li>
+    <li><strong>Data handling:</strong> region, retention, use of data for training, contracts and certifications required by your company.</li>
+    <li><strong>Lifecycle:</strong> how long the model version will be available and how deprecations are announced.</li>
+  </ul>
+</section>
+
+<section class="sec" id="versions">
+  <h2><span class="n">7</span>Model versions change under you</h2>
+  <p>Hosted models are updated and retired. A name like "the latest model" can point to a new version that behaves differently, and dated versions are eventually switched off. Pin an exact model version in configuration, log it with every request (lesson 6.5), re-run the evaluation set before moving to a new version (lesson 6.1), and keep the code able to switch models by changing configuration alone.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you choose a model for a new feature?</span><span class="chev"></span></summary>
+    <div class="ans"><p>From the requirements: quality bar, latency, cost per task, data rules, features and context needed. Shortlist a few models, evaluate them on your own labelled cases, compare quality, cost per task including the cost of errors, and latency, then pin the chosen version and keep the code model-agnostic.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">When does it make sense to use two models in one feature?</span><span class="chev"></span></summary>
+    <div class="ans"><p>When requests differ: a cheap model for easy or high-volume cases and a strong one for hard cases (routing), or a cheap model first with escalation when a check fails (cascade). It pays when the router is reliable and the evaluation shows quality holds.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">A provider announces your model will be retired in three months. What do you do?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Shortlist replacements, run the evaluation set and latency tests, compare cost, check prompts that may need changes, roll out the new version behind a flag as a canary, compare metrics, and switch fully before the retirement date.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The top of the leaderboard is the best model for us."</div><div class="d">It is the best on someone else's test. Measure on yours.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The cheapest model per token is the cheapest choice."</div><div class="d">Errors cost money too; include them in the comparison.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Model names are stable."</div><div class="d">Aliases move to new versions and old versions retire. Pin versions and re-evaluate before changing.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Drag the accuracy requirement and watch which models qualify and which the rule picks.</p>

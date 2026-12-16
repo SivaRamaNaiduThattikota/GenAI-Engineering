@@ -236,6 +236,63 @@ answered by backup in 0.19s: 'is very lazy'</pre></div></div>
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Fallbacks between different models change behaviour: prompts tuned for one model may work worse on another, and structured-output support differs. Test the fallback path with your evaluation set (lesson 3.2) like the main one. For very high traffic, add a <strong>circuit breaker</strong>: after many failures in a row, skip the primary for a while instead of paying its timeouts on every request. And make retried actions <strong>idempotent</strong>: a tool call that sends an email (lesson 3.5) must not send it twice because the confirmation was lost and the request repeated.</p></div></div>
 </section>
 
+<section class="sec" id="status-table">
+  <h2><span class="n">5</span>Which errors to retry</h2>
+  <ul>
+    <li><strong>408 and timeouts, 429 (rate limited), 500, 502, 503, 504, connection errors:</strong> temporary. Retry with backoff, and honour a <code>Retry-After</code> header when there is one.</li>
+    <li><strong>400 (bad request), 401 (bad key), 403 (not allowed), 404, 422 (invalid body):</strong> permanent for this request. Retrying sends the same mistake again; fix the request or report the error.</li>
+    <li><strong>Content filter or context-length errors:</strong> permanent as sent; shorten the input or change it, do not repeat it.</li>
+  </ul>
+</section>
+
+<section class="sec" id="backoff-by-hand">
+  <h2><span class="n">6</span>A worked example: a backoff schedule by hand</h2>
+  <p>Exponential backoff with a base of 0.5 s, doubling each time, capped at 8 s, with full jitter (a random wait between 0 and the computed delay):</p>
+  <ul>
+    <li>Attempt 1 fails: maximum wait 0.5 × 2⁰ = 0.5 s, so a random wait in 0 to 0.5 s.</li>
+    <li>Attempt 2 fails: 0.5 × 2¹ = 1 s.</li>
+    <li>Attempt 3 fails: 2 s. Attempt 4: 4 s. Attempt 5: 8 s (the cap).</li>
+    <li>Worst case before giving up after 5 retries: 0.5 + 1 + 2 + 4 + 8 = 15.5 s of waiting, plus the time of the attempts themselves.</li>
+  </ul>
+  <p>That total must fit the latency budget: for a chat answer, 15 seconds of retries is already too long, so interactive paths use fewer retries and fail over to a fallback (section 4), while batch jobs can retry longer. Jitter matters because when a provider recovers from an outage, thousands of clients retrying at exactly 1, 2 and 4 seconds would hit it at the same moments.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Like a scheduled refresh that retries after a gateway timeout but not after a credentials error: some failures fix themselves with time, others need someone to change something. Retrying a credentials error every minute only fills the log.</p></div></div>
+</section>
+
+<section class="sec" id="idempotent">
+  <h2><span class="n">7</span>Retries and side effects</h2>
+  <p>A timeout does not tell you whether the request failed or only the answer got lost. For a model call that only generates text, retrying is harmless, apart from cost. For anything that writes (sending an email, creating a ticket, charging a card), a blind retry can do it twice. Give each intended action an idempotency key so the receiver can recognise a repeat (lessons 5.3, 5.5).</p>
+</section>
+
+<section class="sec" id="circuit">
+  <h2><span class="n">8</span>Rate limits and circuit breakers</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Stay under the limit</div>
+    <p>Providers limit requests and tokens per minute. A small client-side limiter (a budget of tokens per minute shared by all workers) avoids most 429s instead of reacting to them.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Stop calling a failing service</div>
+    <p>A circuit breaker counts recent failures; above a threshold it "opens" and fails fast for a short time without calling, then lets a test request through. This protects both your users' waiting time and the struggling service.</p></div></div>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">9</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you make LLM calls resilient?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Timeouts on every call; retries with exponential backoff and jitter only for temporary errors, honouring Retry-After; a fallback model or provider; idempotency keys for actions; client-side rate limiting; a circuit breaker for sustained outages; and logging and alerts on error rates.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Why add jitter to backoff?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Without it, many clients that failed at the same moment retry at the same moments again, creating waves of load that keep the service overloaded. Random waits spread the retries out.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">When should you not retry?</span><span class="chev"></span></summary>
+    <div class="ans"><p>For permanent errors (bad request, authentication, permission, invalid input, context too long), and for non-idempotent actions without an idempotency key. Retrying those wastes time or causes duplicate side effects.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"More retries means more reliable."</div><div class="d">Past a few, retries only add waiting and load. Fail over or fail clearly.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A timeout means nothing happened."</div><div class="d">The request may have succeeded and only the reply was lost; protect writes with idempotency keys.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The SDK retries, so I am covered."</div><div class="d">Default retries may not match your latency budget or error types; configure them and know what they do.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Drag the failure rate and see how much each extra attempt buys.</p>

@@ -248,6 +248,61 @@ a full 40-token answer would have taken about 1.29 s</pre></div></div>
   </ul>
 </section>
 
+<section class="sec" id="sse-by-hand">
+  <h2><span class="n">6</span>A worked example: decoding a stream by hand</h2>
+  <p>A stream arrives as lines of text. Suppose the network delivers these bytes in three pieces:</p>
+  <ul>
+    <li>Piece 1: <code>data: {"delta": "Hel</code></li>
+    <li>Piece 2: <code>lo"}\n\ndata: {"delta": " world"}\n\n</code></li>
+    <li>Piece 3: <code>data: [DONE]\n\n</code></li>
+  </ul>
+  <p>A correct reader keeps a buffer and only parses complete events, which end with a blank line:</p>
+  <ol>
+    <li>After piece 1 the buffer has no blank line yet: parse nothing. Parsing now would fail on the cut-off JSON.</li>
+    <li>After piece 2 the buffer holds two complete events: <code>{"delta": "Hello"}</code> and <code>{"delta": " world"}</code>. Print "Hello", then " world".</li>
+    <li>After piece 3: <code>[DONE]</code>, stop.</li>
+  </ol>
+  <p>Network pieces and events do not line up; that is the single most common streaming bug. SDKs handle it for you, but anyone writing a proxy or a browser client meets it.</p>
+</section>
+
+<section class="sec" id="ttft">
+  <h2><span class="n">7</span>Measuring a stream</h2>
+  <p>Two numbers describe a streamed answer, and they have different causes:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Time to first token (TTFT)</div>
+    <p>From sending the request to the first content. Set by network, queueing at the provider, and prefill of the prompt (lesson 8.2). Long prompts raise it.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Tokens per second</div>
+    <p>The pace after that, set by the model's decode speed. A 400-token answer at 50 tokens per second takes 8 seconds to finish.</p></div></div>
+  <p>Users judge speed mostly by TTFT, so it belongs in the latency budget (lesson 10.1) and on the dashboard (lesson 6.5) as its own number.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Like a report that shows the first visuals while the rest of the page is still querying: the total load time is unchanged, but the page feels responsive because something useful appears quickly.</p></div></div>
+</section>
+
+<section class="sec" id="stream-structured">
+  <h2><span class="n">8</span>Streaming structured output and tool calls</h2>
+  <p>Streams carry more than text. Tool-call arguments arrive in pieces too, and a JSON object cannot be validated until it is complete. Two patterns: show text as it streams but buffer structured parts until they finish; or use a streaming JSON parser that exposes fields as they complete (useful for showing a summary field early). Always validate the final object, not the partial ones.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">9</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Why stream LLM responses?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Generation is sequential, so a long answer can take many seconds. Streaming shows tokens as they are produced, which cuts perceived latency to the time to first token and lets users stop an answer early.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What are server-sent events?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A simple HTTP protocol where the server keeps the response open and sends events as lines starting with 'data:', each ended by a blank line. LLM APIs use it to send chunks of the answer, ending with a final event such as [DONE].</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What changes when a client stops reading a stream?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The client should close the connection so the server can stop generating and stop billing for unneeded tokens; servers should detect the disconnect and cancel the work. Usage for the tokens already generated is still charged.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Streaming makes the model faster."</div><div class="d">Total time is the same; only the first content appears sooner.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Each network chunk is one event."</div><div class="d">Chunks and events do not line up; buffer until an event is complete.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Usage numbers are known only with non-streamed calls."</div><div class="d">Most APIs can send usage in the last streamed event; ask for it and log it.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Press Play to watch the same answer arrive with and without streaming.</p>
