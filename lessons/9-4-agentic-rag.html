@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>9.4 · Agentic RAG</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l9-4" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 9 · Advanced RAG</span></div>
+  <h1>9.4 Agentic RAG</h1>
+  <p>Standard RAG searches once and answers with whatever came back. Lesson 9.3 joined facts with a graph built in advance; agentic RAG does it at question time instead: after each search, the model decides whether it has enough to answer, and if not, what to search for next. This lesson builds that loop on the Stage 4 index, with a step limit and an explicit "give up", and compares it with a single search on questions that need a bridge, simple questions, and a question the documents cannot answer.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 9</span><span class="chip">1 real run</span><span class="chip">Python</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="idea">
+  <h2><span class="n">1</span>Retrieval as a loop</h2>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 196" role="img" aria-label="Search, judge, next query loop with a step limit">
+      <defs><marker id="m94" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="50" width="100" height="40" rx="9" class="box "/><text x="50.0" y="74.0" class="mid v">question</text>
+      <rect x="150" y="50" width="110" height="40" rx="9" class="box t"/><text x="205.0" y="74.0" class="mid w">search</text>
+      <rect x="310" y="50" width="130" height="46" rx="9" class="box o"/><text x="375.0" y="69.5" class="mid w">enough to</text><text x="375.0" y="84.5" class="mid w">answer?</text>
+      <rect x="500" y="10" width="130" height="44" rx="9" class="box g"/><text x="565.0" y="28.5" class="mid w">answer with</text><text x="565.0" y="43.5" class="mid w">citations</text>
+      <rect x="500" y="100" width="130" height="44" rx="9" class="box p"/><text x="565.0" y="118.5" class="mid w">next query</text><text x="565.0" y="133.5" class="mid w">or give up</text>
+      <path d="M102 70 L148 70" class="arr " marker-end="url(#m94)"/>
+      <path d="M262 72 L308 72" class="arr " marker-end="url(#m94)"/>
+      <path d="M442 62 L498 34" class="arr " marker-end="url(#m94)"/>
+      <path d="M442 84 L498 120" class="arr " marker-end="url(#m94)"/>
+      <path d="M565 146 L565 166 L205 166 L205 92" class="arr " marker-end="url(#m94)"/>
+      <text x="470" y="30" style="text-anchor:middle;font-size:11px">yes</text>
+      <text x="470" y="116" style="text-anchor:middle;font-size:11px">no</text>
+      <text x="385" y="182" style="text-anchor:middle;font-size:11.5px">at most 3 searches</text>
+    </svg></div>
+    <figcaption>Agentic retrieval. After each search the model judges whether it can answer; if not, it writes the next query from what it found, within a fixed step limit, or stops and says it does not know.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Agentic RAG</strong> puts retrieval inside an agent loop (lesson 5.1): the model calls a search tool, reads the results, and decides to answer, search again with a new query, or stop. Related patterns include <strong>corrective RAG</strong> (grade the retrieved chunks and search again when they are poor) and <strong>self-checking</strong> (verify the draft answer against the sources before replying).</p></div></div>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">2</span>The loop</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">agentic.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 78 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> re
+
+<span class="tk-k">from</span> rag9 <span class="tk-k">import</span> Index, chunks_by_heading, covers
+
+index = Index(chunks_by_heading())
+ENTITIES = [<span class="tk-s">"Starter"</span>, <span class="tk-s">"Team"</span>, <span class="tk-s">"Enterprise"</span>, <span class="tk-s">"E-1042"</span>, <span class="tk-s">"E-2210"</span>, <span class="tk-s">"E-3007"</span>, <span class="tk-s">"SSO"</span>, <span class="tk-s">"status page"</span>, <span class="tk-s">"Admins"</span>, <span class="tk-s">"API keys"</span>]
+ANSWER = {<span class="tk-s">"price"</span>: <span class="tk-s">r"\$\d+|\bcustom\b"</span>, <span class="tk-s">"days"</span>: <span class="tk-s">r"\d+ days|backup days"</span>, <span class="tk-s">"code"</span>: <span class="tk-s">r"E-\d{4}"</span>, <span class="tk-s">"address"</span>: <span class="tk-s">r"status\.\S+"</span>, <span class="tk-s">"yes/no"</span>: <span class="tk-s">r"can bring|cannot|can be"</span>}
+
+<span class="tk-c"># question, answer type, what the answer must be about, documents needed</span>
+QUESTIONS = [
+    (<span class="tk-s">"How much does single sign-on cost?"</span>, <span class="tk-s">"price"</span>, [<span class="tk-s">"sign-on"</span>, <span class="tk-s">"sso"</span>], [{<span class="tk-s">"security"</span>}, {<span class="tk-s">"plans"</span>}]),
+    (<span class="tk-s">"How long are backups kept on the plan that includes SSO?"</span>, <span class="tk-s">"days"</span>, [<span class="tk-s">"sso"</span>], [{<span class="tk-s">"security"</span>}, {<span class="tk-s">"backups"</span>, <span class="tk-s">"plans"</span>}]),
+    (<span class="tk-s">"Can customers with custom pricing bring their own encryption keys?"</span>, <span class="tk-s">"yes/no"</span>, [<span class="tk-s">"custom"</span>], [{<span class="tk-s">"plans"</span>}, {<span class="tk-s">"backups"</span>}]),
+    (<span class="tk-s">"Which error do API calls get after the key owner is removed?"</span>, <span class="tk-s">"code"</span>, [<span class="tk-s">"removed"</span>], [{<span class="tk-s">"members"</span>, <span class="tk-s">"errors"</span>}]),
+    (<span class="tk-s">"What is the address of the page that shows outages?"</span>, <span class="tk-s">"address"</span>, [<span class="tk-s">"status"</span>, <span class="tk-s">"outage"</span>], [{<span class="tk-s">"status"</span>}]),
+    (<span class="tk-s">"How long are backups kept on Team?"</span>, <span class="tk-s">"days"</span>, [<span class="tk-s">"team"</span>], [{<span class="tk-s">"backups"</span>, <span class="tk-s">"plans"</span>}]),
+    (<span class="tk-s">"What does the Platinum plan cost?"</span>, <span class="tk-s">"price"</span>, [<span class="tk-s">"platinum"</span>], []),          <span class="tk-c"># not in the documents at all</span>
+]
+
+
+FOLLOW_UP = {<span class="tk-s">"price"</span>: <span class="tk-s">"price per month"</span>, <span class="tk-s">"days"</span>: <span class="tk-s">"how long backups are kept"</span>, <span class="tk-s">"code"</span>: <span class="tk-s">"error code"</span>, <span class="tk-s">"address"</span>: <span class="tk-s">"page address"</span>}
+
+
+<span class="tk-k">def</span> <span class="tk-f">mentions</span>(text, term):
+    <span class="tk-k">return</span> re.search(<span class="tk-s">rf"</span><span class="tk-s">\b</span>{re.escape(term)}<span class="tk-s">\b</span><span class="tk-s">"</span>, text.lower()) <span class="tk-k">is</span> <span class="tk-k">not</span> <span class="tk-k">None</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">linked</span>(about, context):
+    <span class="tk-s">"""The question's subject, plus every entity mentioned next to it in what was found so far."""</span>
+    terms = <span class="tk-f">set</span>(about)
+    <span class="tk-k">for</span> c <span class="tk-k">in</span> context:
+        <span class="tk-k">if</span> <span class="tk-f">any</span>(mentions(c.text, t) <span class="tk-k">for</span> t <span class="tk-k">in</span> about):
+            terms |= {e.lower() <span class="tk-k">for</span> e <span class="tk-k">in</span> ENTITIES <span class="tk-k">if</span> e <span class="tk-k">in</span> c.text}
+    <span class="tk-k">return</span> terms
+
+
+<span class="tk-k">def</span> <span class="tk-f">enough</span>(kind, about, context):
+    <span class="tk-s">"""Stand-in for the model's judgement 'Can I answer this from what I have?': a chunk must contain an answer
+    of the right type and be about the subject or something linked to it."""</span>
+    terms = linked(about, context)
+    <span class="tk-k">return</span> <span class="tk-f">any</span>(re.search(ANSWER[kind], c.text) <span class="tk-k">and</span> <span class="tk-f">any</span>(mentions(c.text, t) <span class="tk-k">for</span> t <span class="tk-k">in</span> terms) <span class="tk-k">for</span> c <span class="tk-k">in</span> context)
+
+
+<span class="tk-k">def</span> <span class="tk-f">next_query</span>(question, kind, about, context, asked):
+    <span class="tk-s">"""Stand-in for 'What should I search next?': follow an entity found next to the subject that has not been
+    searched yet, asking for the kind of answer still missing."""</span>
+    <span class="tk-k">for</span> e <span class="tk-k">in</span> <span class="tk-f">sorted</span>(linked(about, context) - <span class="tk-f">set</span>(about)):
+        <span class="tk-k">if</span> <span class="tk-f">all</span>(e <span class="tk-k">not</span> <span class="tk-k">in</span> q.lower() <span class="tk-k">for</span> q <span class="tk-k">in</span> asked):
+            <span class="tk-k">return</span> <span class="tk-s">f"</span>{e}<span class="tk-s"> </span>{FOLLOW_UP.get(kind, question)}<span class="tk-s">"</span>
+    <span class="tk-k">if</span> about[<span class="tk-n">0</span>] <span class="tk-k">not</span> <span class="tk-k">in</span> asked:                            <span class="tk-c"># nothing linked yet: look up the subject on its own</span>
+        <span class="tk-k">return</span> about[<span class="tk-n">0</span>]
+    <span class="tk-k">return</span> <span class="tk-k">None</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">agent</span>(question, kind, about, max_steps=<span class="tk-n">3</span>):
+    context, queries, q = [], [], question
+    <span class="tk-k">for</span> step <span class="tk-k">in</span> <span class="tk-f">range</span>(max_steps):
+        queries.append(q)
+        context += [c <span class="tk-k">for</span> c <span class="tk-k">in</span> index.search(q) <span class="tk-k">if</span> c <span class="tk-k">not</span> <span class="tk-k">in</span> context]
+        <span class="tk-k">if</span> enough(kind, about, context):
+            <span class="tk-k">return</span> context, queries, <span class="tk-s">"answered"</span>
+        q = next_query(question, kind, about, context, queries)
+        <span class="tk-k">if</span> q <span class="tk-k">is</span> <span class="tk-k">None</span>:
+            <span class="tk-k">return</span> context, queries, <span class="tk-s">"gave up"</span>
+    <span class="tk-k">return</span> context, queries, <span class="tk-s">"step limit"</span>
+
+
+<span class="tk-f">print</span>(<span class="tk-s">"question                                                 one search   agent   searches  ended"</span>)
+total = <span class="tk-n">0</span>
+<span class="tk-k">for</span> question, kind, about, need <span class="tk-k">in</span> QUESTIONS:
+    one = covers([c.doc_id <span class="tk-k">for</span> c <span class="tk-k">in</span> index.search(question)], need)
+    context, queries, why = agent(question, kind, about)
+    total += <span class="tk-f">len</span>(queries)
+    a = <span class="tk-s">"-"</span> <span class="tk-k">if</span> <span class="tk-k">not</span> need <span class="tk-k">else</span> <span class="tk-s">"found"</span> <span class="tk-k">if</span> covers([c.doc_id <span class="tk-k">for</span> c <span class="tk-k">in</span> context], need) <span class="tk-k">else</span> <span class="tk-s">"MISSED"</span>
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{question[:<span class="tk-n">54</span>]:<span class="tk-s">54s</span>}<span class="tk-s">  </span>{<span class="tk-s">'-'</span> <span class="tk-k">if</span> <span class="tk-k">not</span> need <span class="tk-k">else</span> <span class="tk-s">'found'</span> <span class="tk-k">if</span> one <span class="tk-k">else</span> <span class="tk-s">'MISSED'</span>:<span class="tk-s">6s</span>}<span class="tk-s">      </span>{a:<span class="tk-s">6s</span>}<span class="tk-s">     </span>{<span class="tk-f">len</span>(queries)}<span class="tk-s">     </span>{why}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\naverage searches per question: </span>{total / <span class="tk-f">len</span>(QUESTIONS):<span class="tk-s">.1f</span>}<span class="tk-s">"</span>)
+context, queries, why = agent(*QUESTIONS[<span class="tk-n">0</span>][:<span class="tk-n">3</span>])
+<span class="tk-f">print</span>(<span class="tk-s">"queries for question 1:"</span>, queries)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>question                                                 one search   agent   searches  ended
+  How much does single sign-on cost?                      MISSED      found      2     answered
+  How long are backups kept on the plan that includes SS  found       found      1     answered
+  Can customers with custom pricing bring their own encr  MISSED      found      2     answered
+  Which error do API calls get after the key owner is re  found       found      1     answered
+  What is the address of the page that shows outages?     found       found      1     answered
+  How long are backups kept on Team?                      found       found      1     answered
+  What does the Platinum plan cost?                       -           -          2     gave up
+
+average searches per question: 1.4
+queries for question 1: ['How much does single sign-on cost?', 'enterprise price per month']</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>QUESTIONS</code></strong> holds each question with the type of answer it needs (a price, a number of days, an error code ...), its subject (what the answer must be about), and the documents needed. The last question asks about a plan that does not exist.</li>
+    <li><strong><code>linked</code></strong> starts from the subject and adds every known entity mentioned in a found chunk that also mentions the subject. On the security page, "single sign-on" sits next to "Enterprise", so Enterprise becomes linked.</li>
+    <li><strong><code>enough</code></strong> stands in for the model's judgement "can I answer from this?": some found chunk must contain an answer of the right type (<code>ANSWER</code> holds a regular expression per type, with <code>\b</code> word boundaries so "custom" does not match "Customers") and be about the subject or a linked entity.</li>
+    <li><strong><code>next_query</code></strong> stands in for "what should I search next?": follow a linked entity not yet searched, asking for the missing kind of answer ("enterprise price per month"); if nothing is linked yet, search the subject on its own; otherwise give up.</li>
+    <li><strong><code>agent</code></strong> runs at most 3 searches, keeps every new chunk, and returns the context, the queries and why it stopped.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The two bridge questions that one search missed are found</strong> with a second search each. For "How much does single sign-on cost?" the second query is "enterprise price per month", the step a person would take.</li>
+    <li><strong>Simple questions stop after one search,</strong> so the loop costs nothing extra when it is not needed: 1.4 searches per question on average.</li>
+    <li><strong>The Platinum question ends with "gave up"</strong> after 2 searches. Stopping is a designed outcome: the answer step then says "I don't know" instead of answering from loosely related chunks.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">The judge is the hard part</div>
+    <p>Here the "enough?" and "next query" decisions are simple rules, standing in for model calls. In a real system they are prompts to a model, and they fail in two directions: stopping too early with a plausible but wrong chunk, or searching on and on. Evaluate the loop on its own test set, log every query and decision in the trace (lesson 6.5), and keep a hard step limit and a token budget (lessons 5.1, 6.6).</p></div></div>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Give the model retrieval as a tool with a clear description, let it issue several queries in one turn where possible (parallel tool calls, lesson 5.4), and require citations in the final answer (lesson 4.7). Use agentic retrieval for research-style questions; keep single-shot RAG for quick lookups, where the extra latency is not worth it.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Pick a question and follow the searches. Green chunks are from the documents the answer needs.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 210" role="img" aria-label="The searches the agent made">
+      <text data-k="q0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,28px);text-anchor:start;font-size:12px">search 1: "How much does single sign-on cost?"</text>
+      <rect data-k="r00" rx="5" class="box g" style="opacity:1;x:0px;y:38px;width:140px;height:28px"/>
+      <text data-k="t00" x="0" y="0" class="w" style="opacity:1;transform:translate(70px,57px);text-anchor:middle;font-size:11.5px">security#0</text>
+      <rect data-k="r01" rx="5" class="box" style="opacity:1;x:150px;y:38px;width:140px;height:28px"/>
+      <text data-k="t01" x="0" y="0" style="opacity:1;transform:translate(220px,57px);text-anchor:middle;font-size:11.5px">backups#1</text>
+      <rect data-k="r02" rx="5" class="box" style="opacity:1;x:300px;y:38px;width:140px;height:28px"/>
+      <text data-k="t02" x="0" y="0" style="opacity:1;transform:translate(370px,57px);text-anchor:middle;font-size:11.5px">backups#2</text>
+      <text data-k="q1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,90px);text-anchor:start;font-size:12px">search 2: "enterprise price per month"</text>
+      <rect data-k="r10" rx="5" class="box g" style="opacity:1;x:0px;y:100px;width:140px;height:28px"/>
+      <text data-k="t10" x="0" y="0" class="w" style="opacity:1;transform:translate(70px,119px);text-anchor:middle;font-size:11.5px">plans#0</text>
+      <rect data-k="r11" rx="5" class="box" style="opacity:1;x:150px;y:100px;width:140px;height:28px"/>
+      <text data-k="t11" x="0" y="0" style="opacity:1;transform:translate(220px,119px);text-anchor:middle;font-size:11.5px">status#1</text>
+      <rect data-k="r12" rx="5" class="box" style="opacity:1;x:300px;y:100px;width:140px;height:28px"/>
+      <text data-k="t12" x="0" y="0" style="opacity:1;transform:translate(370px,119px);text-anchor:middle;font-size:11.5px">api-keys#2</text>
+      <text data-k="q2" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,152px);text-anchor:start;font-size:12px"></text>
+      <rect data-k="r20" rx="5" class="box" style="opacity:0;x:0px;y:162px;width:140px;height:28px"/>
+      <text data-k="t20" x="0" y="0" style="opacity:1;transform:translate(70px,181px);text-anchor:middle;font-size:11.5px"></text>
+      <rect data-k="r21" rx="5" class="box" style="opacity:0;x:150px;y:162px;width:140px;height:28px"/>
+      <text data-k="t21" x="0" y="0" style="opacity:1;transform:translate(220px,181px);text-anchor:middle;font-size:11.5px"></text>
+      <rect data-k="r22" rx="5" class="box" style="opacity:0;x:300px;y:162px;width:140px;height:28px"/>
+      <text data-k="t22" x="0" y="0" style="opacity:1;transform:translate(370px,181px);text-anchor:middle;font-size:11.5px"></text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real searches made by agent() in agentic.py.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["Q1","Q2","Q3","Q4","Q5","Q6","Q7"],"interval":1300,"start":0,"notes":["\"<b>How much does single sign-on cost?<\/b>\": 2 searches, answered.","\"<b>How long are backups kept on the plan that includes SSO?<\/b>\": 1 search, answered.","\"<b>Can customers with custom pricing bring their own encryption keys?<\/b>\": 2 searches, answered.","\"<b>Which error do API calls get after the key owner is removed?<\/b>\": 1 search, answered.","\"<b>What is the address of the page that shows outages?<\/b>\": 1 search, answered.","\"<b>How long are backups kept on Team?<\/b>\": 1 search, answered.","\"<b>What does the Platinum plan cost?<\/b>\": 2 searches, gave up."],"frames":[{"q0":{"tx":0,"ty":28,"t":"search 1: \"How much does single sign-on cost?\"","o":1,"c":"v"},"r00":{"x":0,"y":38,"w":140,"h":28,"o":1,"c":"box g"},"t00":{"tx":70,"ty":57,"t":"security#0","o":1,"c":"w"},"r01":{"x":150,"y":38,"w":140,"h":28,"o":1,"c":"box"},"t01":{"tx":220,"ty":57,"t":"backups#1","o":1,"c":""},"r02":{"x":300,"y":38,"w":140,"h":28,"o":1,"c":"box"},"t02":{"tx":370,"ty":57,"t":"backups#2","o":1,"c":""},"q1":{"tx":0,"ty":90,"t":"search 2: \"enterprise price per month\"","o":1,"c":"v"},"r10":{"x":0,"y":100,"w":140,"h":28,"o":1,"c":"box g"},"t10":{"tx":70,"ty":119,"t":"plans#0","o":1,"c":"w"},"r11":{"x":150,"y":100,"w":140,"h":28,"o":1,"c":"box"},"t11":{"tx":220,"ty":119,"t":"status#1","o":1,"c":""},"r12":{"x":300,"y":100,"w":140,"h":28,"o":1,"c":"box"},"t12":{"tx":370,"ty":119,"t":"api-keys#2","o":1,"c":""},"q2":{"tx":0,"ty":152,"t":"","o":1,"c":"v"},"r20":{"x":0,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t20":{"tx":70,"ty":181,"t":"","o":1,"c":""},"r21":{"x":150,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t21":{"tx":220,"ty":181,"t":"","o":1,"c":""},"r22":{"x":300,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t22":{"tx":370,"ty":181,"t":"","o":1,"c":""}},{"q0":{"tx":0,"ty":28,"t":"search 1: \"How long are backups kept on the plan that includes SSO?\"","o":1,"c":"v"},"r00":{"x":0,"y":38,"w":140,"h":28,"o":1,"c":"box g"},"t00":{"tx":70,"ty":57,"t":"backups#0","o":1,"c":"w"},"r01":{"x":150,"y":38,"w":140,"h":28,"o":1,"c":"box g"},"t01":{"tx":220,"ty":57,"t":"security#0","o":1,"c":"w"},"r02":{"x":300,"y":38,"w":140,"h":28,"o":1,"c":"box g"},"t02":{"tx":370,"ty":57,"t":"backups#1","o":1,"c":"w"},"q1":{"tx":0,"ty":90,"t":"","o":1,"c":"v"},"r10":{"x":0,"y":100,"w":140,"h":28,"o":0,"c":"box"},"t10":{"tx":70,"ty":119,"t":"","o":1,"c":""},"r11":{"x":150,"y":100,"w":140,"h":28,"o":0,"c":"box"},"t11":{"tx":220,"ty":119,"t":"","o":1,"c":""},"r12":{"x":300,"y":100,"w":140,"h":28,"o":0,"c":"box"},"t12":{"tx":370,"ty":119,"t":"","o":1,"c":""},"q2":{"tx":0,"ty":152,"t":"","o":1,"c":"v"},"r20":{"x":0,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t20":{"tx":70,"ty":181,"t":"","o":1,"c":""},"r21":{"x":150,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t21":{"tx":220,"ty":181,"t":"","o":1,"c":""},"r22":{"x":300,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t22":{"tx":370,"ty":181,"t":"","o":1,"c":""}},{"q0":{"tx":0,"ty":28,"t":"search 1: \"Can customers with custom pricing bring their own encryption keys?\"","o":1,"c":"v"},"r00":{"x":0,"y":38,"w":140,"h":28,"o":1,"c":"box g"},"t00":{"tx":70,"ty":57,"t":"backups#1","o":1,"c":"w"},"r01":{"x":150,"y":38,"w":140,"h":28,"o":1,"c":"box"},"t01":{"tx":220,"ty":57,"t":"security#0","o":1,"c":""},"r02":{"x":300,"y":38,"w":140,"h":28,"o":1,"c":"box"},"t02":{"tx":370,"ty":57,"t":"api-keys#0","o":1,"c":""},"q1":{"tx":0,"ty":90,"t":"search 2: \"custom\"","o":1,"c":"v"},"r10":{"x":0,"y":100,"w":140,"h":28,"o":1,"c":"box g"},"t10":{"tx":70,"ty":119,"t":"plans#0","o":1,"c":"w"},"r11":{"x":150,"y":100,"w":140,"h":28,"o":1,"c":"box g"},"t11":{"tx":220,"ty":119,"t":"backups#0","o":1,"c":"w"},"r12":{"x":300,"y":100,"w":140,"h":28,"o":1,"c":"box g"},"t12":{"tx":370,"ty":119,"t":"backups#2","o":1,"c":"w"},"q2":{"tx":0,"ty":152,"t":"","o":1,"c":"v"},"r20":{"x":0,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t20":{"tx":70,"ty":181,"t":"","o":1,"c":""},"r21":{"x":150,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t21":{"tx":220,"ty":181,"t":"","o":1,"c":""},"r22":{"x":300,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t22":{"tx":370,"ty":181,"t":"","o":1,"c":""}},{"q0":{"tx":0,"ty":28,"t":"search 1: \"Which error do API calls get after the key owner is removed?\"","o":1,"c":"v"},"r00":{"x":0,"y":38,"w":140,"h":28,"o":1,"c":"box g"},"t00":{"tx":70,"ty":57,"t":"errors#2","o":1,"c":"w"},"r01":{"x":150,"y":38,"w":140,"h":28,"o":1,"c":"box"},"t01":{"tx":220,"ty":57,"t":"api-keys#0","o":1,"c":""},"r02":{"x":300,"y":38,"w":140,"h":28,"o":1,"c":"box"},"t02":{"tx":370,"ty":57,"t":"api-keys#2","o":1,"c":""},"q1":{"tx":0,"ty":90,"t":"","o":1,"c":"v"},"r10":{"x":0,"y":100,"w":140,"h":28,"o":0,"c":"box"},"t10":{"tx":70,"ty":119,"t":"","o":1,"c":""},"r11":{"x":150,"y":100,"w":140,"h":28,"o":0,"c":"box"},"t11":{"tx":220,"ty":119,"t":"","o":1,"c":""},"r12":{"x":300,"y":100,"w":140,"h":28,"o":0,"c":"box"},"t12":{"tx":370,"ty":119,"t":"","o":1,"c":""},"q2":{"tx":0,"ty":152,"t":"","o":1,"c":"v"},"r20":{"x":0,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t20":{"tx":70,"ty":181,"t":"","o":1,"c":""},"r21":{"x":150,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t21":{"tx":220,"ty":181,"t":"","o":1,"c":""},"r22":{"x":300,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t22":{"tx":370,"ty":181,"t":"","o":1,"c":""}},{"q0":{"tx":0,"ty":28,"t":"search 1: \"What is the address of the page that shows outages?\"","o":1,"c":"v"},"r00":{"x":0,"y":38,"w":140,"h":28,"o":1,"c":"box g"},"t00":{"tx":70,"ty":57,"t":"status#0","o":1,"c":"w"},"r01":{"x":150,"y":38,"w":140,"h":28,"o":1,"c":"box"},"t01":{"tx":220,"ty":57,"t":"errors#1","o":1,"c":""},"r02":{"x":300,"y":38,"w":140,"h":28,"o":1,"c":"box"},"t02":{"tx":370,"ty":57,"t":"members#0","o":1,"c":""},"q1":{"tx":0,"ty":90,"t":"","o":1,"c":"v"},"r10":{"x":0,"y":100,"w":140,"h":28,"o":0,"c":"box"},"t10":{"tx":70,"ty":119,"t":"","o":1,"c":""},"r11":{"x":150,"y":100,"w":140,"h":28,"o":0,"c":"box"},"t11":{"tx":220,"ty":119,"t":"","o":1,"c":""},"r12":{"x":300,"y":100,"w":140,"h":28,"o":0,"c":"box"},"t12":{"tx":370,"ty":119,"t":"","o":1,"c":""},"q2":{"tx":0,"ty":152,"t":"","o":1,"c":"v"},"r20":{"x":0,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t20":{"tx":70,"ty":181,"t":"","o":1,"c":""},"r21":{"x":150,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t21":{"tx":220,"ty":181,"t":"","o":1,"c":""},"r22":{"x":300,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t22":{"tx":370,"ty":181,"t":"","o":1,"c":""}},{"q0":{"tx":0,"ty":28,"t":"search 1: \"How long are backups kept on Team?\"","o":1,"c":"v"},"r00":{"x":0,"y":38,"w":140,"h":28,"o":1,"c":"box g"},"t00":{"tx":70,"ty":57,"t":"backups#0","o":1,"c":"w"},"r01":{"x":150,"y":38,"w":140,"h":28,"o":1,"c":"box g"},"t01":{"tx":220,"ty":57,"t":"backups#1","o":1,"c":"w"},"r02":{"x":300,"y":38,"w":140,"h":28,"o":1,"c":"box g"},"t02":{"tx":370,"ty":57,"t":"backups#2","o":1,"c":"w"},"q1":{"tx":0,"ty":90,"t":"","o":1,"c":"v"},"r10":{"x":0,"y":100,"w":140,"h":28,"o":0,"c":"box"},"t10":{"tx":70,"ty":119,"t":"","o":1,"c":""},"r11":{"x":150,"y":100,"w":140,"h":28,"o":0,"c":"box"},"t11":{"tx":220,"ty":119,"t":"","o":1,"c":""},"r12":{"x":300,"y":100,"w":140,"h":28,"o":0,"c":"box"},"t12":{"tx":370,"ty":119,"t":"","o":1,"c":""},"q2":{"tx":0,"ty":152,"t":"","o":1,"c":"v"},"r20":{"x":0,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t20":{"tx":70,"ty":181,"t":"","o":1,"c":""},"r21":{"x":150,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t21":{"tx":220,"ty":181,"t":"","o":1,"c":""},"r22":{"x":300,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t22":{"tx":370,"ty":181,"t":"","o":1,"c":""}},{"q0":{"tx":0,"ty":28,"t":"search 1: \"What does the Platinum plan cost?\"","o":1,"c":"v"},"r00":{"x":0,"y":38,"w":140,"h":28,"o":1,"c":"box"},"t00":{"tx":70,"ty":57,"t":"errors#0","o":1,"c":""},"r01":{"x":150,"y":38,"w":140,"h":28,"o":1,"c":"box"},"t01":{"tx":220,"ty":57,"t":"plans#0","o":1,"c":""},"r02":{"x":300,"y":38,"w":140,"h":28,"o":1,"c":"box"},"t02":{"tx":370,"ty":57,"t":"billing#0","o":1,"c":""},"q1":{"tx":0,"ty":90,"t":"search 2: \"platinum\"","o":1,"c":"v"},"r10":{"x":0,"y":100,"w":140,"h":28,"o":1,"c":"box"},"t10":{"tx":70,"ty":119,"t":"backups#0","o":1,"c":""},"r11":{"x":150,"y":100,"w":140,"h":28,"o":1,"c":"box"},"t11":{"tx":220,"ty":119,"t":"backups#1","o":1,"c":""},"r12":{"x":300,"y":100,"w":140,"h":28,"o":1,"c":"box"},"t12":{"tx":370,"ty":119,"t":"backups#2","o":1,"c":""},"q2":{"tx":0,"ty":152,"t":"","o":1,"c":"v"},"r20":{"x":0,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t20":{"tx":70,"ty":181,"t":"","o":1,"c":""},"r21":{"x":150,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t21":{"tx":220,"ty":181,"t":"","o":1,"c":""},"r22":{"x":300,"y":162,"w":140,"h":28,"o":0,"c":"box"},"t22":{"tx":370,"ty":181,"t":"","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Simple questions stop after one search: the loop costs nothing extra when the first search is enough.</li>
+    <li>For Q7 the documents never mention a Platinum plan, so the agent gives up instead of guessing.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">How did the agent find the price of single sign-on?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The first search found the security page, where single sign-on is mentioned next to Enterprise. Enterprise became a linked entity, and the next query asked for its price, which found the plans table with "custom".</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why is "gave up" a good outcome for the Platinum question?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The documents have no Platinum plan. Answering anyway would mean inventing a price or using another plan's price. Stopping lets the system say it does not know, which users can trust.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "What are the risks of agentic RAG compared with a single retrieval?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Higher and less predictable latency and cost, more model calls that can fail, loops that wander or stop early, and harder debugging. Mitigate with step and token limits, logging of every query and decision, an evaluation set for the loop, and a single-shot path for simple questions.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>A retrieval loop that judges its own results can follow bridges that one search cannot.</p>
+  <ul>
+    <li>Search, judge "enough?", write the next query, repeat within a limit.</li>
+    <li>Here: both bridge questions found with 2 searches, simple ones in 1, the unanswerable one stopped.</li>
+    <li>The judge and the query writer are the weak points: evaluate and log them.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>long context or RAG</strong>. When to put everything in the prompt.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

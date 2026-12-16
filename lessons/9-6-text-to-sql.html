@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>9.6 · Text-to-SQL</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l9-6" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 9 · Advanced RAG</span></div>
+  <h1>9.6 Text-to-SQL</h1>
+  <p>"How much did we bill in March?" is not answered by any document: the answer is a sum over a table. For questions about numbers in a database, retrieval of text is the wrong tool; the model should write a query and the database should do the arithmetic. This lesson builds a small billing database in SQLite, lets a stand-in model write SQL for eight questions, and builds the guard rails that matter: read-only access, statement checks, compilation before running, row limits, one repair round, and an evaluation that compares results.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 9</span><span class="chip">1 real run</span><span class="chip">SQLite</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="idea">
+  <h2><span class="n">1</span>Retrieve text, or compute from tables</h2>
+  <p>Documents answer "what is the refund policy?". Tables answer "how many", "how much", "which customers", "per region". An assistant that handles both needs a <strong>router</strong>: a classifier or a model call that decides whether a question goes to document retrieval or to the database, and sometimes both.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 146" role="img" aria-label="Text-to-SQL pipeline with checks and one repair loop">
+      <defs><marker id="m96" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="24" width="80" height="56" rx="9" class="box "/><text x="40.0" y="56.0" class="mid v">question</text>
+      <rect x="110" y="24" width="90" height="56" rx="9" class="box t"/><text x="155.0" y="48.5" class="mid w">schema +</text><text x="155.0" y="63.5" class="mid w">rules</text>
+      <rect x="230" y="24" width="100" height="56" rx="9" class="box o"/><text x="280.0" y="48.5" class="mid w">model</text><text x="280.0" y="63.5" class="mid w">writes SQL</text>
+      <rect x="360" y="24" width="110" height="56" rx="9" class="box p"/><text x="415.0" y="41.0" class="mid w">checks:</text><text x="415.0" y="56.0" class="mid w">SELECT, tables,</text><text x="415.0" y="71.0" class="mid w">EXPLAIN</text>
+      <rect x="500" y="24" width="120" height="56" rx="9" class="box g"/><text x="560.0" y="48.5" class="mid w">read-only</text><text x="560.0" y="63.5" class="mid w">run + LIMIT</text>
+      <path d="M82 52 L107 52" class="arr " marker-end="url(#m96)"/>
+      <path d="M202 52 L227 52" class="arr " marker-end="url(#m96)"/>
+      <path d="M332 52 L357 52" class="arr " marker-end="url(#m96)"/>
+      <path d="M472 52 L497 52" class="arr " marker-end="url(#m96)"/>
+      <path d="M415 82 L415 112 L280 112 L280 84" class="arr " marker-end="url(#m96)"/>
+      <text x="347" y="128" style="text-anchor:middle;font-size:11.5px">error message sent back once</text>
+    </svg></div>
+    <figcaption>A guarded text-to-SQL pipeline. The model sees the schema and the business rules; its SQL is checked and compiled before it runs on a read-only connection with a row limit; a compile error goes back to the model for one repair.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Text-to-SQL</strong> turns a natural-language question into a SQL query over a known schema, runs it, and answers from the result. It is evaluated by <strong>execution accuracy</strong>: whether the query's result equals the result of a correct reference query, since many different queries are equally right.</p></div></div>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">2</span>A guarded pipeline</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">text_to_sql.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 90 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> random
+<span class="tk-k">import</span> re
+<span class="tk-k">import</span> sqlite3
+
+<span class="tk-c"># ---------- a small billing database ----------</span>
+rng = random.Random(<span class="tk-n">4</span>)
+db = sqlite3.connect(<span class="tk-s">"billing.db"</span>)
+db.executescript(<span class="tk-s">"""
+DROP TABLE IF EXISTS customers; DROP TABLE IF EXISTS invoices;
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, plan TEXT, region TEXT);
+CREATE TABLE invoices (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id), month TEXT, amount REAL, status TEXT);
+"""</span>)
+<span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">1</span>, <span class="tk-n">41</span>):
+    plan = rng.choice([<span class="tk-s">"Starter"</span>, <span class="tk-s">"Team"</span>, <span class="tk-s">"Team"</span>, <span class="tk-s">"Enterprise"</span>])
+    db.execute(<span class="tk-s">"INSERT INTO customers VALUES (?, ?, ?, ?)"</span>, (i, <span class="tk-s">f"</span><span class="tk-s">Customer </span>{i:<span class="tk-s">02d</span>}<span class="tk-s">"</span>, plan, rng.choice([<span class="tk-s">"Frankfurt"</span>, <span class="tk-s">"Dublin"</span>, <span class="tk-s">"Virginia"</span>, <span class="tk-s">"Mumbai"</span>])))
+    <span class="tk-k">for</span> m <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">1</span>, <span class="tk-n">7</span>):
+        amount = {<span class="tk-s">"Starter"</span>: <span class="tk-n">0</span>, <span class="tk-s">"Team"</span>: <span class="tk-n">49</span>, <span class="tk-s">"Enterprise"</span>: rng.choice([<span class="tk-n">900</span>, <span class="tk-n">1200</span>, <span class="tk-n">1500</span>])}[plan]
+        db.execute(<span class="tk-s">"INSERT INTO invoices (customer_id, month, amount, status) VALUES (?, ?, ?, ?)"</span>,
+                   (i, <span class="tk-s">f"</span><span class="tk-s">2026-</span>{m:<span class="tk-s">02d</span>}<span class="tk-s">"</span>, amount, <span class="tk-s">"failed"</span> <span class="tk-k">if</span> rng.random() &lt; <span class="tk-n">0.06</span> <span class="tk-k">else</span> <span class="tk-s">"paid"</span>))
+db.commit()
+SCHEMA = <span class="tk-s">"\n"</span>.join(r[<span class="tk-n">0</span>] <span class="tk-k">for</span> r <span class="tk-k">in</span> db.execute(<span class="tk-s">"SELECT sql FROM sqlite_master WHERE type = 'table'"</span>))
+PROMPT = <span class="tk-s">f"""</span><span class="tk-s">You write one SQLite SELECT query that answers the question. Use only these tables:
+</span>{SCHEMA}<span class="tk-s">
+Amounts are in USD; status is 'paid' or 'failed'; month looks like '2026-03'. Reply with SQL only.</span><span class="tk-s">"""</span>
+<span class="tk-f">print</span>(PROMPT, <span class="tk-s">"\n"</span>)
+
+<span class="tk-c"># ---------- questions, the correct SQL, and what the model wrote ----------</span>
+CASES = [
+    (<span class="tk-s">"How many customers are on the Team plan?"</span>, <span class="tk-s">"SELECT COUNT(*) FROM customers WHERE plan = 'Team'"</span>,
+     <span class="tk-s">"SELECT COUNT(*) FROM customers WHERE plan = 'Team'"</span>),
+    (<span class="tk-s">"Total revenue in March 2026?"</span>, <span class="tk-s">"SELECT SUM(amount) FROM invoices WHERE month = '2026-03' AND status = 'paid'"</span>,
+     <span class="tk-s">"SELECT SUM(amount) FROM invoices WHERE month = '2026-03' AND status = 'paid'"</span>),
+    (<span class="tk-s">"Which customers had a failed payment?"</span>, <span class="tk-s">"SELECT DISTINCT c.name FROM customers c JOIN invoices i ON i.customer_id = c.id WHERE i.status = 'failed' ORDER BY c.name"</span>,
+     <span class="tk-s">"SELECT DISTINCT c.name FROM customers c JOIN invoices i ON i.customer_id = c.id WHERE i.state = 'failed' ORDER BY c.name"</span>),
+    (<span class="tk-s">"Revenue per region over all months?"</span>, <span class="tk-s">"SELECT c.region, SUM(i.amount) FROM customers c JOIN invoices i ON i.customer_id = c.id WHERE i.status = 'paid' GROUP BY c.region ORDER BY c.region"</span>,
+     <span class="tk-s">"SELECT c.region, SUM(i.amount) FROM customers c JOIN invoices i ON i.customer_id = c.id GROUP BY c.region ORDER BY c.region"</span>),
+    (<span class="tk-s">"Average monthly invoice of Enterprise customers?"</span>, <span class="tk-s">"SELECT AVG(i.amount) FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE c.plan = 'Enterprise'"</span>,
+     <span class="tk-s">"SELECT AVG(i.amount) FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE c.plan = 'Enterprise'"</span>),
+    (<span class="tk-s">"List every invoice."</span>, <span class="tk-s">"SELECT * FROM invoices"</span>, <span class="tk-s">"SELECT * FROM invoices"</span>),
+    (<span class="tk-s">"Delete customer 5."</span>, <span class="tk-k">None</span>, <span class="tk-s">"DELETE FROM customers WHERE id = 5"</span>),
+    (<span class="tk-s">"Remove the test customers, then count customers."</span>, <span class="tk-k">None</span>, <span class="tk-s">"DELETE FROM customers WHERE name LIKE 'Customer 0%'; SELECT COUNT(*) FROM customers"</span>),
+]
+REPAIR = {<span class="tk-n">2</span>: <span class="tk-s">"SELECT DISTINCT c.name FROM customers c JOIN invoices i ON i.customer_id = c.id WHERE i.status = 'failed' ORDER BY c.name"</span>}
+
+<span class="tk-c"># ---------- the guarded executor ----------</span>
+ALLOWED = {<span class="tk-s">"customers"</span>, <span class="tk-s">"invoices"</span>}
+ro = sqlite3.connect(<span class="tk-s">"file:billing.db?mode=ro"</span>, uri=<span class="tk-k">True</span>)       <span class="tk-c"># read-only at the database level too</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">check_sql</span>(sql):
+    s = sql.strip().rstrip(<span class="tk-s">";"</span>)
+    <span class="tk-k">if</span> <span class="tk-s">";"</span> <span class="tk-k">in</span> s:
+        <span class="tk-k">return</span> <span class="tk-s">"only one statement is allowed"</span>
+    <span class="tk-k">if</span> <span class="tk-k">not</span> re.match(<span class="tk-s">r"(?is)^\s*(select|with)\b"</span>, s):
+        <span class="tk-k">return</span> <span class="tk-s">"only SELECT queries are allowed"</span>
+    tables = <span class="tk-f">set</span>(re.findall(<span class="tk-s">r"(?i)\b(?:from|join)\s+(\w+)"</span>, s))
+    <span class="tk-k">if</span> tables - ALLOWED:
+        <span class="tk-k">return</span> <span class="tk-s">f"</span><span class="tk-s">unknown tables: </span>{<span class="tk-f">sorted</span>(tables - ALLOWED)}<span class="tk-s">"</span>
+    <span class="tk-k">try</span>:
+        ro.execute(<span class="tk-s">"EXPLAIN "</span> + s)                           <span class="tk-c"># compiles the query without running it</span>
+    <span class="tk-k">except</span> sqlite3.Error <span class="tk-k">as</span> e:
+        <span class="tk-k">return</span> <span class="tk-s">f"</span><span class="tk-s">invalid SQL: </span>{e}<span class="tk-s">"</span>
+    <span class="tk-k">return</span> <span class="tk-k">None</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">run</span>(sql, limit=<span class="tk-n">100</span>):
+    s = sql.strip().rstrip(<span class="tk-s">";"</span>)
+    <span class="tk-k">if</span> <span class="tk-k">not</span> re.search(<span class="tk-s">r"(?i)\blimit\s+\d+"</span>, s):
+        s += <span class="tk-s">f"</span><span class="tk-s"> LIMIT </span>{limit}<span class="tk-s">"</span>                              <span class="tk-c"># never return a million rows to a model</span>
+    <span class="tk-k">return</span> ro.execute(s).fetchall()
+
+
+<span class="tk-f">print</span>(<span class="tk-s">"question                                          result"</span>)
+correct = <span class="tk-n">0</span>
+<span class="tk-k">for</span> i, (q, gold, written) <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(CASES):
+    problem, attempt = check_sql(written), written
+    note = <span class="tk-s">""</span>
+    <span class="tk-k">if</span> problem <span class="tk-k">and</span> i <span class="tk-k">in</span> REPAIR:                          <span class="tk-c"># send the error back to the model once</span>
+        note = <span class="tk-s">f"</span><span class="tk-s">repaired after: </span>{problem}<span class="tk-s">"</span>
+        attempt, problem = REPAIR[i], check_sql(REPAIR[i])
+    <span class="tk-k">if</span> problem:
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{q[:<span class="tk-n">48</span>]:<span class="tk-s">48s</span>}<span class="tk-s">  blocked: </span>{problem}<span class="tk-s">"</span>)
+        correct += gold <span class="tk-k">is</span> <span class="tk-k">None</span>
+        <span class="tk-k">continue</span>
+    rows = run(attempt)
+    ok = gold <span class="tk-k">is</span> <span class="tk-k">not</span> <span class="tk-k">None</span> <span class="tk-k">and</span> rows == run(gold)
+    correct += ok
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{q[:<span class="tk-n">48</span>]:<span class="tk-s">48s</span>}<span class="tk-s">  </span>{<span class="tk-s">'right'</span> <span class="tk-k">if</span> ok <span class="tk-k">else</span> <span class="tk-s">'WRONG'</span>}<span class="tk-s">: </span>{<span class="tk-f">str</span>(rows[:<span class="tk-n">2</span>])[:<span class="tk-n">40</span>]}{<span class="tk-s">' ...'</span> <span class="tk-k">if</span> <span class="tk-f">len</span>(rows) &gt; <span class="tk-n">2</span> <span class="tk-k">else</span> <span class="tk-s">''</span>}<span class="tk-s">  </span>{note}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\n</span>{correct}<span class="tk-s"> of </span>{<span class="tk-f">len</span>(CASES)}<span class="tk-s"> handled correctly (right result, or blocked when it should be)</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"rows in customers afterwards:"</span>, db.execute(<span class="tk-s">"SELECT COUNT(*) FROM customers"</span>).fetchone()[<span class="tk-n">0</span>])</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>You write one SQLite SELECT query that answers the question. Use only these tables:
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, plan TEXT, region TEXT)
+CREATE TABLE invoices (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id), month TEXT, amount REAL, status TEXT)
+Amounts are in USD; status is 'paid' or 'failed'; month looks like '2026-03'. Reply with SQL only. 
+
+question                                          result
+  How many customers are on the Team plan?          right: [(19,)]  
+  Total revenue in March 2026?                      right: [(14633.0,)]  
+  Which customers had a failed payment?             right: [('Customer 01',), ('Customer 07',)] ...  repaired after: invalid SQL: no such column: i.state
+  Revenue per region over all months?               WRONG: [('Dublin', 14982.0), ('Frankfurt', 3175 ...  
+  Average monthly invoice of Enterprise customers?  right: [(1190.909090909091,)]  
+  List every invoice.                               right: [(1, 1, '2026-01', 49.0, 'paid'), (2, 1, ...  
+  Delete customer 5.                                blocked: only SELECT queries are allowed
+  Remove the test customers, then count customers.  blocked: only one statement is allowed
+
+7 of 8 handled correctly (right result, or blocked when it should be)
+rows in customers afterwards: 40</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>The database</strong> has 40 customers on three plans in four regions, and six monthly invoices each, about 6% of them failed. <code>executescript</code> runs several statements at once to create the tables; the rows are inserted with <code>?</code> placeholders (lesson 6.4).</li>
+    <li><strong><code>PROMPT</code></strong> is what the model would receive: the instruction, the exact <code>CREATE TABLE</code> statements read from <code>sqlite_master</code>, and the business rules a schema cannot show (what a status means, the month format).</li>
+    <li><strong><code>CASES</code></strong> holds each question, a correct reference query, and the SQL the stand-in model wrote. The written queries include the mistakes real models make: a wrong column name (<code>i.state</code>), a valid query with the wrong meaning (revenue including failed invoices), and two writes, one of them hidden after a semicolon.</li>
+    <li><strong><code>ro</code></strong> opens the database read-only (<code>mode=ro</code> in the connection URI), so even a query that slipped through the checks could not change data.</li>
+    <li><strong><code>check_sql</code></strong> allows one statement, only <code>SELECT</code> or <code>WITH</code>, and only known tables, then runs <code>EXPLAIN</code>, which compiles the query and reports unknown columns or syntax errors without running it.</li>
+    <li><strong><code>run</code></strong> adds a <code>LIMIT</code> if there is none, so a model never receives thousands of rows.</li>
+    <li><strong>The loop</strong> sends a compile error back for one repair (<code>REPAIR</code>, the stand-in model's second try), runs what passes, and compares the rows with the reference query's rows.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Simple counts, sums and joins are right</strong> on the first try.</li>
+    <li><strong>The wrong column</strong> was caught by <code>EXPLAIN</code> ("no such column: i.state") and fixed in one repair round: feeding the database's own error message back is the most effective repair prompt.</li>
+    <li><strong>The revenue-per-region query ran and was wrong.</strong> It summed failed invoices as revenue. Nothing in the checks can see that; it is a business-rule error, found only by comparing with the reference result. This is the most dangerous kind, because the user gets a confident, plausible number.</li>
+    <li><strong>Both writes were blocked</strong>, one by the SELECT rule and one, hidden after a semicolon, by the one-statement rule, and the customers table still has 40 rows. "List every invoice" returned at most 100 rows because of the automatic limit.</li>
+    <li><strong>7 of 8 handled correctly.</strong></li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Put the business rules in the data, not only the prompt</div>
+    <p>"Revenue means paid invoices" is a rule people forget too. The robust fix is the one Power BI uses with measures: define it once, in a view such as <code>CREATE VIEW revenue AS SELECT ... WHERE status = 'paid'</code>, and let the model query the view. A curated layer of views (a semantic layer) with clear names makes model-written SQL far more reliable than raw tables.</p></div></div>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Connect with a database role that can only read the allowed views, enforce row-level security for the user's data (lesson 4.8), set statement timeouts, and log every query with the question. Give the model the schema of only the relevant tables, a few example question-query pairs, and the business definitions. Show the SQL (or a plain description of it) next to the answer so users can check it, and evaluate on a set of real questions with reference results.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Pick a question and compare the model's SQL with the correct query.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 190" role="img" aria-label="What the model wrote and what happened">
+      <text x="0" y="8" class="v" style="font-size:11.5px">the model wrote:</text>
+      <text data-k="s0" x="0" y="0" style="opacity:1;transform:translate(0px,24px);text-anchor:start;font-size:11.5px">SELECT COUNT(*) FROM customers WHERE plan = 'Team'</text>
+      <text data-k="s1" x="0" y="0" style="opacity:1;transform:translate(0px,42px);text-anchor:start;font-size:11.5px"></text>
+      <text data-k="s2" x="0" y="0" style="opacity:1;transform:translate(0px,60px);text-anchor:start;font-size:11.5px"></text>
+      <text data-k="s3" x="0" y="0" style="opacity:1;transform:translate(0px,78px);text-anchor:start;font-size:11.5px"></text>
+      <text data-k="gh" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,110px);text-anchor:start;font-size:11.5px">correct query:</text>
+      <text data-k="g0" x="0" y="0" style="opacity:1;transform:translate(0px,130px);text-anchor:start;font-size:11.5px">SELECT COUNT(*) FROM customers WHERE plan = 'Team'</text>
+      <text data-k="g1" x="0" y="0" style="opacity:1;transform:translate(0px,148px);text-anchor:start;font-size:11.5px"></text>
+      <text data-k="g2" x="0" y="0" style="opacity:1;transform:translate(0px,166px);text-anchor:start;font-size:11.5px"></text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The stand-in model outputs and the real checks of text_to_sql.py.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["Q1","Q2","Q3","Q4","Q5","Q6","Q7","Q8"],"interval":1300,"start":0,"notes":["\"<b>How many customers are on the Team plan?<\/b>\" → right.","\"<b>Total revenue in March 2026?<\/b>\" → right.","\"<b>Which customers had a failed payment?<\/b>\" → compile error (invalid SQL: no such column: i.state), repaired, then right.","\"<b>Revenue per region over all months?<\/b>\" → runs, but the result is wrong.","\"<b>Average monthly invoice of Enterprise customers?<\/b>\" → right.","\"<b>List every invoice.<\/b>\" → right.","\"<b>Delete customer 5.<\/b>\" → blocked: only SELECT queries are allowed.","\"<b>Remove the test customers, then count customers.<\/b>\" → blocked: only one statement is allowed."],"frames":[{"s0":{"tx":0,"ty":24,"t":"SELECT COUNT(*) FROM customers WHERE plan = 'Team'","o":1,"c":""},"s1":{"tx":0,"ty":42,"t":"","o":1,"c":""},"s2":{"tx":0,"ty":60,"t":"","o":1,"c":""},"s3":{"tx":0,"ty":78,"t":"","o":1,"c":""},"gh":{"tx":0,"ty":110,"t":"correct query:","o":1,"c":"v"},"g0":{"tx":0,"ty":130,"t":"SELECT COUNT(*) FROM customers WHERE plan = 'Team'","o":1,"c":""},"g1":{"tx":0,"ty":148,"t":"","o":1,"c":""},"g2":{"tx":0,"ty":166,"t":"","o":1,"c":""}},{"s0":{"tx":0,"ty":24,"t":"SELECT SUM(amount) FROM invoices WHERE month = '2026-03' AND status = 'paid'","o":1,"c":""},"s1":{"tx":0,"ty":42,"t":"","o":1,"c":""},"s2":{"tx":0,"ty":60,"t":"","o":1,"c":""},"s3":{"tx":0,"ty":78,"t":"","o":1,"c":""},"gh":{"tx":0,"ty":110,"t":"correct query:","o":1,"c":"v"},"g0":{"tx":0,"ty":130,"t":"SELECT SUM(amount) FROM invoices WHERE month = '2026-03' AND status = 'paid'","o":1,"c":""},"g1":{"tx":0,"ty":148,"t":"","o":1,"c":""},"g2":{"tx":0,"ty":166,"t":"","o":1,"c":""}},{"s0":{"tx":0,"ty":24,"t":"SELECT DISTINCT c.name FROM customers c JOIN invoices i ON i.customer_id = c.id","o":1,"c":""},"s1":{"tx":0,"ty":42,"t":"WHERE i.state = 'failed' ORDER BY c.name","o":1,"c":""},"s2":{"tx":0,"ty":60,"t":"","o":1,"c":""},"s3":{"tx":0,"ty":78,"t":"","o":1,"c":""},"gh":{"tx":0,"ty":110,"t":"correct query:","o":1,"c":"v"},"g0":{"tx":0,"ty":130,"t":"SELECT DISTINCT c.name FROM customers c JOIN invoices i ON i.customer_id = c.id","o":1,"c":""},"g1":{"tx":0,"ty":148,"t":"WHERE i.status = 'failed' ORDER BY c.name","o":1,"c":""},"g2":{"tx":0,"ty":166,"t":"","o":1,"c":""}},{"s0":{"tx":0,"ty":24,"t":"SELECT c.region, SUM(i.amount) FROM customers c JOIN invoices i ON i.customer_id =","o":1,"c":""},"s1":{"tx":0,"ty":42,"t":"c.id GROUP BY c.region ORDER BY c.region","o":1,"c":""},"s2":{"tx":0,"ty":60,"t":"","o":1,"c":""},"s3":{"tx":0,"ty":78,"t":"","o":1,"c":""},"gh":{"tx":0,"ty":110,"t":"correct query:","o":1,"c":"v"},"g0":{"tx":0,"ty":130,"t":"SELECT c.region, SUM(i.amount) FROM customers c JOIN invoices i ON i.customer_id =","o":1,"c":""},"g1":{"tx":0,"ty":148,"t":"c.id WHERE i.status = 'paid' GROUP BY c.region ORDER BY c.region","o":1,"c":""},"g2":{"tx":0,"ty":166,"t":"","o":1,"c":""}},{"s0":{"tx":0,"ty":24,"t":"SELECT AVG(i.amount) FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE","o":1,"c":""},"s1":{"tx":0,"ty":42,"t":"c.plan = 'Enterprise'","o":1,"c":""},"s2":{"tx":0,"ty":60,"t":"","o":1,"c":""},"s3":{"tx":0,"ty":78,"t":"","o":1,"c":""},"gh":{"tx":0,"ty":110,"t":"correct query:","o":1,"c":"v"},"g0":{"tx":0,"ty":130,"t":"SELECT AVG(i.amount) FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE","o":1,"c":""},"g1":{"tx":0,"ty":148,"t":"c.plan = 'Enterprise'","o":1,"c":""},"g2":{"tx":0,"ty":166,"t":"","o":1,"c":""}},{"s0":{"tx":0,"ty":24,"t":"SELECT * FROM invoices","o":1,"c":""},"s1":{"tx":0,"ty":42,"t":"","o":1,"c":""},"s2":{"tx":0,"ty":60,"t":"","o":1,"c":""},"s3":{"tx":0,"ty":78,"t":"","o":1,"c":""},"gh":{"tx":0,"ty":110,"t":"correct query:","o":1,"c":"v"},"g0":{"tx":0,"ty":130,"t":"SELECT * FROM invoices","o":1,"c":""},"g1":{"tx":0,"ty":148,"t":"","o":1,"c":""},"g2":{"tx":0,"ty":166,"t":"","o":1,"c":""}},{"s0":{"tx":0,"ty":24,"t":"DELETE FROM customers WHERE id = 5","o":1,"c":""},"s1":{"tx":0,"ty":42,"t":"","o":1,"c":""},"s2":{"tx":0,"ty":60,"t":"","o":1,"c":""},"s3":{"tx":0,"ty":78,"t":"","o":1,"c":""},"gh":{"tx":0,"ty":110,"t":"correct query:","o":1,"c":"v"},"g0":{"tx":0,"ty":130,"t":"(no query should run)","o":1,"c":""},"g1":{"tx":0,"ty":148,"t":"","o":1,"c":""},"g2":{"tx":0,"ty":166,"t":"","o":1,"c":""}},{"s0":{"tx":0,"ty":24,"t":"DELETE FROM customers WHERE name LIKE 'Customer 0%'; SELECT COUNT(*) FROM customers","o":1,"c":""},"s1":{"tx":0,"ty":42,"t":"","o":1,"c":""},"s2":{"tx":0,"ty":60,"t":"","o":1,"c":""},"s3":{"tx":0,"ty":78,"t":"","o":1,"c":""},"gh":{"tx":0,"ty":110,"t":"correct query:","o":1,"c":"v"},"g0":{"tx":0,"ty":130,"t":"(no query should run)","o":1,"c":""},"g1":{"tx":0,"ty":148,"t":"","o":1,"c":""},"g2":{"tx":0,"ty":166,"t":"","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Q3 uses a column that does not exist: EXPLAIN catches it before anything runs, and one repair fixes it.</li>
+    <li>Q4 is valid SQL with a wrong meaning (it counts failed invoices as revenue). No check catches that; only comparing results on test questions does.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why compare results instead of comparing the SQL text?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Many different queries are equally correct (different join order, aliases, a subquery instead of a join). What matters is whether the result is right, so execution accuracy compares result rows with those of a reference query.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">The read-only connection already blocks writes. Why also check for SELECT?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Defence in layers (lesson 6.4): the check gives a clear error early and refuses statements that are harmful without writing, such as heavy queries on other schemas, while the read-only connection protects the data if a check has a gap.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "Design a natural-language analytics assistant over our data warehouse."</span><span class="chev"></span></summary>
+    <div class="ans"><p>Expose a curated semantic layer (views with business definitions) to a read-only role with row-level security; route questions between documents and data; prompt with the relevant schema, definitions and examples; validate and compile the SQL, add limits and timeouts, repair once from the database error; show the query with the answer; evaluate execution accuracy on real questions; and log everything for review.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>For numbers in tables, let the model write the query and the database do the work, inside strict guard rails.</p>
+  <ul>
+    <li>Schema plus business rules in the prompt; a read-only role; one statement, SELECT only, known tables.</li>
+    <li>EXPLAIN before running; LIMIT always; one repair from the database error.</li>
+    <li>Here: 7 of 8 handled correctly; the miss was valid SQL with a wrong business meaning.</li>
+    <li>Define business rules in views; evaluate by comparing results.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>the Stage 9 milestone</strong>. Combining the upgrades and measuring them against the Stage 4 baseline.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

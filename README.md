@@ -71,6 +71,13 @@ Live site: https://sivaramanaiduthattikota.github.io/GenAI-Engineering/
 - 8.5 Speculative decoding
 - 8.6 An OpenAI-compatible server
 - 8.7 Milestone: serve and benchmark
+- 9.1 Query transformation
+- 9.2 Chunk context
+- 9.3 Knowledge graphs
+- 9.4 Agentic RAG
+- 9.5 Long context or RAG
+- 9.6 Text-to-SQL
+- 9.7 Milestone: beyond the baseline
 
 ## Running locally
 

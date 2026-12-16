@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>9.5 · Long context or RAG</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l9-5" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 9 · Advanced RAG</span></div>
+  <h1>9.5 Long context or RAG</h1>
+  <p>Context windows have grown from a few thousand tokens to hundreds of thousands or more. If the whole knowledge base fits in the prompt, why retrieve at all? Sometimes you should not. This lesson compares retrieval with pasting everything on cost, speed and accuracy, adds pages from a sister product with conflicting numbers, the kind of content every real knowledge base has, and works out where each approach wins.</p>
+  <div class="chips"><span class="chip">~40 min</span><span class="chip">Stage 9</span><span class="chip">1 real run</span><span class="chip">Python</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="tradeoff">
+  <h2><span class="n">1</span>The trade-off</h2>
+  <ul>
+    <li><strong>Long context</strong> (paste the documents): no retrieval to build or tune, nothing missed by search, and the model can reason over a whole document at once, for example "list every obligation in this contract".</li>
+    <li><strong>RAG</strong>: small prompts, cost and speed independent of corpus size, permissions and freshness enforced per chunk (lesson 4.8), and citations to specific passages.</li>
+    <li><strong>Known weakness of long prompts:</strong> research such as "Lost in the Middle" (Liu et al., 2023) found that models use information at the start and end of a long context more reliably than information in the middle. Newer models are better at it, but accuracy on long, cluttered contexts still needs testing.</li>
+  </ul>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> The <strong>context window</strong> is the maximum number of tokens a model accepts in one request, prompt and answer together (lesson 2.9). <strong>Long-context prompting</strong> places whole documents in that window instead of retrieved excerpts. A <strong>needle-in-a-haystack</strong> test hides one fact at different depths of a long prompt and checks whether the model finds it.</p></div></div>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">2</span>Measured</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">long_context.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 54 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> random
+<span class="tk-k">import</span> re
+
+<span class="tk-k">from</span> rag9 <span class="tk-k">import</span> Index, chunks_by_heading  <span class="tk-c"># noqa: F401  (also puts the Stage 4 code on the path)</span>
+<span class="tk-k">from</span> grounded <span class="tk-k">import</span> answer_extractive
+<span class="tk-k">from</span> kb <span class="tk-k">import</span> QUESTIONS
+
+NUMERIC = [q <span class="tk-k">for</span> q <span class="tk-k">in</span> QUESTIONS <span class="tk-k">if</span> re.search(<span class="tk-s">r"\d"</span>, q[<span class="tk-n">2</span>])]     <span class="tk-c"># questions whose answer is a number: versions conflict here</span>
+real = chunks_by_heading()
+index = Index(real)
+PRICE_IN = <span class="tk-n">2.50</span> / <span class="tk-n">1e6</span>                 <span class="tk-c"># stand-in USD per input token</span>
+PREFILL_S = <span class="tk-n">0.0002</span>                    <span class="tk-c"># stand-in seconds of prefill per input token</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">other_product</span>(chunks, k):
+    <span class="tk-s">"""A sister product's help pages: same wording, different numbers. Old versions and other products look like this."""</span>
+    out = []
+    <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks:
+        text = re.sub(<span class="tk-s">r"\d+"</span>, <span class="tk-k">lambda</span> m: <span class="tk-f">str</span>(<span class="tk-f">int</span>(m.group()) + k), c.text)
+        out.append(c.model_copy(update={<span class="tk-s">"id"</span>: <span class="tk-s">f"</span><span class="tk-s">edge</span>{k}<span class="tk-s">-</span>{c.id}<span class="tk-s">"</span>, <span class="tk-s">"doc_id"</span>: <span class="tk-s">f"</span><span class="tk-s">edge</span>{k}<span class="tk-s">-</span>{c.doc_id}<span class="tk-s">"</span>, <span class="tk-s">"text"</span>: <span class="tk-s">f"</span><span class="tk-s">Acme Edge </span>{k}<span class="tk-s">: </span>{text}<span class="tk-s">"</span>}))
+    <span class="tk-k">return</span> out
+
+
+<span class="tk-k">def</span> <span class="tk-f">score</span>(contexts):
+    right = wrong_product = tokens = <span class="tk-n">0</span>
+    <span class="tk-k">for</span> (q, doc, must), ctx <span class="tk-k">in</span> <span class="tk-f">zip</span>(NUMERIC, contexts):
+        answer = answer_extractive(q, ctx)
+        right += must.lower() <span class="tk-k">in</span> answer.lower()
+        n_src = <span class="tk-f">int</span>(re.search(<span class="tk-s">r"\[(\d+)\]"</span>, answer).group(<span class="tk-n">1</span>)) <span class="tk-k">if</span> <span class="tk-s">"["</span> <span class="tk-k">in</span> answer <span class="tk-k">else</span> <span class="tk-n">0</span>
+        wrong_product += bool(n_src) <span class="tk-k">and</span> ctx[n_src - <span class="tk-n">1</span>].doc_id.startswith(<span class="tk-s">"edge"</span>)
+        tokens += <span class="tk-f">sum</span>(c.tokens <span class="tk-k">for</span> c <span class="tk-k">in</span> ctx) + <span class="tk-n">40</span>
+    n = <span class="tk-f">len</span>(NUMERIC)
+    <span class="tk-k">return</span> right / n, wrong_product / n, tokens / n
+
+
+rows = [(<span class="tk-s">"RAG: top 3 chunks"</span>, [index.search(q) <span class="tk-k">for</span> q, _, _ <span class="tk-k">in</span> NUMERIC])]
+rng = random.Random(<span class="tk-n">0</span>)
+<span class="tk-k">for</span> copies <span class="tk-k">in</span> (<span class="tk-n">0</span>, <span class="tk-n">1</span>, <span class="tk-n">3</span>, <span class="tk-n">7</span>):
+    pool = real + [c <span class="tk-k">for</span> k <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">1</span>, copies + <span class="tk-n">1</span>) <span class="tk-k">for</span> c <span class="tk-k">in</span> other_product(real, k)]
+    contexts = []
+    <span class="tk-k">for</span> _ <span class="tk-k">in</span> NUMERIC:
+        ctx = pool[:]
+        rng.shuffle(ctx)                                 <span class="tk-c"># nothing guarantees an order in a big pasted context</span>
+        contexts.append(ctx)
+    rows.append((<span class="tk-s">f"</span><span class="tk-s">everything: </span>{<span class="tk-f">len</span>(pool)}<span class="tk-s"> chunks</span><span class="tk-s">"</span>, contexts))
+mixed = real + [c <span class="tk-k">for</span> k <span class="tk-k">in</span> (<span class="tk-n">1</span>, <span class="tk-n">2</span>, <span class="tk-n">3</span>) <span class="tk-k">for</span> c <span class="tk-k">in</span> other_product(real, k)]
+rows.append((<span class="tk-s">"RAG, mixed pool, no filter"</span>, [Index(mixed).search(q) <span class="tk-k">for</span> q, _, _ <span class="tk-k">in</span> NUMERIC]))
+rows.append((<span class="tk-s">"RAG, mixed pool, filtered"</span>, [Index([c <span class="tk-k">for</span> c <span class="tk-k">in</span> mixed <span class="tk-k">if</span> <span class="tk-k">not</span> c.doc_id.startswith(<span class="tk-s">"edge"</span>)]).search(q) <span class="tk-k">for</span> q, _, _ <span class="tk-k">in</span> NUMERIC]))
+
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-f">len</span>(NUMERIC)}<span class="tk-s"> questions with a number as the answer\n</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"context                       correct  other product's number  tokens/question  $ per 1,000  prefill"</span>)
+<span class="tk-k">for</span> name, contexts <span class="tk-k">in</span> rows:
+    acc, wrong, tok = score(contexts)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{name:<span class="tk-s">27s</span>}<span class="tk-s">  </span>{acc:<span class="tk-s">5.0%</span>}<span class="tk-s">         </span>{wrong:<span class="tk-s">5.0%</span>}<span class="tk-s">              </span>{tok:<span class="tk-s">7.0f</span>}<span class="tk-s">        </span>{tok * PRICE_IN * <span class="tk-n">1000</span>:<span class="tk-s">6.2f</span>}<span class="tk-s">    </span>{tok * PREFILL_S:<span class="tk-s">5.2f</span>}<span class="tk-s"> s</span><span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>9 questions with a number as the answer
+
+context                       correct  other product's number  tokens/question  $ per 1,000  prefill
+  RAG: top 3 chunks              44%            0%                  180          0.45     0.04 s
+  everything: 25 chunks          44%            0%                 1088          2.72     0.22 s
+  everything: 50 chunks          11%           33%                 2136          5.34     0.43 s
+  everything: 100 chunks          0%           78%                 4232         10.58     0.85 s
+  everything: 200 chunks          0%           67%                 8424         21.06     1.68 s
+  RAG, mixed pool, no filter     33%           56%                  190          0.47     0.04 s
+  RAG, mixed pool, filtered      44%            0%                  180          0.45     0.04 s</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>NUMERIC</code></strong> keeps the 9 Stage 4 test questions whose expected answer contains a number (days, gigabytes, minutes ...), the facts that conflict between versions.</li>
+    <li><strong><code>other_product(chunks, k)</code></strong> copies every chunk for a sister product "Acme Edge k", adding <code>k</code> to every number with <code>re.sub</code> and a function as the replacement. Old versions of pages and similar products look exactly like this.</li>
+    <li><strong><code>score</code></strong> answers each question with the extractive stand-in from lesson 4.7 (the best-matching sentence, cited), then counts right answers and answers whose cited source is a sister-product chunk. Tokens include about 40 for the instructions.</li>
+    <li><strong>The rows</strong>: retrieval of the top 3 chunks; the whole knowledge base pasted in a random order, with 0, 1, 3 and 7 sister-product copies; and retrieval over the mixed pool without and with a metadata filter on the product.</li>
+    <li><strong><code>PRICE_IN</code> and <code>PREFILL_S</code></strong> are stand-in rates to turn tokens into dollars and seconds.</li>
+  </ul>
+  <h3>Reading the output</h3>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 232" role="img" aria-label="Input tokens per question for retrieval and for pasting the whole knowledge base">
+      <text x="0" y="14" class="v" style="font-size:12px">input tokens per question</text>
+      <text x="192" y="40.0" style="text-anchor:end">RAG: top 3 chunks</text>
+      <rect x="200" y="26" width="8.1" height="20" rx="5" class="box t"/>
+      <text x="214.1" y="40.0" class="v">180</text>
+      <text x="192" y="67.0" style="text-anchor:end">all 25 chunks</text>
+      <rect x="200" y="53" width="49.0" height="20" rx="5" class="box o"/>
+      <text x="255.0" y="67.0" class="v">1,088</text>
+      <text x="192" y="94.0" style="text-anchor:end">all 50 chunks</text>
+      <rect x="200" y="80" width="96.1" height="20" rx="5" class="box o"/>
+      <text x="302.1" y="94.0" class="v">2,136</text>
+      <text x="192" y="121.0" style="text-anchor:end">all 100 chunks</text>
+      <rect x="200" y="107" width="190.4" height="20" rx="5" class="box o"/>
+      <text x="396.4" y="121.0" class="v">4,232</text>
+      <text x="192" y="148.0" style="text-anchor:end">all 200 chunks</text>
+      <rect x="200" y="134" width="379.1" height="20" rx="5" class="box o"/>
+      <text x="585.1" y="148.0" class="v">8,424</text>
+      <text x="192" y="175.0" style="text-anchor:end">RAG, mixed pool, no filter</text>
+      <rect x="200" y="161" width="8.5" height="20" rx="5" class="box t"/>
+      <text x="214.6" y="175.0" class="v">190</text>
+      <text x="192" y="202.0" style="text-anchor:end">RAG, mixed pool, filtered</text>
+      <rect x="200" y="188" width="8.1" height="20" rx="5" class="box t"/>
+      <text x="214.1" y="202.0" class="v">180</text>
+    </svg></div>
+    <figcaption>Prompt size for each way of building the context. Pasting everything grows with the knowledge base; retrieval stays at about 180 tokens however large it gets.</figcaption>
+  </figure>
+  <ul>
+    <li><strong>With only the real pages,</strong> pasting all 25 chunks is exactly as accurate as retrieval (44%, limited by the simple stand-in answerer) but uses 6 times the tokens and money, and 5 times the prefill time.</li>
+    <li><strong>Conflicting pages break the pasted context:</strong> with one sister product the right answer falls to 11% and a third of the answers use the other product's number; with three or more copies, no answer is right.</li>
+    <li><strong>Retrieval is not immune:</strong> over the mixed pool without a filter, more than half of the answers come from the wrong product. <strong>With a filter</strong> on product metadata, retrieval is back to its clean result, at 180 tokens.</li>
+    <li><strong>The lesson is about the content, not the window size.</strong> A real model is far better than this stand-in at telling products apart from their titles, but any model given two conflicting numbers for the same question can choose wrongly. Removing what does not apply is more reliable than hoping the model ignores it.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Use long context when the material is small, stable and all relevant: one contract, one codebase module, one report. Combine it with prompt caching (lesson 6.6) when the same documents are asked about repeatedly. Use RAG with metadata filters when the corpus is large, changes, has versions or permissions, or when cost per question matters. Many systems do both: retrieve whole documents (not small chunks) and let a long-context model read them.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Add more pages to the prompt and watch accuracy, wrong-version answers and tokens.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 170" role="img" aria-label="Pasting more pages into the prompt">
+      <text data-k="l0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,34px);text-anchor:start;font-size:12px">right answer</text>
+      <rect data-k="b0" rx="5" class="box g" style="opacity:1;x:190px;y:16px;width:184.8px;height:26px"/>
+      <text data-k="t0" x="0" y="0" style="opacity:1;transform:translate(380.8px,34px);text-anchor:start;font-size:12px">44%</text>
+      <text data-k="l1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,78px);text-anchor:start;font-size:12px">other product's number</text>
+      <rect data-k="b1" rx="5" class="box r" style="opacity:1;x:190px;y:60px;width:2px;height:26px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(196.0px,78px);text-anchor:start;font-size:12px">0%</text>
+      <text data-k="l2" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,122px);text-anchor:start;font-size:12px">tokens (÷ 100)</text>
+      <rect data-k="b2" rx="5" class="box o" style="opacity:1;x:190px;y:104px;width:45.7px;height:26px"/>
+      <text data-k="t2" x="0" y="0" style="opacity:1;transform:translate(241.7px,122px);text-anchor:start;font-size:12px">1,088</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real results from long_context.py on the 9 questions with a numeric answer.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["25 chunks","50 chunks","100 chunks","200 chunks"],"interval":1300,"start":0,"notes":["<b>everything: 25 chunks<\/b>: 44% right, 0% answered with the other product's number, 1,088 tokens and about $2.72 per 1,000 questions.","<b>everything: 50 chunks<\/b>: 11% right, 33% answered with the other product's number, 2,136 tokens and about $5.34 per 1,000 questions.","<b>everything: 100 chunks<\/b>: 0% right, 78% answered with the other product's number, 4,232 tokens and about $10.58 per 1,000 questions.","<b>everything: 200 chunks<\/b>: 0% right, 67% answered with the other product's number, 8,424 tokens and about $21.06 per 1,000 questions."],"frames":[{"l0":{"tx":0,"ty":34,"t":"right answer","o":1,"c":"v"},"b0":{"x":190,"y":16,"w":184.8,"h":26,"o":1,"c":"box g"},"t0":{"tx":380.8,"ty":34,"t":"44%","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"other product's number","o":1,"c":"v"},"b1":{"x":190,"y":60,"w":2,"h":26,"o":1,"c":"box r"},"t1":{"tx":196.0,"ty":78,"t":"0%","o":1,"c":""},"l2":{"tx":0,"ty":122,"t":"tokens (÷ 100)","o":1,"c":"v"},"b2":{"x":190,"y":104,"w":45.7,"h":26,"o":1,"c":"box o"},"t2":{"tx":241.7,"ty":122,"t":"1,088","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"right answer","o":1,"c":"v"},"b0":{"x":190,"y":16,"w":46.2,"h":26,"o":1,"c":"box g"},"t0":{"tx":242.2,"ty":34,"t":"11%","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"other product's number","o":1,"c":"v"},"b1":{"x":190,"y":60,"w":138.6,"h":26,"o":1,"c":"box r"},"t1":{"tx":334.6,"ty":78,"t":"33%","o":1,"c":""},"l2":{"tx":0,"ty":122,"t":"tokens (÷ 100)","o":1,"c":"v"},"b2":{"x":190,"y":104,"w":89.7,"h":26,"o":1,"c":"box o"},"t2":{"tx":285.7,"ty":122,"t":"2,136","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"right answer","o":1,"c":"v"},"b0":{"x":190,"y":16,"w":2,"h":26,"o":1,"c":"box g"},"t0":{"tx":196.0,"ty":34,"t":"0%","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"other product's number","o":1,"c":"v"},"b1":{"x":190,"y":60,"w":327.6,"h":26,"o":1,"c":"box r"},"t1":{"tx":523.6,"ty":78,"t":"78%","o":1,"c":""},"l2":{"tx":0,"ty":122,"t":"tokens (÷ 100)","o":1,"c":"v"},"b2":{"x":190,"y":104,"w":177.7,"h":26,"o":1,"c":"box o"},"t2":{"tx":373.7,"ty":122,"t":"4,232","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"right answer","o":1,"c":"v"},"b0":{"x":190,"y":16,"w":2,"h":26,"o":1,"c":"box g"},"t0":{"tx":196.0,"ty":34,"t":"0%","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"other product's number","o":1,"c":"v"},"b1":{"x":190,"y":60,"w":281.4,"h":26,"o":1,"c":"box r"},"t1":{"tx":477.4,"ty":78,"t":"67%","o":1,"c":""},"l2":{"tx":0,"ty":122,"t":"tokens (÷ 100)","o":1,"c":"v"},"b2":{"x":190,"y":104,"w":353.8,"h":26,"o":1,"c":"box o"},"t2":{"tx":549.8,"ty":122,"t":"8,424","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>With only the real pages, pasting everything is as accurate as retrieval but costs 6 times the tokens.</li>
+    <li>Each copy of the sister product adds a competing number for every fact, and the stand-in answer picks the wrong one more and more often.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">The whole knowledge base fits in the window. What still argues for retrieval?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Cost and latency per question grow with every token pasted; permissions and freshness must be enforced per document; conflicting versions confuse the answer; and citations to specific passages are easier. Retrieval with filters handles all of these.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why did a metadata filter fix the mixed pool?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The sister product's pages matched the questions as well as the real ones, because only the numbers differed. Filtering by product before ranking removed them, so only applicable pages could be retrieved.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "With million-token context windows, is RAG dead?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>No. Long context removes the size limit for small corpora, but cost and latency scale with tokens, accuracy can drop on long cluttered prompts, and enterprise data needs permissions, freshness, versions and citations. The practical pattern is to retrieve the right documents with filters, then let a long-context model read them whole when the task needs it.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>The question is not whether it fits, but what else comes with it.</p>
+  <ul>
+    <li>Long context: simple, whole-document reasoning; cost grows with every token.</li>
+    <li>RAG: small prompts, permissions, freshness, citations.</li>
+    <li>Here: pasting 25 chunks matched retrieval at 6 times the cost; conflicting versions dropped the pasted context to 0%.</li>
+    <li>Filter out what does not apply, whichever approach you use.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>text-to-SQL</strong>. Answering questions from tables instead of text.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

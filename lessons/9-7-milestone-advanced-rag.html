@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>9.7 · Milestone: beyond the baseline</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l9-7" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 9 · Advanced RAG</span></div>
+  <h1>9.7 Milestone: beyond the baseline</h1>
+  <p>Each lesson of this stage fixed one kind of failure in isolation. This milestone puts them into one assistant and measures it the way lesson 6.1 taught: a fixed test set, the old system as the baseline, a per-question comparison, a regression check and a cost line. The test set mixes the three kinds of question that defeated the Stage 4 system: messy user wording, questions that need a bridge between documents, and questions whose answer is a number in a database.</p>
+  <div class="chips"><span class="chip">~50 min</span><span class="chip">Stage 9</span><span class="chip">1 real run</span><span class="chip">Milestone</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="system">
+  <h2><span class="n">1</span>The system</h2>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 206" role="img" aria-label="Router, SQL path, rewrite path and retrieval loop feeding one answer step">
+      <defs><marker id="m97" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="80" width="90" height="40" rx="9" class="box "/><text x="45.0" y="104.0" class="mid v">question</text>
+      <rect x="130" y="80" width="90" height="40" rx="9" class="box o"/><text x="175.0" y="104.0" class="mid w">router</text>
+      <rect x="270" y="10" width="150" height="44" rx="9" class="box p"/><text x="345.0" y="28.5" class="mid w">SQL on views</text><text x="345.0" y="43.5" class="mid w">(9.6)</text>
+      <rect x="270" y="80" width="150" height="44" rx="9" class="box t"/><text x="345.0" y="98.5" class="mid w">rewrite + split</text><text x="345.0" y="113.5" class="mid w">(9.1)</text>
+      <rect x="270" y="150" width="150" height="44" rx="9" class="box g"/><text x="345.0" y="168.5" class="mid w">retrieval loop</text><text x="345.0" y="183.5" class="mid w">(9.3, 9.4)</text>
+      <rect x="470" y="80" width="160" height="46" rx="9" class="box b"/><text x="550.0" y="99.5" class="mid w">answer with</text><text x="550.0" y="114.5" class="mid w">citations or "I don't know"</text>
+      <path d="M92 100 L128 100" class="arr " marker-end="url(#m97)"/>
+      <path d="M222 92 L268 34" class="arr " marker-end="url(#m97)"/>
+      <path d="M222 100 L268 102" class="arr " marker-end="url(#m97)"/>
+      <path d="M222 110 L268 170" class="arr " marker-end="url(#m97)"/>
+      <path d="M422 32 L468 92" class="arr " marker-end="url(#m97)"/>
+      <path d="M422 102 L468 102" class="arr " marker-end="url(#m97)"/>
+      <path d="M422 172 L468 114" class="arr " marker-end="url(#m97)"/>
+    </svg></div>
+    <figcaption>The Stage 9 assistant. A router sends data questions to SQL over curated views; other questions are rewritten and split before search, and questions that need a bridge go through the retrieval loop.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> A <strong>modular RAG</strong> system is assembled from separate, testable steps (routing, query transformation, retrieval strategies, tools such as SQL, answer checking) instead of one fixed retrieve-then-answer chain. Each step can be swapped and measured on its own, and the whole is measured against a baseline.</p></div></div>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">2</span>Measured against Stage 4</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">milestone.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 69 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""Stage 9 milestone: one assistant that routes, rewrites, retrieves in a loop or queries the database,
+measured case by case against the Stage 4 baseline on a harder test set."""</span>
+<span class="tk-k">import</span> contextlib
+<span class="tk-k">import</span> importlib
+<span class="tk-k">import</span> io
+<span class="tk-k">import</span> re
+
+
+<span class="tk-k">def</span> <span class="tk-f">quiet</span>(name):
+    <span class="tk-s">"""Import an earlier lesson's script without its printout."""</span>
+    <span class="tk-k">with</span> contextlib.redirect_stdout(io.StringIO()):
+        <span class="tk-k">return</span> importlib.import_module(name)
+
+
+qr, ag, sq = quiet(<span class="tk-s">"query_rewrite"</span>), quiet(<span class="tk-s">"agentic"</span>), quiet(<span class="tk-s">"text_to_sql"</span>)
+index, covers = qr.index, qr.covers
+
+<span class="tk-c"># the database now has a view that defines revenue once (lesson 9.6), and the model is told to use it</span>
+sq.db.execute(<span class="tk-s">"DROP VIEW IF EXISTS revenue"</span>)
+sq.db.execute(<span class="tk-s">"CREATE VIEW revenue AS SELECT i.month, i.amount, c.region, c.plan FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.status = 'paid'"</span>)
+sq.db.commit()
+sq.ALLOWED.add(<span class="tk-s">"revenue"</span>)
+
+TESTS = [{<span class="tk-s">"kind"</span>: <span class="tk-s">"docs"</span>, <span class="tk-s">"q"</span>: c[<span class="tk-s">"q"</span>], <span class="tk-s">"need"</span>: c[<span class="tk-s">"need"</span>], <span class="tk-s">"rewrite"</span>: qr.REWRITE[i], <span class="tk-s">"parts"</span>: qr.SUBQ.get(i)} <span class="tk-k">for</span> i, c <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(qr.CASES)]
+TESTS += [{<span class="tk-s">"kind"</span>: <span class="tk-s">"bridge"</span>, <span class="tk-s">"q"</span>: q, <span class="tk-s">"need"</span>: need, <span class="tk-s">"type"</span>: k, <span class="tk-s">"about"</span>: a} <span class="tk-k">for</span> q, k, a, need <span class="tk-k">in</span> ag.QUESTIONS]
+TESTS += [{<span class="tk-s">"kind"</span>: <span class="tk-s">"data"</span>, <span class="tk-s">"q"</span>: q, <span class="tk-s">"gold"</span>: gold, <span class="tk-s">"sql"</span>: sql} <span class="tk-k">for</span> q, gold, sql <span class="tk-k">in</span>
+          [sq.CASES[<span class="tk-n">0</span>], sq.CASES[<span class="tk-n">1</span>], (<span class="tk-s">"Revenue per region over all months?"</span>, sq.CASES[<span class="tk-n">3</span>][<span class="tk-n">1</span>],
+                                       <span class="tk-s">"SELECT region, SUM(amount) FROM revenue GROUP BY region ORDER BY region"</span>)]]
+DATA_WORDS = re.compile(<span class="tk-s">r"(?i)\b(how many customers|revenue|invoices?|per region|average)\b"</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">baseline</span>(t):
+    <span class="tk-s">"""Stage 4: one search with the question as typed, for every question."""</span>
+    found = [c.doc_id <span class="tk-k">for</span> c <span class="tk-k">in</span> index.search(t[<span class="tk-s">"q"</span>])]
+    <span class="tk-k">if</span> t[<span class="tk-s">"kind"</span>] == <span class="tk-s">"data"</span>:
+        <span class="tk-k">return</span> <span class="tk-k">False</span>, <span class="tk-n">1</span>                                   <span class="tk-c"># documents hold no totals: never right</span>
+    <span class="tk-k">return</span> bool(t[<span class="tk-s">"need"</span>]) <span class="tk-k">and</span> covers(found, t[<span class="tk-s">"need"</span>]), <span class="tk-n">1</span>     <span class="tk-c"># it always returns chunks, so it never says "I don't know"</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">advanced</span>(t):
+    <span class="tk-s">"""Stage 9: route; data questions go to SQL; others are rewritten and split; bridges use the retrieval loop."""</span>
+    <span class="tk-k">if</span> DATA_WORDS.search(t[<span class="tk-s">"q"</span>]):
+        problem = sq.check_sql(t[<span class="tk-s">"sql"</span>])
+        <span class="tk-k">return</span> (<span class="tk-k">not</span> problem <span class="tk-k">and</span> sq.run(t[<span class="tk-s">"sql"</span>]) == sq.run(t[<span class="tk-s">"gold"</span>])), <span class="tk-n">1</span>
+    <span class="tk-k">if</span> t[<span class="tk-s">"kind"</span>] == <span class="tk-s">"bridge"</span>:
+        context, queries, why = ag.agent(t[<span class="tk-s">"q"</span>], t[<span class="tk-s">"type"</span>], t[<span class="tk-s">"about"</span>])
+        <span class="tk-k">if</span> <span class="tk-k">not</span> t[<span class="tk-s">"need"</span>]:
+            <span class="tk-k">return</span> why == <span class="tk-s">"gave up"</span>, <span class="tk-f">len</span>(queries)        <span class="tk-c"># the unanswerable question must end in "I don't know"</span>
+        <span class="tk-k">return</span> covers([c.doc_id <span class="tk-k">for</span> c <span class="tk-k">in</span> context], t[<span class="tk-s">"need"</span>]), <span class="tk-f">len</span>(queries)
+    found = [c.doc_id <span class="tk-k">for</span> part <span class="tk-k">in</span> (t[<span class="tk-s">"parts"</span>] <span class="tk-k">or</span> [t[<span class="tk-s">"rewrite"</span>]]) <span class="tk-k">for</span> c <span class="tk-k">in</span> index.search(part, <span class="tk-n">2</span> <span class="tk-k">if</span> t[<span class="tk-s">"parts"</span>] <span class="tk-k">else</span> <span class="tk-n">3</span>)]
+    <span class="tk-k">return</span> covers(found, t[<span class="tk-s">"need"</span>]), <span class="tk-n">1</span> + <span class="tk-f">len</span>(t[<span class="tk-s">"parts"</span>] <span class="tk-k">or</span> [<span class="tk-n">1</span>])
+
+
+results = [(t, baseline(t), advanced(t)) <span class="tk-k">for</span> t <span class="tk-k">in</span> TESTS]
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-f">len</span>(TESTS)}<span class="tk-s"> test questions: </span>{<span class="tk-f">sum</span>(t[<span class="tk-s">'kind'</span>] == <span class="tk-s">'docs'</span> <span class="tk-k">for</span> t <span class="tk-k">in</span> TESTS)}<span class="tk-s"> messy, </span>{<span class="tk-f">sum</span>(t[<span class="tk-s">'kind'</span>] == <span class="tk-s">'bridge'</span> <span class="tk-k">for</span> t <span class="tk-k">in</span> TESTS)}<span class="tk-s"> multi-hop, </span><span class="tk-s">"</span>
+      <span class="tk-s">f"</span>{<span class="tk-f">sum</span>(t[<span class="tk-s">'kind'</span>] == <span class="tk-s">'data'</span> <span class="tk-k">for</span> t <span class="tk-k">in</span> TESTS)}<span class="tk-s"> data\n</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"kind      Stage 4   Stage 9"</span>)
+<span class="tk-k">for</span> kind <span class="tk-k">in</span> (<span class="tk-s">"docs"</span>, <span class="tk-s">"bridge"</span>, <span class="tk-s">"data"</span>):
+    rs = [(b, a) <span class="tk-k">for</span> t, b, a <span class="tk-k">in</span> results <span class="tk-k">if</span> t[<span class="tk-s">"kind"</span>] == kind]
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{kind:<span class="tk-s">7s</span>}<span class="tk-s">  </span>{<span class="tk-f">sum</span>(b[<span class="tk-n">0</span>] <span class="tk-k">for</span> b, _ <span class="tk-k">in</span> rs):<span class="tk-s">2d</span>}<span class="tk-s">/</span>{<span class="tk-f">len</span>(rs)}<span class="tk-s">     </span>{<span class="tk-f">sum</span>(a[<span class="tk-n">0</span>] <span class="tk-k">for</span> _, a <span class="tk-k">in</span> rs):<span class="tk-s">2d</span>}<span class="tk-s">/</span>{<span class="tk-f">len</span>(rs)}<span class="tk-s">"</span>)
+b_ok, a_ok = <span class="tk-f">sum</span>(b[<span class="tk-n">0</span>] <span class="tk-k">for</span> _, b, _ <span class="tk-k">in</span> results), <span class="tk-f">sum</span>(a[<span class="tk-n">0</span>] <span class="tk-k">for</span> _, _, a <span class="tk-k">in</span> results)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  total    </span>{b_ok:<span class="tk-s">2d</span>}<span class="tk-s">/</span>{<span class="tk-f">len</span>(results)}<span class="tk-s">     </span>{a_ok:<span class="tk-s">2d</span>}<span class="tk-s">/</span>{<span class="tk-f">len</span>(results)}<span class="tk-s">"</span>)
+
+broke = [t[<span class="tk-s">"q"</span>] <span class="tk-k">for</span> t, b, a <span class="tk-k">in</span> results <span class="tk-k">if</span> b[<span class="tk-n">0</span>] <span class="tk-k">and</span> <span class="tk-k">not</span> a[<span class="tk-n">0</span>]]
+<span class="tk-f">print</span>(<span class="tk-s">"\nregressions (right before, wrong now):"</span>, broke <span class="tk-k">or</span> <span class="tk-s">"none"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"still wrong:"</span>, [t[<span class="tk-s">"q"</span>] <span class="tk-k">for</span> t, b, a <span class="tk-k">in</span> results <span class="tk-k">if</span> <span class="tk-k">not</span> a[<span class="tk-n">0</span>]] <span class="tk-k">or</span> <span class="tk-s">"none"</span>)
+calls = <span class="tk-f">sum</span>(a[<span class="tk-n">1</span>] <span class="tk-k">for</span> _, _, a <span class="tk-k">in</span> results) / <span class="tk-f">len</span>(results)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">searches or queries per question: Stage 4 1.0, Stage 9 </span>{calls:<span class="tk-s">.1f</span>}<span class="tk-s"> (+1 model call for rewriting or routing)</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"gate:"</span>, <span class="tk-s">"PASS"</span> <span class="tk-k">if</span> <span class="tk-k">not</span> broke <span class="tk-k">and</span> a_ok &gt; b_ok <span class="tk-k">else</span> <span class="tk-s">"FAIL"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>22 test questions: 12 messy, 7 multi-hop, 3 data
+
+kind      Stage 4   Stage 9
+  docs      7/12     12/12
+  bridge    4/7      7/7
+  data      0/3      3/3
+  total    11/22     22/22
+
+regressions (right before, wrong now): none
+still wrong: none
+searches or queries per question: Stage 4 1.0, Stage 9 1.8 (+1 model call for rewriting or routing)
+gate: PASS</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>quiet</code></strong> imports the scripts of lessons 9.1, 9.4 and 9.6 as modules, so their functions and stand-in model outputs are reused, without repeating their printouts. <code>importlib.import_module</code> imports by name; <code>redirect_stdout</code> sends anything printed into a throwaway buffer.</li>
+    <li><strong>The <code>revenue</code> view</strong> applies lesson 9.6's fix: the business rule "revenue means paid invoices" is defined once in the database, added to the allowed tables, and the model's query for revenue per region now uses it.</li>
+    <li><strong><code>TESTS</code></strong> joins 12 messy questions (9.1), 7 questions with bridges or no answer (9.4) and 3 data questions (9.6), 22 in all, each with what counts as right.</li>
+    <li><strong><code>baseline</code></strong> is the Stage 4 behaviour: one search with the question as typed. It cannot compute totals, and it always returns chunks, so it never says "I don't know".</li>
+    <li><strong><code>advanced</code></strong> routes with <code>DATA_WORDS</code>, a simple pattern standing in for a routing model; data questions go to the guarded SQL path; bridge questions to the retrieval loop, where the unanswerable one must end with "gave up"; others are searched with their rewrite or their parts.</li>
+    <li><strong>The report</strong> gives scores by kind, the regressions (right before, wrong now), what is still wrong, the cost in searches or queries per question, and a gate decision.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>11 of 22 for Stage 4, 22 of 22 for Stage 9:</strong> 5 messy questions fixed by rewriting and splitting, 3 by the retrieval loop (two bridges and the refusal), and 3 data questions that document search can never answer.</li>
+    <li><strong>No regressions</strong>, so the gate passes. Without that check, a gain on new questions could hide a loss on old ones (lesson 6.1).</li>
+    <li><strong>Cost: 1.8 searches or queries per question instead of 1,</strong> plus one small model call for routing or rewriting. That is the price to compare against the gain.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">A perfect score means the test set is too easy now</div>
+    <p>Every question here was written while building the fixes, and the model steps are stand-ins written by hand, so 22 of 22 says the pieces fit together, not that the system is done. The next steps are the ones a team would take: collect new questions from real traffic (lesson 6.8), add them to the set, replace each stand-in with a real model call and measure again. Expect the score to drop; that is the set doing its job.</p></div></div>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Add one upgrade at a time and keep the measurement for each, so you know which ones earn their cost; many teams find that rewriting and contextual headers give most of the gain and graphs or loops matter only for specific question types. Log the route and the queries of every request, and review the "still wrong" list every week.</p></div></div>
+</section>
+
+<section class="sec" id="stage">
+  <h2><span class="n">3</span>What Stage 9 built</h2>
+  <ul>
+    <li><strong>9.1:</strong> rewriting, splitting and HyDE for messy questions.</li>
+    <li><strong>9.2:</strong> contextual headers and parent-child chunks.</li>
+    <li><strong>9.3:</strong> a knowledge graph with checked facts for multi-hop questions.</li>
+    <li><strong>9.4:</strong> a retrieval loop that knows when to stop.</li>
+    <li><strong>9.5:</strong> when long context beats retrieval, and why filters matter for both.</li>
+    <li><strong>9.6:</strong> guarded text-to-SQL with views for business rules.</li>
+  </ul>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Switch between the three kinds of question. Green is right, red is wrong.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 220" role="img" aria-label="Each test question, Stage 4 against Stage 9">
+      <text x="475" y="214" class="v" style="text-anchor:middle;font-size:11px">Stage 4</text>
+      <text x="565" y="214" class="v" style="text-anchor:middle;font-size:11px">Stage 9</text>
+      <text data-k="q0" x="0" y="0" style="opacity:1;transform:translate(0px,20.0px);text-anchor:start;font-size:11px">And how long does that take?</text>
+      <rect data-k="b0" rx="3" class="box r" style="opacity:1;x:440px;y:9.0px;width:70px;height:13px"/>
+      <rect data-k="a0" rx="3" class="box g" style="opacity:1;x:530px;y:9.0px;width:70px;height:13px"/>
+      <text data-k="q1" x="0" y="0" style="opacity:1;transform:translate(0px,36.5px);text-anchor:start;font-size:11px">what about enterprise?</text>
+      <rect data-k="b1" rx="3" class="box g" style="opacity:1;x:440px;y:25.5px;width:70px;height:13px"/>
+      <rect data-k="a1" rx="3" class="box g" style="opacity:1;x:530px;y:25.5px;width:70px;height:13px"/>
+      <text data-k="q2" x="0" y="0" style="opacity:1;transform:translate(0px,53.0px);text-anchor:start;font-size:11px">is my stuff safe if i delete it by accident</text>
+      <rect data-k="b2" rx="3" class="box r" style="opacity:1;x:440px;y:42.0px;width:70px;height:13px"/>
+      <rect data-k="a2" rx="3" class="box g" style="opacity:1;x:530px;y:42.0px;width:70px;height:13px"/>
+      <text data-k="q3" x="0" y="0" style="opacity:1;transform:translate(0px,69.5px);text-anchor:start;font-size:11px">my uploads suddenly stopped working</text>
+      <rect data-k="b3" rx="3" class="box g" style="opacity:1;x:440px;y:58.5px;width:70px;height:13px"/>
+      <rect data-k="a3" rx="3" class="box g" style="opacity:1;x:530px;y:58.5px;width:70px;height:13px"/>
+      <text data-k="q4" x="0" y="0" style="opacity:1;transform:translate(0px,86.0px);text-anchor:start;font-size:11px">the app keeps saying too many requests</text>
+      <rect data-k="b4" rx="3" class="box g" style="opacity:1;x:440px;y:75.0px;width:70px;height:13px"/>
+      <rect data-k="a4" rx="3" class="box g" style="opacity:1;x:530px;y:75.0px;width:70px;height:13px"/>
+      <text data-k="q5" x="0" y="0" style="opacity:1;transform:translate(0px,102.5px);text-anchor:start;font-size:11px">How long are backups kept and can I export a project?</text>
+      <rect data-k="b5" rx="3" class="box g" style="opacity:1;x:440px;y:91.5px;width:70px;height:13px"/>
+      <rect data-k="a5" rx="3" class="box g" style="opacity:1;x:530px;y:91.5px;width:70px;height:13px"/>
+      <text data-k="q6" x="0" y="0" style="opacity:1;transform:translate(0px,119.0px);text-anchor:start;font-size:11px">What is the rate limit, and how do I invite a teammate?</text>
+      <rect data-k="b6" rx="3" class="box r" style="opacity:1;x:440px;y:108.0px;width:70px;height:13px"/>
+      <rect data-k="a6" rx="3" class="box g" style="opacity:1;x:530px;y:108.0px;width:70px;height:13px"/>
+      <text data-k="q7" x="0" y="0" style="opacity:1;transform:translate(0px,135.5px);text-anchor:start;font-size:11px">can someone we fired still use their key</text>
+      <rect data-k="b7" rx="3" class="box g" style="opacity:1;x:440px;y:124.5px;width:70px;height:13px"/>
+      <rect data-k="a7" rx="3" class="box g" style="opacity:1;x:530px;y:124.5px;width:70px;height:13px"/>
+      <text data-k="q8" x="0" y="0" style="opacity:1;transform:translate(0px,152.0px);text-anchor:start;font-size:11px">card declined, what happens to my account</text>
+      <rect data-k="b8" rx="3" class="box g" style="opacity:1;x:440px;y:141.0px;width:70px;height:13px"/>
+      <rect data-k="a8" rx="3" class="box g" style="opacity:1;x:530px;y:141.0px;width:70px;height:13px"/>
+      <text data-k="q9" x="0" y="0" style="opacity:1;transform:translate(0px,168.5px);text-anchor:start;font-size:11px">where is my data physically</text>
+      <rect data-k="b9" rx="3" class="box g" style="opacity:1;x:440px;y:157.5px;width:70px;height:13px"/>
+      <rect data-k="a9" rx="3" class="box g" style="opacity:1;x:530px;y:157.5px;width:70px;height:13px"/>
+      <text data-k="q10" x="0" y="0" style="opacity:1;transform:translate(0px,185.0px);text-anchor:start;font-size:11px">I want money back for the downtime last week</text>
+      <rect data-k="b10" rx="3" class="box r" style="opacity:1;x:440px;y:174.0px;width:70px;height:13px"/>
+      <rect data-k="a10" rx="3" class="box g" style="opacity:1;x:530px;y:174.0px;width:70px;height:13px"/>
+      <text data-k="q11" x="0" y="0" style="opacity:1;transform:translate(0px,201.5px);text-anchor:start;font-size:11px">make login use our company accounts</text>
+      <rect data-k="b11" rx="3" class="box r" style="opacity:1;x:440px;y:190.5px;width:70px;height:13px"/>
+      <rect data-k="a11" rx="3" class="box g" style="opacity:1;x:530px;y:190.5px;width:70px;height:13px"/>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real per-question results from milestone.py.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["messy questions","multi-hop","data questions"],"interval":1300,"start":0,"notes":["<b>docs<\/b>: Stage 4 right on 7 of 12, Stage 9 on 12 of 12.","<b>bridge<\/b>: Stage 4 right on 4 of 7, Stage 9 on 7 of 7.","<b>data<\/b>: Stage 4 right on 0 of 3, Stage 9 on 3 of 3."],"frames":[{"q0":{"tx":0,"ty":20.0,"t":"And how long does that take?","o":1,"c":""},"b0":{"x":440,"y":9.0,"w":70,"h":13,"o":1,"c":"box r"},"a0":{"x":530,"y":9.0,"w":70,"h":13,"o":1,"c":"box g"},"q1":{"tx":0,"ty":36.5,"t":"what about enterprise?","o":1,"c":""},"b1":{"x":440,"y":25.5,"w":70,"h":13,"o":1,"c":"box g"},"a1":{"x":530,"y":25.5,"w":70,"h":13,"o":1,"c":"box g"},"q2":{"tx":0,"ty":53.0,"t":"is my stuff safe if i delete it by accident","o":1,"c":""},"b2":{"x":440,"y":42.0,"w":70,"h":13,"o":1,"c":"box r"},"a2":{"x":530,"y":42.0,"w":70,"h":13,"o":1,"c":"box g"},"q3":{"tx":0,"ty":69.5,"t":"my uploads suddenly stopped working","o":1,"c":""},"b3":{"x":440,"y":58.5,"w":70,"h":13,"o":1,"c":"box g"},"a3":{"x":530,"y":58.5,"w":70,"h":13,"o":1,"c":"box g"},"q4":{"tx":0,"ty":86.0,"t":"the app keeps saying too many requests","o":1,"c":""},"b4":{"x":440,"y":75.0,"w":70,"h":13,"o":1,"c":"box g"},"a4":{"x":530,"y":75.0,"w":70,"h":13,"o":1,"c":"box g"},"q5":{"tx":0,"ty":102.5,"t":"How long are backups kept and can I export a project?","o":1,"c":""},"b5":{"x":440,"y":91.5,"w":70,"h":13,"o":1,"c":"box g"},"a5":{"x":530,"y":91.5,"w":70,"h":13,"o":1,"c":"box g"},"q6":{"tx":0,"ty":119.0,"t":"What is the rate limit, and how do I invite a teammate?","o":1,"c":""},"b6":{"x":440,"y":108.0,"w":70,"h":13,"o":1,"c":"box r"},"a6":{"x":530,"y":108.0,"w":70,"h":13,"o":1,"c":"box g"},"q7":{"tx":0,"ty":135.5,"t":"can someone we fired still use their key","o":1,"c":""},"b7":{"x":440,"y":124.5,"w":70,"h":13,"o":1,"c":"box g"},"a7":{"x":530,"y":124.5,"w":70,"h":13,"o":1,"c":"box g"},"q8":{"tx":0,"ty":152.0,"t":"card declined, what happens to my account","o":1,"c":""},"b8":{"x":440,"y":141.0,"w":70,"h":13,"o":1,"c":"box g"},"a8":{"x":530,"y":141.0,"w":70,"h":13,"o":1,"c":"box g"},"q9":{"tx":0,"ty":168.5,"t":"where is my data physically","o":1,"c":""},"b9":{"x":440,"y":157.5,"w":70,"h":13,"o":1,"c":"box g"},"a9":{"x":530,"y":157.5,"w":70,"h":13,"o":1,"c":"box g"},"q10":{"tx":0,"ty":185.0,"t":"I want money back for the downtime last week","o":1,"c":""},"b10":{"x":440,"y":174.0,"w":70,"h":13,"o":1,"c":"box r"},"a10":{"x":530,"y":174.0,"w":70,"h":13,"o":1,"c":"box g"},"q11":{"tx":0,"ty":201.5,"t":"make login use our company accounts","o":1,"c":""},"b11":{"x":440,"y":190.5,"w":70,"h":13,"o":1,"c":"box r"},"a11":{"x":530,"y":190.5,"w":70,"h":13,"o":1,"c":"box g"}},{"q0":{"tx":0,"ty":20.0,"t":"How much does single sign-on cost?","o":1,"c":""},"b0":{"x":440,"y":9.0,"w":70,"h":13,"o":1,"c":"box r"},"a0":{"x":530,"y":9.0,"w":70,"h":13,"o":1,"c":"box g"},"q1":{"tx":0,"ty":36.5,"t":"How long are backups kept on the plan that includes SSO?","o":1,"c":""},"b1":{"x":440,"y":25.5,"w":70,"h":13,"o":1,"c":"box g"},"a1":{"x":530,"y":25.5,"w":70,"h":13,"o":1,"c":"box g"},"q2":{"tx":0,"ty":53.0,"t":"Can customers with custom pricing bring their own encryption k","o":1,"c":""},"b2":{"x":440,"y":42.0,"w":70,"h":13,"o":1,"c":"box r"},"a2":{"x":530,"y":42.0,"w":70,"h":13,"o":1,"c":"box g"},"q3":{"tx":0,"ty":69.5,"t":"Which error do API calls get after the key owner is removed?","o":1,"c":""},"b3":{"x":440,"y":58.5,"w":70,"h":13,"o":1,"c":"box g"},"a3":{"x":530,"y":58.5,"w":70,"h":13,"o":1,"c":"box g"},"q4":{"tx":0,"ty":86.0,"t":"What is the address of the page that shows outages?","o":1,"c":""},"b4":{"x":440,"y":75.0,"w":70,"h":13,"o":1,"c":"box g"},"a4":{"x":530,"y":75.0,"w":70,"h":13,"o":1,"c":"box g"},"q5":{"tx":0,"ty":102.5,"t":"How long are backups kept on Team?","o":1,"c":""},"b5":{"x":440,"y":91.5,"w":70,"h":13,"o":1,"c":"box g"},"a5":{"x":530,"y":91.5,"w":70,"h":13,"o":1,"c":"box g"},"q6":{"tx":0,"ty":119.0,"t":"What does the Platinum plan cost?","o":1,"c":""},"b6":{"x":440,"y":108.0,"w":70,"h":13,"o":1,"c":"box r"},"a6":{"x":530,"y":108.0,"w":70,"h":13,"o":1,"c":"box g"},"q7":{"tx":0,"ty":135.5,"t":"","o":1,"c":""},"b7":{"x":440,"y":124.5,"w":70,"h":13,"o":0,"c":"box"},"a7":{"x":530,"y":124.5,"w":70,"h":13,"o":0,"c":"box"},"q8":{"tx":0,"ty":152.0,"t":"","o":1,"c":""},"b8":{"x":440,"y":141.0,"w":70,"h":13,"o":0,"c":"box"},"a8":{"x":530,"y":141.0,"w":70,"h":13,"o":0,"c":"box"},"q9":{"tx":0,"ty":168.5,"t":"","o":1,"c":""},"b9":{"x":440,"y":157.5,"w":70,"h":13,"o":0,"c":"box"},"a9":{"x":530,"y":157.5,"w":70,"h":13,"o":0,"c":"box"},"q10":{"tx":0,"ty":185.0,"t":"","o":1,"c":""},"b10":{"x":440,"y":174.0,"w":70,"h":13,"o":0,"c":"box"},"a10":{"x":530,"y":174.0,"w":70,"h":13,"o":0,"c":"box"},"q11":{"tx":0,"ty":201.5,"t":"","o":1,"c":""},"b11":{"x":440,"y":190.5,"w":70,"h":13,"o":0,"c":"box"},"a11":{"x":530,"y":190.5,"w":70,"h":13,"o":0,"c":"box"}},{"q0":{"tx":0,"ty":20.0,"t":"How many customers are on the Team plan?","o":1,"c":""},"b0":{"x":440,"y":9.0,"w":70,"h":13,"o":1,"c":"box r"},"a0":{"x":530,"y":9.0,"w":70,"h":13,"o":1,"c":"box g"},"q1":{"tx":0,"ty":36.5,"t":"Total revenue in March 2026?","o":1,"c":""},"b1":{"x":440,"y":25.5,"w":70,"h":13,"o":1,"c":"box r"},"a1":{"x":530,"y":25.5,"w":70,"h":13,"o":1,"c":"box g"},"q2":{"tx":0,"ty":53.0,"t":"Revenue per region over all months?","o":1,"c":""},"b2":{"x":440,"y":42.0,"w":70,"h":13,"o":1,"c":"box r"},"a2":{"x":530,"y":42.0,"w":70,"h":13,"o":1,"c":"box g"},"q3":{"tx":0,"ty":69.5,"t":"","o":1,"c":""},"b3":{"x":440,"y":58.5,"w":70,"h":13,"o":0,"c":"box"},"a3":{"x":530,"y":58.5,"w":70,"h":13,"o":0,"c":"box"},"q4":{"tx":0,"ty":86.0,"t":"","o":1,"c":""},"b4":{"x":440,"y":75.0,"w":70,"h":13,"o":0,"c":"box"},"a4":{"x":530,"y":75.0,"w":70,"h":13,"o":0,"c":"box"},"q5":{"tx":0,"ty":102.5,"t":"","o":1,"c":""},"b5":{"x":440,"y":91.5,"w":70,"h":13,"o":0,"c":"box"},"a5":{"x":530,"y":91.5,"w":70,"h":13,"o":0,"c":"box"},"q6":{"tx":0,"ty":119.0,"t":"","o":1,"c":""},"b6":{"x":440,"y":108.0,"w":70,"h":13,"o":0,"c":"box"},"a6":{"x":530,"y":108.0,"w":70,"h":13,"o":0,"c":"box"},"q7":{"tx":0,"ty":135.5,"t":"","o":1,"c":""},"b7":{"x":440,"y":124.5,"w":70,"h":13,"o":0,"c":"box"},"a7":{"x":530,"y":124.5,"w":70,"h":13,"o":0,"c":"box"},"q8":{"tx":0,"ty":152.0,"t":"","o":1,"c":""},"b8":{"x":440,"y":141.0,"w":70,"h":13,"o":0,"c":"box"},"a8":{"x":530,"y":141.0,"w":70,"h":13,"o":0,"c":"box"},"q9":{"tx":0,"ty":168.5,"t":"","o":1,"c":""},"b9":{"x":440,"y":157.5,"w":70,"h":13,"o":0,"c":"box"},"a9":{"x":530,"y":157.5,"w":70,"h":13,"o":0,"c":"box"},"q10":{"tx":0,"ty":185.0,"t":"","o":1,"c":""},"b10":{"x":440,"y":174.0,"w":70,"h":13,"o":0,"c":"box"},"a10":{"x":530,"y":174.0,"w":70,"h":13,"o":0,"c":"box"},"q11":{"tx":0,"ty":201.5,"t":"","o":1,"c":""},"b11":{"x":440,"y":190.5,"w":70,"h":13,"o":0,"c":"box"},"a11":{"x":530,"y":190.5,"w":70,"h":13,"o":0,"c":"box"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Data questions are impossible for document search, so the router alone adds three right answers.</li>
+    <li>No question that Stage 4 got right became wrong: the regression check is as important as the gain.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why is the regression list as important as the total?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A new system can win on new questions and quietly lose old ones. Users who relied on those answers notice; the total alone would hide it. Releasing only with no regressions (or reviewed ones) keeps quality from sliding.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why do the data questions score 0 in Stage 4?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Totals such as revenue per region are not written in any document; they must be computed from the invoice table. Document search can only return text, so the answer can never be right without a database route.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "How would you improve an existing RAG system?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Start from failures: collect real questions, label what should be found, and classify the misses (vocabulary, follow-ups, multi-part, multi-hop, numeric, missing content). Fix each class with the cheapest step (rewriting, headers, splitting, a loop, a SQL route, new documents), measure each change against the baseline with a regression check, and track the added cost and latency.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Advanced RAG is a set of targeted fixes, each measured against the baseline.</p>
+  <ul>
+    <li>Route data questions to SQL; rewrite and split messy ones; loop for bridges; refuse when nothing is found.</li>
+    <li>Here: 11 of 22 → 22 of 22 with no regressions, at 1.8 searches per question.</li>
+    <li>A perfect score means the test set needs new, real questions.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>Stage 10, system design</strong>. Putting everything together into designs you can defend.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

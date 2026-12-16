@@ -270,8 +270,36 @@ const COURSE = [
     title: 'Milestone: serve and benchmark',
     desc: 'Two real local servers, one with a continuous-batching engine, load-tested with concurrent streaming clients.',
     keys: 'milestone serving benchmark load test continuous batching engine throughput p95' },
-  { id: 'l9-1', stage: 9, num: '9.1', soon: true, title: 'Query transformation',
-    desc: 'Rewriting, expanding and splitting questions before retrieval.' },
+  { id: 'l9-1', stage: 9, num: '9.1', file: 'lessons/9-1-query-transformation.html', mins: 40,
+    title: 'Query transformation',
+    desc: 'Rewriting follow-ups and vague wording, splitting multi-part questions and HyDE, measured on twelve realistic questions.',
+    keys: 'query transformation rewriting follow-up multi-query decomposition hyde conversational search' },
+  { id: 'l9-2', stage: 9, num: '9.2', file: 'lessons/9-2-chunk-context.html', mins: 40,
+    title: 'Chunk context',
+    desc: 'Contextual chunk headers and parent-child retrieval against plain sections and sentences, with tokens counted.',
+    keys: 'chunk context contextual headers contextual retrieval parent-child small-to-big chunking' },
+  { id: 'l9-3', stage: 9, num: '9.3', file: 'lessons/9-3-knowledge-graphs.html', mins: 45,
+    title: 'Knowledge graphs',
+    desc: 'Facts as checked triples, a graph walk for multi-hop questions, and when GraphRAG is worth it.',
+    keys: 'knowledge graph graphrag triples entities relations multi-hop extraction' },
+  { id: 'l9-4', stage: 9, num: '9.4', file: 'lessons/9-4-agentic-rag.html', mins: 45,
+    title: 'Agentic RAG',
+    desc: 'A retrieval loop that judges whether it has enough, writes the next query, and gives up when the documents cannot answer.',
+    keys: 'agentic rag retrieval loop corrective rag judge next query step limit refusal' },
+  { id: 'l9-5', stage: 9, num: '9.5', file: 'lessons/9-5-long-context.html', mins: 40,
+    title: 'Long context or RAG',
+    desc: 'Pasting the knowledge base against retrieval on cost and accuracy, with conflicting versions and metadata filters.',
+    keys: 'long context context window lost in the middle needle cost filters versions' },
+  { id: 'l9-6', stage: 9, num: '9.6', file: 'lessons/9-6-text-to-sql.html', mins: 45,
+    title: 'Text-to-SQL',
+    desc: 'Model-written SQL over a billing database with read-only access, statement checks, EXPLAIN, limits, repair and execution accuracy.',
+    keys: 'text-to-sql sql sqlite schema read-only explain limit execution accuracy semantic layer views router' },
+  { id: 'l9-7', stage: 9, num: '9.7', file: 'lessons/9-7-milestone-advanced-rag.html', mins: 50,
+    title: 'Milestone: beyond the baseline',
+    desc: 'Stage 9 put together: routing, rewriting, a retrieval loop and SQL, measured per question against Stage 4 with a regression check.',
+    keys: 'milestone advanced rag modular rag router baseline regression gate' },
+  { id: 'l10-1', stage: 10, num: '10.1', soon: true, title: 'A design method',
+    desc: 'Requirements, budgets and risks before the first line of code.' },
 ];
 
 (function () {
@@ -692,6 +720,7 @@ const COURSE = [
   // animation on [open] only ever runs once. Animating the height here runs every time.
   document.querySelectorAll('details.disc, details.toc, details.fold').forEach(d => {
     const sum = d.querySelector('summary');
+    if (!sum) return;
     sum.addEventListener('click', e => {
       if (still.matches) return;
       e.preventDefault();

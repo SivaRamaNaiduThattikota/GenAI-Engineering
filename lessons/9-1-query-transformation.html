@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>9.1 · Query transformation</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l9-1" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 9 · Advanced RAG</span></div>
+  <h1>9.1 Query transformation</h1>
+  <p>Stage 4 tested retrieval with clean questions. Real users write "and on Starter?", "my uploads stopped working", or two questions in one sentence. Retrieval can only find what the words of the query point to, so the cheapest upgrade to a RAG system is often to fix the question before searching. This lesson runs twelve realistic questions through the Stage 4 hybrid search, then through four transformations, and counts which ones find the right documents.</p>
+  <div class="chips"><span class="chip">~40 min</span><span class="chip">Stage 9</span><span class="chip">1 real run</span><span class="chip">Python</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="ways">
+  <h2><span class="n">1</span>Four transformations</h2>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 184" role="img" aria-label="Rewrite, split, expand and hypothetical-answer transformations feeding the search">
+      <defs><marker id="m91" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="70" width="120" height="40" rx="9" class="box "/><text x="60.0" y="94.0" class="mid v">user question</text>
+      <rect x="180" y="4" width="110" height="34" rx="9" class="box o"/><text x="235.0" y="25.0" class="mid w">rewrite</text>
+      <text x="300" y="26" style="font-size:11.5px">standalone, clear words</text>
+      <path d="M122 90 L178 21" class="arr " marker-end="url(#m91)"/>
+      <rect x="180" y="48" width="110" height="34" rx="9" class="box p"/><text x="235.0" y="69.0" class="mid w">split</text>
+      <text x="300" y="70" style="font-size:11.5px">one search per part</text>
+      <path d="M122 90 L178 65" class="arr " marker-end="url(#m91)"/>
+      <rect x="180" y="92" width="110" height="34" rx="9" class="box t"/><text x="235.0" y="113.0" class="mid w">expand</text>
+      <text x="300" y="114" style="font-size:11.5px">several phrasings</text>
+      <path d="M122 90 L178 109" class="arr " marker-end="url(#m91)"/>
+      <rect x="180" y="136" width="110" height="34" rx="9" class="box g"/><text x="235.0" y="157.0" class="mid w">HyDE</text>
+      <text x="300" y="158" style="font-size:11.5px">search with a guessed answer</text>
+      <path d="M122 90 L178 153" class="arr " marker-end="url(#m91)"/>
+      <rect x="540" y="70" width="96" height="40" rx="9" class="box b"/><text x="588.0" y="94.0" class="mid w">search</text>
+      <line x1="512" y1="21" x2="512" y2="153" class="ax"/>
+      <path d="M512 90 L538 90" class="arr " marker-end="url(#m91)"/>
+    </svg></div>
+    <figcaption>Four ways a model can transform a question before retrieval. All of them run before the search, cost one small model call, and leave the index unchanged.</figcaption>
+  </figure>
+  <ul>
+    <li><strong>Rewrite:</strong> turn the message into a standalone question in the documents' vocabulary, using the conversation so far. "And how long does that take?" after "How do I export a project?" becomes "How long does a project export take?".</li>
+    <li><strong>Split (decompose):</strong> a question with two parts becomes two searches, and each part gets its own results.</li>
+    <li><strong>Expand (multi-query):</strong> several phrasings of the same question are searched and the rankings fused (lesson 4.5's reciprocal rank fusion).</li>
+    <li><strong>HyDE</strong> (hypothetical document embeddings): the model writes a short <em>guessed answer</em>, and the guess is used as the search query. An answer looks more like a document than a question does, even if its facts are wrong.</li>
+  </ul>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Query transformation</strong> uses a model call to change the user's message into one or more search queries before retrieval. The answer is still written from the retrieved documents, so a wrong guess in a rewrite or HyDE text can lower recall but never appears in the answer as a fact.</p></div></div>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">2</span>Measuring them</h2>
+  <p><code>rag9.py</code> (shown below) packages the Stage 4 public documents, chunked by heading, with the same BM25 + embedding hybrid search as lesson 4.10.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">rag9.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-s">"""Shared pieces for Stage 9: the Stage 4 public documents, chunked by heading, with the Stage 4 hybrid search."""</span>
+<span class="tk-k">import</span> sys
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+sys.path.insert(<span class="tk-n">0</span>, <span class="tk-s">r"C:\Users\THATTSR\AppData\Local\Temp\g4"</span>)
+<span class="tk-k">from</span> bm25 <span class="tk-k">import</span> BM25, rrf  <span class="tk-c"># noqa: E402</span>
+<span class="tk-k">from</span> chunking <span class="tk-k">import</span> by_heading  <span class="tk-c"># noqa: E402</span>
+<span class="tk-k">from</span> embed <span class="tk-k">import</span> LSA  <span class="tk-c"># noqa: E402</span>
+<span class="tk-k">from</span> kb <span class="tk-k">import</span> DOCS  <span class="tk-c"># noqa: E402</span>
+
+PUBLIC = [d <span class="tk-k">for</span> d <span class="tk-k">in</span> DOCS <span class="tk-k">if</span> d[<span class="tk-s">"groups"</span>] == [<span class="tk-s">"everyone"</span>] <span class="tk-k">and</span> d[<span class="tk-s">"id"</span>] != <span class="tk-s">"backups-2024"</span>]
+
+
+<span class="tk-k">class</span> <span class="tk-f">Index</span>:
+    <span class="tk-s">"""BM25 + LSA embeddings + reciprocal rank fusion, as in lessons 4.5 and 4.10."""</span>
+
+    <span class="tk-k">def</span> <span class="tk-f">__init__</span>(self, chunks):
+        self.chunks = chunks
+        texts = [c.text <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks]
+        self.bm25, self.lsa = BM25(texts), LSA().fit(texts, dim=<span class="tk-f">min</span>(<span class="tk-n">16</span>, <span class="tk-f">len</span>(texts) - <span class="tk-n">1</span>))
+        self.C = self.lsa.embed(texts)
+
+    <span class="tk-k">def</span> <span class="tk-f">ranking</span>(self, q):
+        kw = np.array(self.bm25.scores(q))
+        de = self.C @ self.lsa.embed([q])[<span class="tk-n">0</span>]
+        <span class="tk-k">return</span> rrf([<span class="tk-f">list</span>(np.argsort(-kw)[:<span class="tk-n">20</span>]), <span class="tk-f">list</span>(np.argsort(-de)[:<span class="tk-n">20</span>])])
+
+    <span class="tk-k">def</span> <span class="tk-f">search</span>(self, q, k=<span class="tk-n">3</span>):
+        <span class="tk-k">return</span> [self.chunks[i] <span class="tk-k">for</span> i <span class="tk-k">in</span> self.ranking(q)[:k]]
+
+
+<span class="tk-k">def</span> <span class="tk-f">chunks_by_heading</span>():
+    <span class="tk-k">return</span> [c <span class="tk-k">for</span> d <span class="tk-k">in</span> PUBLIC <span class="tk-k">for</span> c <span class="tk-k">in</span> by_heading(d)]
+
+
+<span class="tk-k">def</span> <span class="tk-f">covers</span>(found_docs, need):
+    <span class="tk-s">"""need: a list of sets; each set must be matched by at least one found document."""</span>
+    <span class="tk-k">return</span> <span class="tk-f">all</span>(<span class="tk-f">any</span>(d <span class="tk-k">in</span> alt <span class="tk-k">for</span> d <span class="tk-k">in</span> found_docs) <span class="tk-k">for</span> alt <span class="tk-k">in</span> need)</code></pre></div>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">query_rewrite.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 63 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">from</span> rag9 <span class="tk-k">import</span> Index, chunks_by_heading, covers, rrf
+
+index = Index(chunks_by_heading())
+
+<span class="tk-c"># real user questions that defeat plain search: follow-ups, vague wording, two questions in one</span>
+CASES = [
+    {<span class="tk-s">"q"</span>: <span class="tk-s">"And how long does that take?"</span>, <span class="tk-s">"history"</span>: <span class="tk-s">"How do I export a project?"</span>, <span class="tk-s">"need"</span>: [{<span class="tk-s">"export"</span>}]},
+    {<span class="tk-s">"q"</span>: <span class="tk-s">"what about enterprise?"</span>, <span class="tk-s">"history"</span>: <span class="tk-s">"Can we use single sign-on?"</span>, <span class="tk-s">"need"</span>: [{<span class="tk-s">"security"</span>}]},
+    {<span class="tk-s">"q"</span>: <span class="tk-s">"is my stuff safe if i delete it by accident"</span>, <span class="tk-s">"need"</span>: [{<span class="tk-s">"export"</span>}]},
+    {<span class="tk-s">"q"</span>: <span class="tk-s">"my uploads suddenly stopped working"</span>, <span class="tk-s">"need"</span>: [{<span class="tk-s">"plans"</span>, <span class="tk-s">"errors"</span>}]},
+    {<span class="tk-s">"q"</span>: <span class="tk-s">"the app keeps saying too many requests"</span>, <span class="tk-s">"need"</span>: [{<span class="tk-s">"api-keys"</span>}]},
+    {<span class="tk-s">"q"</span>: <span class="tk-s">"How long are backups kept and can I export a project?"</span>, <span class="tk-s">"need"</span>: [{<span class="tk-s">"backups"</span>}, {<span class="tk-s">"export"</span>}]},
+    {<span class="tk-s">"q"</span>: <span class="tk-s">"What is the rate limit, and how do I invite a teammate?"</span>, <span class="tk-s">"need"</span>: [{<span class="tk-s">"api-keys"</span>}, {<span class="tk-s">"members"</span>}]},
+    {<span class="tk-s">"q"</span>: <span class="tk-s">"can someone we fired still use their key"</span>, <span class="tk-s">"need"</span>: [{<span class="tk-s">"members"</span>, <span class="tk-s">"errors"</span>}]},
+    {<span class="tk-s">"q"</span>: <span class="tk-s">"card declined, what happens to my account"</span>, <span class="tk-s">"need"</span>: [{<span class="tk-s">"billing"</span>}]},
+    {<span class="tk-s">"q"</span>: <span class="tk-s">"where is my data physically"</span>, <span class="tk-s">"need"</span>: [{<span class="tk-s">"regions"</span>, <span class="tk-s">"backups"</span>}]},
+    {<span class="tk-s">"q"</span>: <span class="tk-s">"I want money back for the downtime last week"</span>, <span class="tk-s">"need"</span>: [{<span class="tk-s">"status"</span>}]},
+    {<span class="tk-s">"q"</span>: <span class="tk-s">"make login use our company accounts"</span>, <span class="tk-s">"need"</span>: [{<span class="tk-s">"security"</span>}]},
+]
+<span class="tk-c"># what a small, fast model returned for each technique (written here as stand-ins for the model calls)</span>
+REWRITE = [<span class="tk-s">"How long does a project export take?"</span>, <span class="tk-s">"Can Enterprise customers use single sign-on?"</span>,
+           <span class="tk-s">"Can a deleted project be restored?"</span>, <span class="tk-s">"Why are uploads blocked?"</span>, <span class="tk-s">"What is the API rate limit and the 429 error?"</span>,
+           <span class="tk-s">"How long are backups kept and can I export a project?"</span>, <span class="tk-s">"What is the rate limit, and how do I invite a teammate?"</span>,
+           <span class="tk-s">"Do API keys of a removed member still work?"</span>, <span class="tk-s">"What happens when a card payment fails?"</span>,
+           <span class="tk-s">"In which region is project data stored?"</span>, <span class="tk-s">"Can I get a service credit for downtime?"</span>, <span class="tk-s">"How do I require single sign-on (SSO)?"</span>]
+SUBQ = {<span class="tk-n">5</span>: [<span class="tk-s">"How long are backups kept?"</span>, <span class="tk-s">"How do I export a project?"</span>],
+        <span class="tk-n">6</span>: [<span class="tk-s">"What is the API rate limit?"</span>, <span class="tk-s">"How do I invite a teammate?"</span>]}
+HYDE = [<span class="tk-s">"Exports are usually ready within an hour; large exports take longer."</span>, <span class="tk-s">"Enterprise customers can require SSO with SAML."</span>,
+        <span class="tk-s">"Deleted projects can be restored from the trash for a number of days."</span>, <span class="tk-s">"Uploads are blocked when the project is over its storage limit."</span>,
+        <span class="tk-s">"Each API key has a rate limit of requests per minute; above it the API answers 429."</span>,
+        <span class="tk-s">"Backups are kept for a number of days. You can export a project as an archive."</span>,
+        <span class="tk-s">"Each key may make a number of requests per minute. Invite teammates from the members settings."</span>,
+        <span class="tk-s">"When a member is removed, their access and keys are revoked."</span>, <span class="tk-s">"If a card payment fails, the payment is retried and the account may be restricted."</span>,
+        <span class="tk-s">"Projects and backups are stored in the region chosen when the project is created."</span>,
+        <span class="tk-s">"If uptime falls below the target you can claim a service credit."</span>, <span class="tk-s">"You can set up single sign-on so members log in with the company identity provider."</span>]
+
+
+<span class="tk-k">def</span> <span class="tk-f">docs</span>(chunks):
+    <span class="tk-k">return</span> [c.doc_id <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks]
+
+
+<span class="tk-k">def</span> <span class="tk-f">run</span>(name, search):
+    ok = []
+    <span class="tk-k">for</span> i, case <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(CASES):
+        ok.append(covers(docs(search(i, case)), case[<span class="tk-s">"need"</span>]))
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name:<span class="tk-s">34s</span>}<span class="tk-s"> </span>{<span class="tk-f">sum</span>(ok):<span class="tk-s">2d</span>}<span class="tk-s">/</span>{<span class="tk-f">len</span>(CASES)}<span class="tk-s">   </span><span class="tk-s">"</span> + <span class="tk-s">" "</span>.join(<span class="tk-s">"."</span> <span class="tk-k">if</span> o <span class="tk-k">else</span> <span class="tk-s">"x"</span> <span class="tk-k">for</span> o <span class="tk-k">in</span> ok))
+    <span class="tk-k">return</span> ok
+
+
+<span class="tk-f">print</span>(<span class="tk-s">"technique                          found  per question"</span>)
+run(<span class="tk-s">"plain search"</span>, <span class="tk-k">lambda</span> i, c: index.search(c[<span class="tk-s">"q"</span>]))
+run(<span class="tk-s">"question + previous question"</span>, <span class="tk-k">lambda</span> i, c: index.search(c.get(<span class="tk-s">"history"</span>, <span class="tk-s">""</span>) + <span class="tk-s">" "</span> + c[<span class="tk-s">"q"</span>]))
+run(<span class="tk-s">"rewritten by a model"</span>, <span class="tk-k">lambda</span> i, c: index.search(REWRITE[i]))
+<span class="tk-k">def</span> <span class="tk-f">split_search</span>(i, c):
+    <span class="tk-s">"""Multi-part questions: search each part and keep the top 2 of each; others: the rewrite."""</span>
+    <span class="tk-k">if</span> i <span class="tk-k">not</span> <span class="tk-k">in</span> SUBQ:
+        <span class="tk-k">return</span> index.search(REWRITE[i])
+    <span class="tk-k">return</span> [ch <span class="tk-k">for</span> part <span class="tk-k">in</span> SUBQ[i] <span class="tk-k">for</span> ch <span class="tk-k">in</span> index.search(part, <span class="tk-n">2</span>)]
+
+
+run(<span class="tk-s">"rewrite + split multi-part"</span>, split_search)
+run(<span class="tk-s">"hypothetical answer (HyDE)"</span>, <span class="tk-k">lambda</span> i, c: index.search(HYDE[i]))
+run(<span class="tk-s">"rewrite + HyDE, fused"</span>, <span class="tk-k">lambda</span> i, c: [index.chunks[j] <span class="tk-k">for</span> j <span class="tk-k">in</span> rrf([index.ranking(s)[:<span class="tk-n">5</span>] <span class="tk-k">for</span> s <span class="tk-k">in</span> SUBQ.get(i, [REWRITE[i]]) + [HYDE[i]]])[:<span class="tk-n">3</span>]])</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>technique                          found  per question
+plain search                        7/12   x . x . . . x . . . x x
+question + previous question        8/12   . . x . . . x . . . x x
+rewritten by a model               11/12   . . . . . . x . . . . .
+rewrite + split multi-part         12/12   . . . . . . . . . . . .
+hypothetical answer (HyDE)         12/12   . . . . . . . . . . . .
+rewrite + HyDE, fused              12/12   . . . . . . . . . . . .</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>Index</code></strong> in <code>rag9.py</code> builds BM25 and LSA embeddings over the chunks; <code>ranking</code> fuses both rankings with RRF and <code>search</code> returns the top 3 chunks.</li>
+    <li><strong><code>covers(found, need)</code></strong>: <code>need</code> is a list of sets, one per part of the question; each part is found if any document in its set is among the results. "Uploads stopped" is answered by either the plans or the errors document; a two-part question needs a document for each part.</li>
+    <li><strong><code>CASES</code></strong> are twelve questions written the way users write: two follow-ups with the previous question in <code>history</code>, vague wording, and two two-part questions.</li>
+    <li><strong><code>REWRITE</code>, <code>SUBQ</code> and <code>HYDE</code></strong> stand in for the transformation model's outputs, written by hand the way a small model would write them, with no access to the documents. In a real system each is one short model call with a prompt such as "Rewrite the last message as a standalone search query" or "Write a short passage that would answer this question".</li>
+    <li><strong><code>split_search</code></strong> searches each part of a multi-part question and keeps the top 2 of each; the last technique fuses the rewrite (or parts) with the HyDE text by RRF.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Plain search finds 7 of 12.</strong> It fails the follow-up with no searchable words, "stuff ... by accident", the two-part question, "money back for the downtime" and "company accounts": the users' words are not the documents' words.</li>
+    <li><strong>Adding the previous question</strong> fixes the follow-up only (8 of 12).</li>
+    <li><strong>A rewrite reaches 11 of 12;</strong> the miss is the two-part question, whose second part loses the competition for 3 slots.</li>
+    <li><strong>Splitting it fixes that (12 of 12),</strong> and HyDE alone also reaches 12 here. With 12 questions, one question is 8 points, so treat the last three rows as equally good on this set and decide with a larger one.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Every transformation is another model call</div>
+    <p>Each adds latency (often 200 to 500 ms) and cost before retrieval even starts. Use a small fast model, run the transformation in parallel with a plain search when possible, and skip it for questions that already look like good queries. Log the transformed query with the trace (lesson 6.5): when retrieval fails, it is the first thing to check.</p></div></div>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Conversational assistants almost always need the rewrite step, because follow-ups are the norm. Collect real user questions from logs, label which documents answer them, and compare transformations on that set (lesson 6.1). Keep the original question for the answer prompt; only the search uses the rewrite.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Pick a question and compare what plain search and the transformed question retrieve. Green documents are the ones needed.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 200" role="img" aria-label="Plain search against the rewritten question">
+      <text data-k="l0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,28px);text-anchor:start;font-size:12px">user wrote</text>
+      <text data-k="q0" x="0" y="0" style="opacity:1;transform:translate(110px,28px);text-anchor:start;font-size:12px">And how long does that take?</text>
+      <rect data-k="r00" rx="5" class="box" style="opacity:1;x:110px;y:42px;width:120px;height:30px"/>
+      <text data-k="t00" x="0" y="0" style="opacity:1;transform:translate(170px,62px);text-anchor:middle;font-size:11.5px">backups</text>
+      <rect data-k="r01" rx="5" class="box" style="opacity:1;x:240px;y:42px;width:120px;height:30px"/>
+      <text data-k="t01" x="0" y="0" style="opacity:1;transform:translate(300px,62px);text-anchor:middle;font-size:11.5px">backups</text>
+      <rect data-k="r02" rx="5" class="box" style="opacity:1;x:370px;y:42px;width:120px;height:30px"/>
+      <text data-k="t02" x="0" y="0" style="opacity:1;transform:translate(430px,62px);text-anchor:middle;font-size:11.5px">backups</text>
+      <rect data-k="r03" rx="5" class="box" style="opacity:0;x:500px;y:42px;width:120px;height:30px"/>
+      <text data-k="t03" x="0" y="0" style="opacity:1;transform:translate(560px,62px);text-anchor:middle;font-size:11.5px"></text>
+      <text data-k="v0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,62px);text-anchor:start;font-size:12px">missed</text>
+      <text data-k="l1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,116px);text-anchor:start;font-size:12px">model rewrote</text>
+      <text data-k="q1" x="0" y="0" style="opacity:1;transform:translate(110px,116px);text-anchor:start;font-size:12px">How long does a project export take?</text>
+      <rect data-k="r10" rx="5" class="box g" style="opacity:1;x:110px;y:130px;width:120px;height:30px"/>
+      <text data-k="t10" x="0" y="0" class="w" style="opacity:1;transform:translate(170px,150px);text-anchor:middle;font-size:11.5px">export</text>
+      <rect data-k="r11" rx="5" class="box g" style="opacity:1;x:240px;y:130px;width:120px;height:30px"/>
+      <text data-k="t11" x="0" y="0" class="w" style="opacity:1;transform:translate(300px,150px);text-anchor:middle;font-size:11.5px">export</text>
+      <rect data-k="r12" rx="5" class="box" style="opacity:1;x:370px;y:130px;width:120px;height:30px"/>
+      <text data-k="t12" x="0" y="0" style="opacity:1;transform:translate(430px,150px);text-anchor:middle;font-size:11.5px">backups</text>
+      <rect data-k="r13" rx="5" class="box" style="opacity:0;x:500px;y:130px;width:120px;height:30px"/>
+      <text data-k="t13" x="0" y="0" style="opacity:1;transform:translate(560px,150px);text-anchor:middle;font-size:11.5px"></text>
+      <text data-k="v1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,150px);text-anchor:start;font-size:12px">found</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real search results from query_rewrite.py; the rewrites are the stand-in model outputs in the code.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["Q1","Q2","Q3","Q4","Q5","Q6","Q7","Q8","Q9","Q10","Q11","Q12"],"interval":1300,"start":0,"notes":["Needs <b>export<\/b>. Earlier question: \"How do I export a project?\"","Needs <b>security<\/b>. Earlier question: \"Can we use single sign-on?\"","Needs <b>export<\/b>. ","Needs <b>errors/plans<\/b>. ","Needs <b>api-keys<\/b>. ","Needs <b>backups + export<\/b>. ","Needs <b>api-keys + members<\/b>. ","Needs <b>errors/members<\/b>. ","Needs <b>billing<\/b>. ","Needs <b>backups/regions<\/b>. ","Needs <b>status<\/b>. ","Needs <b>security<\/b>. "],"frames":[{"l0":{"tx":0,"ty":28,"t":"user wrote","o":1,"c":"v"},"q0":{"tx":110,"ty":28,"t":"And how long does that take?","o":1,"c":""},"r00":{"x":110,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t00":{"tx":170,"ty":62,"t":"backups","o":1,"c":""},"r01":{"x":240,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t01":{"tx":300,"ty":62,"t":"backups","o":1,"c":""},"r02":{"x":370,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t02":{"tx":430,"ty":62,"t":"backups","o":1,"c":""},"r03":{"x":500,"y":42,"w":120,"h":30,"o":0,"c":"box"},"t03":{"tx":560,"ty":62,"t":"","o":1,"c":""},"v0":{"tx":0,"ty":62,"t":"missed","o":1,"c":"v"},"l1":{"tx":0,"ty":116,"t":"model rewrote","o":1,"c":"v"},"q1":{"tx":110,"ty":116,"t":"How long does a project export take?","o":1,"c":""},"r10":{"x":110,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t10":{"tx":170,"ty":150,"t":"export","o":1,"c":"w"},"r11":{"x":240,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t11":{"tx":300,"ty":150,"t":"export","o":1,"c":"w"},"r12":{"x":370,"y":130,"w":120,"h":30,"o":1,"c":"box"},"t12":{"tx":430,"ty":150,"t":"backups","o":1,"c":""},"r13":{"x":500,"y":130,"w":120,"h":30,"o":0,"c":"box"},"t13":{"tx":560,"ty":150,"t":"","o":1,"c":""},"v1":{"tx":0,"ty":150,"t":"found","o":1,"c":"v"}},{"l0":{"tx":0,"ty":28,"t":"user wrote","o":1,"c":"v"},"q0":{"tx":110,"ty":28,"t":"what about enterprise?","o":1,"c":""},"r00":{"x":110,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t00":{"tx":170,"ty":62,"t":"backups","o":1,"c":""},"r01":{"x":240,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t01":{"tx":300,"ty":62,"t":"backups","o":1,"c":""},"r02":{"x":370,"y":42,"w":120,"h":30,"o":1,"c":"box g"},"t02":{"tx":430,"ty":62,"t":"security","o":1,"c":"w"},"r03":{"x":500,"y":42,"w":120,"h":30,"o":0,"c":"box"},"t03":{"tx":560,"ty":62,"t":"","o":1,"c":""},"v0":{"tx":0,"ty":62,"t":"found","o":1,"c":"v"},"l1":{"tx":0,"ty":116,"t":"model rewrote","o":1,"c":"v"},"q1":{"tx":110,"ty":116,"t":"Can Enterprise customers use single sign-on?","o":1,"c":""},"r10":{"x":110,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t10":{"tx":170,"ty":150,"t":"security","o":1,"c":"w"},"r11":{"x":240,"y":130,"w":120,"h":30,"o":1,"c":"box"},"t11":{"tx":300,"ty":150,"t":"backups","o":1,"c":""},"r12":{"x":370,"y":130,"w":120,"h":30,"o":1,"c":"box"},"t12":{"tx":430,"ty":150,"t":"backups","o":1,"c":""},"r13":{"x":500,"y":130,"w":120,"h":30,"o":0,"c":"box"},"t13":{"tx":560,"ty":150,"t":"","o":1,"c":""},"v1":{"tx":0,"ty":150,"t":"found","o":1,"c":"v"}},{"l0":{"tx":0,"ty":28,"t":"user wrote","o":1,"c":"v"},"q0":{"tx":110,"ty":28,"t":"is my stuff safe if i delete it by accident","o":1,"c":""},"r00":{"x":110,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t00":{"tx":170,"ty":62,"t":"backups","o":1,"c":""},"r01":{"x":240,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t01":{"tx":300,"ty":62,"t":"backups","o":1,"c":""},"r02":{"x":370,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t02":{"tx":430,"ty":62,"t":"backups","o":1,"c":""},"r03":{"x":500,"y":42,"w":120,"h":30,"o":0,"c":"box"},"t03":{"tx":560,"ty":62,"t":"","o":1,"c":""},"v0":{"tx":0,"ty":62,"t":"missed","o":1,"c":"v"},"l1":{"tx":0,"ty":116,"t":"model rewrote","o":1,"c":"v"},"q1":{"tx":110,"ty":116,"t":"Can a deleted project be restored?","o":1,"c":""},"r10":{"x":110,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t10":{"tx":170,"ty":150,"t":"export","o":1,"c":"w"},"r11":{"x":240,"y":130,"w":120,"h":30,"o":1,"c":"box"},"t11":{"tx":300,"ty":150,"t":"backups","o":1,"c":""},"r12":{"x":370,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t12":{"tx":430,"ty":150,"t":"export","o":1,"c":"w"},"r13":{"x":500,"y":130,"w":120,"h":30,"o":0,"c":"box"},"t13":{"tx":560,"ty":150,"t":"","o":1,"c":""},"v1":{"tx":0,"ty":150,"t":"found","o":1,"c":"v"}},{"l0":{"tx":0,"ty":28,"t":"user wrote","o":1,"c":"v"},"q0":{"tx":110,"ty":28,"t":"my uploads suddenly stopped working","o":1,"c":""},"r00":{"x":110,"y":42,"w":120,"h":30,"o":1,"c":"box g"},"t00":{"tx":170,"ty":62,"t":"plans","o":1,"c":"w"},"r01":{"x":240,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t01":{"tx":300,"ty":62,"t":"members","o":1,"c":""},"r02":{"x":370,"y":42,"w":120,"h":30,"o":1,"c":"box g"},"t02":{"tx":430,"ty":62,"t":"errors","o":1,"c":"w"},"r03":{"x":500,"y":42,"w":120,"h":30,"o":0,"c":"box"},"t03":{"tx":560,"ty":62,"t":"","o":1,"c":""},"v0":{"tx":0,"ty":62,"t":"found","o":1,"c":"v"},"l1":{"tx":0,"ty":116,"t":"model rewrote","o":1,"c":"v"},"q1":{"tx":110,"ty":116,"t":"Why are uploads blocked?","o":1,"c":""},"r10":{"x":110,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t10":{"tx":170,"ty":150,"t":"plans","o":1,"c":"w"},"r11":{"x":240,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t11":{"tx":300,"ty":150,"t":"errors","o":1,"c":"w"},"r12":{"x":370,"y":130,"w":120,"h":30,"o":1,"c":"box"},"t12":{"tx":430,"ty":150,"t":"billing","o":1,"c":""},"r13":{"x":500,"y":130,"w":120,"h":30,"o":0,"c":"box"},"t13":{"tx":560,"ty":150,"t":"","o":1,"c":""},"v1":{"tx":0,"ty":150,"t":"found","o":1,"c":"v"}},{"l0":{"tx":0,"ty":28,"t":"user wrote","o":1,"c":"v"},"q0":{"tx":110,"ty":28,"t":"the app keeps saying too many requests","o":1,"c":""},"r00":{"x":110,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t00":{"tx":170,"ty":62,"t":"security","o":1,"c":""},"r01":{"x":240,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t01":{"tx":300,"ty":62,"t":"errors","o":1,"c":""},"r02":{"x":370,"y":42,"w":120,"h":30,"o":1,"c":"box g"},"t02":{"tx":430,"ty":62,"t":"api-keys","o":1,"c":"w"},"r03":{"x":500,"y":42,"w":120,"h":30,"o":0,"c":"box"},"t03":{"tx":560,"ty":62,"t":"","o":1,"c":""},"v0":{"tx":0,"ty":62,"t":"found","o":1,"c":"v"},"l1":{"tx":0,"ty":116,"t":"model rewrote","o":1,"c":"v"},"q1":{"tx":110,"ty":116,"t":"What is the API rate limit and the 429 error?","o":1,"c":""},"r10":{"x":110,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t10":{"tx":170,"ty":150,"t":"api-keys","o":1,"c":"w"},"r11":{"x":240,"y":130,"w":120,"h":30,"o":1,"c":"box"},"t11":{"tx":300,"ty":150,"t":"errors","o":1,"c":""},"r12":{"x":370,"y":130,"w":120,"h":30,"o":1,"c":"box"},"t12":{"tx":430,"ty":150,"t":"plans","o":1,"c":""},"r13":{"x":500,"y":130,"w":120,"h":30,"o":0,"c":"box"},"t13":{"tx":560,"ty":150,"t":"","o":1,"c":""},"v1":{"tx":0,"ty":150,"t":"found","o":1,"c":"v"}},{"l0":{"tx":0,"ty":28,"t":"user wrote","o":1,"c":"v"},"q0":{"tx":110,"ty":28,"t":"How long are backups kept and can I export a project?","o":1,"c":""},"r00":{"x":110,"y":42,"w":120,"h":30,"o":1,"c":"box g"},"t00":{"tx":170,"ty":62,"t":"backups","o":1,"c":"w"},"r01":{"x":240,"y":42,"w":120,"h":30,"o":1,"c":"box g"},"t01":{"tx":300,"ty":62,"t":"backups","o":1,"c":"w"},"r02":{"x":370,"y":42,"w":120,"h":30,"o":1,"c":"box g"},"t02":{"tx":430,"ty":62,"t":"export","o":1,"c":"w"},"r03":{"x":500,"y":42,"w":120,"h":30,"o":0,"c":"box"},"t03":{"tx":560,"ty":62,"t":"","o":1,"c":""},"v0":{"tx":0,"ty":62,"t":"found","o":1,"c":"v"},"l1":{"tx":0,"ty":116,"t":"model rewrote","o":1,"c":"v"},"q1":{"tx":110,"ty":116,"t":"How long are backups kept? | How do I export a project?","o":1,"c":""},"r10":{"x":110,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t10":{"tx":170,"ty":150,"t":"backups","o":1,"c":"w"},"r11":{"x":240,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t11":{"tx":300,"ty":150,"t":"backups","o":1,"c":"w"},"r12":{"x":370,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t12":{"tx":430,"ty":150,"t":"export","o":1,"c":"w"},"r13":{"x":500,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t13":{"tx":560,"ty":150,"t":"export","o":1,"c":"w"},"v1":{"tx":0,"ty":150,"t":"found","o":1,"c":"v"}},{"l0":{"tx":0,"ty":28,"t":"user wrote","o":1,"c":"v"},"q0":{"tx":110,"ty":28,"t":"What is the rate limit, and how do I invite a teammate?","o":1,"c":""},"r00":{"x":110,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t00":{"tx":170,"ty":62,"t":"plans","o":1,"c":""},"r01":{"x":240,"y":42,"w":120,"h":30,"o":1,"c":"box g"},"t01":{"tx":300,"ty":62,"t":"api-keys","o":1,"c":"w"},"r02":{"x":370,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t02":{"tx":430,"ty":62,"t":"errors","o":1,"c":""},"r03":{"x":500,"y":42,"w":120,"h":30,"o":0,"c":"box"},"t03":{"tx":560,"ty":62,"t":"","o":1,"c":""},"v0":{"tx":0,"ty":62,"t":"missed","o":1,"c":"v"},"l1":{"tx":0,"ty":116,"t":"model rewrote","o":1,"c":"v"},"q1":{"tx":110,"ty":116,"t":"What is the API rate limit? | How do I invite a teammate?","o":1,"c":""},"r10":{"x":110,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t10":{"tx":170,"ty":150,"t":"api-keys","o":1,"c":"w"},"r11":{"x":240,"y":130,"w":120,"h":30,"o":1,"c":"box"},"t11":{"tx":300,"ty":150,"t":"plans","o":1,"c":""},"r12":{"x":370,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t12":{"tx":430,"ty":150,"t":"members","o":1,"c":"w"},"r13":{"x":500,"y":130,"w":120,"h":30,"o":1,"c":"box"},"t13":{"tx":560,"ty":150,"t":"backups","o":1,"c":""},"v1":{"tx":0,"ty":150,"t":"found","o":1,"c":"v"}},{"l0":{"tx":0,"ty":28,"t":"user wrote","o":1,"c":"v"},"q0":{"tx":110,"ty":28,"t":"can someone we fired still use their key","o":1,"c":""},"r00":{"x":110,"y":42,"w":120,"h":30,"o":1,"c":"box g"},"t00":{"tx":170,"ty":62,"t":"errors","o":1,"c":"w"},"r01":{"x":240,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t01":{"tx":300,"ty":62,"t":"api-keys","o":1,"c":""},"r02":{"x":370,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t02":{"tx":430,"ty":62,"t":"api-keys","o":1,"c":""},"r03":{"x":500,"y":42,"w":120,"h":30,"o":0,"c":"box"},"t03":{"tx":560,"ty":62,"t":"","o":1,"c":""},"v0":{"tx":0,"ty":62,"t":"found","o":1,"c":"v"},"l1":{"tx":0,"ty":116,"t":"model rewrote","o":1,"c":"v"},"q1":{"tx":110,"ty":116,"t":"Do API keys of a removed member still work?","o":1,"c":""},"r10":{"x":110,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t10":{"tx":170,"ty":150,"t":"errors","o":1,"c":"w"},"r11":{"x":240,"y":130,"w":120,"h":30,"o":1,"c":"box"},"t11":{"tx":300,"ty":150,"t":"api-keys","o":1,"c":""},"r12":{"x":370,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t12":{"tx":430,"ty":150,"t":"members","o":1,"c":"w"},"r13":{"x":500,"y":130,"w":120,"h":30,"o":0,"c":"box"},"t13":{"tx":560,"ty":150,"t":"","o":1,"c":""},"v1":{"tx":0,"ty":150,"t":"found","o":1,"c":"v"}},{"l0":{"tx":0,"ty":28,"t":"user wrote","o":1,"c":"v"},"q0":{"tx":110,"ty":28,"t":"card declined, what happens to my account","o":1,"c":""},"r00":{"x":110,"y":42,"w":120,"h":30,"o":1,"c":"box g"},"t00":{"tx":170,"ty":62,"t":"billing","o":1,"c":"w"},"r01":{"x":240,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t01":{"tx":300,"ty":62,"t":"backups","o":1,"c":""},"r02":{"x":370,"y":42,"w":120,"h":30,"o":1,"c":"box g"},"t02":{"tx":430,"ty":62,"t":"billing","o":1,"c":"w"},"r03":{"x":500,"y":42,"w":120,"h":30,"o":0,"c":"box"},"t03":{"tx":560,"ty":62,"t":"","o":1,"c":""},"v0":{"tx":0,"ty":62,"t":"found","o":1,"c":"v"},"l1":{"tx":0,"ty":116,"t":"model rewrote","o":1,"c":"v"},"q1":{"tx":110,"ty":116,"t":"What happens when a card payment fails?","o":1,"c":""},"r10":{"x":110,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t10":{"tx":170,"ty":150,"t":"billing","o":1,"c":"w"},"r11":{"x":240,"y":130,"w":120,"h":30,"o":1,"c":"box"},"t11":{"tx":300,"ty":150,"t":"backups","o":1,"c":""},"r12":{"x":370,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t12":{"tx":430,"ty":150,"t":"billing","o":1,"c":"w"},"r13":{"x":500,"y":130,"w":120,"h":30,"o":0,"c":"box"},"t13":{"tx":560,"ty":150,"t":"","o":1,"c":""},"v1":{"tx":0,"ty":150,"t":"found","o":1,"c":"v"}},{"l0":{"tx":0,"ty":28,"t":"user wrote","o":1,"c":"v"},"q0":{"tx":110,"ty":28,"t":"where is my data physically","o":1,"c":""},"r00":{"x":110,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t00":{"tx":170,"ty":62,"t":"export","o":1,"c":""},"r01":{"x":240,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t01":{"tx":300,"ty":62,"t":"export","o":1,"c":""},"r02":{"x":370,"y":42,"w":120,"h":30,"o":1,"c":"box g"},"t02":{"tx":430,"ty":62,"t":"backups","o":1,"c":"w"},"r03":{"x":500,"y":42,"w":120,"h":30,"o":0,"c":"box"},"t03":{"tx":560,"ty":62,"t":"","o":1,"c":""},"v0":{"tx":0,"ty":62,"t":"found","o":1,"c":"v"},"l1":{"tx":0,"ty":116,"t":"model rewrote","o":1,"c":"v"},"q1":{"tx":110,"ty":116,"t":"In which region is project data stored?","o":1,"c":""},"r10":{"x":110,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t10":{"tx":170,"ty":150,"t":"backups","o":1,"c":"w"},"r11":{"x":240,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t11":{"tx":300,"ty":150,"t":"regions","o":1,"c":"w"},"r12":{"x":370,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t12":{"tx":430,"ty":150,"t":"regions","o":1,"c":"w"},"r13":{"x":500,"y":130,"w":120,"h":30,"o":0,"c":"box"},"t13":{"tx":560,"ty":150,"t":"","o":1,"c":""},"v1":{"tx":0,"ty":150,"t":"found","o":1,"c":"v"}},{"l0":{"tx":0,"ty":28,"t":"user wrote","o":1,"c":"v"},"q0":{"tx":110,"ty":28,"t":"I want money back for the downtime last week","o":1,"c":""},"r00":{"x":110,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t00":{"tx":170,"ty":62,"t":"backups","o":1,"c":""},"r01":{"x":240,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t01":{"tx":300,"ty":62,"t":"backups","o":1,"c":""},"r02":{"x":370,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t02":{"tx":430,"ty":62,"t":"backups","o":1,"c":""},"r03":{"x":500,"y":42,"w":120,"h":30,"o":0,"c":"box"},"t03":{"tx":560,"ty":62,"t":"","o":1,"c":""},"v0":{"tx":0,"ty":62,"t":"missed","o":1,"c":"v"},"l1":{"tx":0,"ty":116,"t":"model rewrote","o":1,"c":"v"},"q1":{"tx":110,"ty":116,"t":"Can I get a service credit for downtime?","o":1,"c":""},"r10":{"x":110,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t10":{"tx":170,"ty":150,"t":"status","o":1,"c":"w"},"r11":{"x":240,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t11":{"tx":300,"ty":150,"t":"status","o":1,"c":"w"},"r12":{"x":370,"y":130,"w":120,"h":30,"o":1,"c":"box"},"t12":{"tx":430,"ty":150,"t":"backups","o":1,"c":""},"r13":{"x":500,"y":130,"w":120,"h":30,"o":0,"c":"box"},"t13":{"tx":560,"ty":150,"t":"","o":1,"c":""},"v1":{"tx":0,"ty":150,"t":"found","o":1,"c":"v"}},{"l0":{"tx":0,"ty":28,"t":"user wrote","o":1,"c":"v"},"q0":{"tx":110,"ty":28,"t":"make login use our company accounts","o":1,"c":""},"r00":{"x":110,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t00":{"tx":170,"ty":62,"t":"api-keys","o":1,"c":""},"r01":{"x":240,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t01":{"tx":300,"ty":62,"t":"backups","o":1,"c":""},"r02":{"x":370,"y":42,"w":120,"h":30,"o":1,"c":"box"},"t02":{"tx":430,"ty":62,"t":"plans","o":1,"c":""},"r03":{"x":500,"y":42,"w":120,"h":30,"o":0,"c":"box"},"t03":{"tx":560,"ty":62,"t":"","o":1,"c":""},"v0":{"tx":0,"ty":62,"t":"missed","o":1,"c":"v"},"l1":{"tx":0,"ty":116,"t":"model rewrote","o":1,"c":"v"},"q1":{"tx":110,"ty":116,"t":"How do I require single sign-on (SSO)?","o":1,"c":""},"r10":{"x":110,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t10":{"tx":170,"ty":150,"t":"security","o":1,"c":"w"},"r11":{"x":240,"y":130,"w":120,"h":30,"o":1,"c":"box g"},"t11":{"tx":300,"ty":150,"t":"security","o":1,"c":"w"},"r12":{"x":370,"y":130,"w":120,"h":30,"o":1,"c":"box"},"t12":{"tx":430,"ty":150,"t":"backups","o":1,"c":""},"r13":{"x":500,"y":130,"w":120,"h":30,"o":0,"c":"box"},"t13":{"tx":560,"ty":150,"t":"","o":1,"c":""},"v1":{"tx":0,"ty":150,"t":"found","o":1,"c":"v"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Follow-ups like "And how long does that take?" carry no searchable words until the earlier question is folded in.</li>
+    <li>Vague wording ("stuff", "company accounts") misses the document vocabulary; the rewrite translates it.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why does HyDE work even when the guessed answer has wrong facts?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Retrieval matches vocabulary and meaning, not truth. A guessed answer uses the words and style of the documents that would contain the real answer, so it lands near them. The facts in the answer come from the retrieved documents, not from the guess.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why did the two-part question fail with a rewrite alone?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Both parts compete for the same top 3 results, and one part's documents can take all the slots. Searching each part separately guarantees results for both.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "Users complain the chatbot ignores context in follow-up questions. Fix it."</span><span class="chev"></span></summary>
+    <div class="ans"><p>Add a query-rewriting step that turns each message plus recent history into a standalone search query, search with that, and answer the original message with the retrieved context and the conversation. Evaluate on real follow-up questions from the logs, and log the rewritten queries to debug misses.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Fixing the question is often the cheapest retrieval upgrade.</p>
+  <ul>
+    <li>Rewrite follow-ups and vague wording into standalone queries.</li>
+    <li>Split multi-part questions; expand or use HyDE for vocabulary gaps.</li>
+    <li>Here: plain search 7 of 12, rewrite 11, split or HyDE 12.</li>
+    <li>Each transformation costs a model call: measure the gain on real questions.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>chunk context</strong>. Small chunks for matching, larger context for answering.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

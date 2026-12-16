@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>9.2 · Chunk context</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l9-2" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 9 · Advanced RAG</span></div>
+  <h1>9.2 Chunk context</h1>
+  <p>Lesson 4.2 chose chunk boundaries. There is a tension in that choice: small chunks match a question precisely but lose the surrounding words that say what they are about, and large chunks keep context but blur the match and cost tokens. This lesson tests two well-known ways out, contextual headers and parent-child retrieval, against plain sections and plain sentences on the 30 Stage 4 test questions.</p>
+  <div class="chips"><span class="chip">~40 min</span><span class="chip">Stage 9</span><span class="chip">1 real run</span><span class="chip">Python</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="ideas">
+  <h2><span class="n">1</span>Small to match, big to answer</h2>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 170" role="img" aria-label="Parent-child chunks and contextual headers">
+      <defs><marker id="m92" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="10" width="300" height="34" rx="9" class="box o"/><text x="150.0" y="31.0" class="mid w">section: Failed payments (parent)</text>
+      <rect x="20" y="58" width="280" height="32" rx="9" class="box t"/><text x="160.0" y="78.0" class="mid w">If a card payment fails we retry...</text>
+      <path d="M10 46 L10 74 L18 74" class="arr " marker-end="url(#m92)"/>
+      <rect x="20" y="100" width="280" height="32" rx="9" class="box t"/><text x="160.0" y="120.0" class="mid w">After the third failure the account...</text>
+      <path d="M10 46 L10 116 L18 116" class="arr " marker-end="url(#m92)"/>
+      <text x="0" y="160" style="font-size:11.5px">search the small chunks, return the parent</text>
+      <rect x="340" y="30" width="300" height="34" rx="9" class="box "/><text x="490.0" y="51.0" class="mid v">If a card payment fails we retry...</text>
+      <text x="340" y="22" style="font-size:11px">without context</text>
+      <rect x="340" y="100" width="300" height="46" rx="9" class="box g"/><text x="490.0" y="119.5" class="mid w">Billing and invoices &gt; Failed payments:</text><text x="490.0" y="134.5" class="mid w">If a card payment fails we retry...</text>
+      <text x="340" y="92" style="font-size:11px">with a contextual header</text>
+    </svg></div>
+    <figcaption>Two ways to give chunks more context. Left: match on small chunks, but hand the model the larger parent section. Right: prefix every chunk with the document and section it came from, so the chunk carries words its text leaves out.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Parent-child retrieval</strong> (also "small-to-big") indexes small chunks for matching but returns the larger section or document each belongs to. <strong>Contextual chunk headers</strong> (and the related "contextual retrieval", where a model writes a one-sentence summary of where the chunk sits in its document) add document-level context to every chunk before it is indexed.</p></div></div>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">2</span>Six strategies compared</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">chunk_context.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 54 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> re
+
+<span class="tk-k">from</span> rag9 <span class="tk-k">import</span> PUBLIC, Index, by_heading
+<span class="tk-k">from</span> chunking <span class="tk-k">import</span> make
+<span class="tk-k">from</span> kb <span class="tk-k">import</span> QUESTIONS
+
+
+<span class="tk-k">def</span> <span class="tk-f">sentences_with_parents</span>(with_context):
+    <span class="tk-s">"""Split every section into sentences. Each small chunk remembers its section (its parent)."""</span>
+    small, parent_of = [], {}
+    <span class="tk-k">for</span> d <span class="tk-k">in</span> PUBLIC:
+        <span class="tk-k">for</span> sec <span class="tk-k">in</span> by_heading(d, with_title=<span class="tk-k">False</span>):
+            <span class="tk-k">for</span> n, s <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(re.split(<span class="tk-s">r"(?&lt;=[.!?])\s+"</span>, sec.text)):
+                text = <span class="tk-s">f"</span>{d[<span class="tk-s">'title'</span>]}<span class="tk-s"> &gt; </span>{sec.section}<span class="tk-s">: </span>{s}<span class="tk-s">"</span> <span class="tk-k">if</span> with_context <span class="tk-k">else</span> s
+                c = make(d, <span class="tk-s">f"</span>{sec.id.split(<span class="tk-s">'#'</span>)[<span class="tk-n">1</span>]}<span class="tk-s">.</span>{n}<span class="tk-s">"</span>, sec.section, text)
+                small.append(c)
+                parent_of[c.id] = sec
+    <span class="tk-k">return</span> small, parent_of
+
+
+<span class="tk-k">def</span> <span class="tk-f">evaluate</span>(name, index, expand=<span class="tk-k">None</span>, k=<span class="tk-n">3</span>):
+    hit = found = tokens = <span class="tk-n">0</span>
+    <span class="tk-k">for</span> q, doc, must <span class="tk-k">in</span> QUESTIONS:
+        got = index.search(q, k)
+        <span class="tk-k">if</span> expand:                                         <span class="tk-c"># parent-child: return each hit's whole section, once</span>
+            seen, parents = <span class="tk-f">set</span>(), []
+            <span class="tk-k">for</span> c <span class="tk-k">in</span> got:
+                p = expand[c.id]
+                <span class="tk-k">if</span> p.id <span class="tk-k">not</span> <span class="tk-k">in</span> seen:
+                    seen.add(p.id)
+                    parents.append(p)
+            got = parents
+        hit += doc <span class="tk-k">in</span> [c.doc_id <span class="tk-k">for</span> c <span class="tk-k">in</span> got]
+        found += <span class="tk-f">any</span>(must.lower() <span class="tk-k">in</span> c.text.lower() <span class="tk-k">for</span> c <span class="tk-k">in</span> got)
+        tokens += <span class="tk-f">sum</span>(c.tokens <span class="tk-k">for</span> c <span class="tk-k">in</span> got)
+    n = <span class="tk-f">len</span>(QUESTIONS)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name:<span class="tk-s">38s</span>}<span class="tk-s"> right doc </span>{hit / n:<span class="tk-s">4.0%</span>}<span class="tk-s">   answer in context </span>{found / n:<span class="tk-s">4.0%</span>}<span class="tk-s">   tokens per question </span>{tokens / n:<span class="tk-s">5.0f</span>}<span class="tk-s">"</span>)
+
+
+sections_plain = [c <span class="tk-k">for</span> d <span class="tk-k">in</span> PUBLIC <span class="tk-k">for</span> c <span class="tk-k">in</span> by_heading(d, with_title=<span class="tk-k">False</span>)]
+sections_titled = [c <span class="tk-k">for</span> d <span class="tk-k">in</span> PUBLIC <span class="tk-k">for</span> c <span class="tk-k">in</span> by_heading(d, with_title=<span class="tk-k">True</span>)]
+small, parents = sentences_with_parents(with_context=<span class="tk-k">False</span>)
+small_ctx, parents_ctx = sentences_with_parents(with_context=<span class="tk-k">True</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-f">len</span>(sections_plain)}<span class="tk-s"> sections, </span>{<span class="tk-f">len</span>(small)}<span class="tk-s"> sentences\n</span><span class="tk-s">"</span>)
+evaluate(<span class="tk-s">"sections"</span>, Index(sections_plain))
+evaluate(<span class="tk-s">"sections with 'Document &gt; Section'"</span>, Index(sections_titled))
+evaluate(<span class="tk-s">"sentences"</span>, Index(small))
+evaluate(<span class="tk-s">"sentences with context"</span>, Index(small_ctx))
+evaluate(<span class="tk-s">"sentences -&gt; parent section"</span>, Index(small), expand=parents)
+evaluate(<span class="tk-s">"sentences with context -&gt; parent"</span>, Index(small_ctx), expand=parents_ctx)
+
+ex = [c <span class="tk-k">for</span> c <span class="tk-k">in</span> small <span class="tk-k">if</span> c.doc_id == <span class="tk-s">"billing"</span> <span class="tk-k">and</span> <span class="tk-s">"retry"</span> <span class="tk-k">in</span> c.text][<span class="tk-n">0</span>]
+<span class="tk-f">print</span>(<span class="tk-s">"\na sentence on its own:  "</span>, repr(ex.text))
+<span class="tk-f">print</span>(<span class="tk-s">"with its context added: "</span>, repr([c <span class="tk-k">for</span> c <span class="tk-k">in</span> small_ctx <span class="tk-k">if</span> c.id == ex.id][<span class="tk-n">0</span>].text))</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>25 sections, 53 sentences
+
+sections                               right doc  70%   answer in context  67%   tokens per question   109
+sections with 'Document &gt; Section'     right doc  90%   answer in context  87%   tokens per question   134
+sentences                              right doc  77%   answer in context  67%   tokens per question    48
+sentences with context                 right doc  83%   answer in context  77%   tokens per question    71
+sentences -&gt; parent section            right doc  77%   answer in context  70%   tokens per question    84
+sentences with context -&gt; parent       right doc  83%   answer in context  77%   tokens per question    70
+
+a sentence on its own:   'If a card payment fails we retry three times over seven days and email the billing contact each time.'
+with its context added:  'Billing and invoices &gt; Failed payments: If a card payment fails we retry three times over seven days and email the billing contact each time.'</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>sentences_with_parents</code></strong> splits each section (from lesson 4.2's <code>by_heading</code>) into sentences with a regular expression that cuts after <code>.</code>, <code>!</code> or <code>?</code> followed by space. Each sentence becomes a chunk with an id like <code>billing#2.0</code>, and <code>parent_of</code> maps it back to its section. With <code>with_context</code>, each sentence starts with "Document > Section:".</li>
+    <li><strong><code>evaluate</code></strong> runs the 30 questions, takes the top 3 chunks, optionally replaces each by its parent section (once per section), and counts three things: whether the right document was found, whether the expected answer phrase (the third field of each test question) is in the returned text, and the tokens that would go into the prompt.</li>
+    <li><strong>The six rows</strong> combine section or sentence chunks, with or without headers, with or without returning parents.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Adding "Document > Section" to sections is the clear winner:</strong> the right document goes from 70% to 90% and the answer phrase from 67% to 87%, for 25 more tokens per question. Many sections never repeat their topic: "Upgrades apply immediately and are charged pro rata" never says "plan" or "billing"; the header does.</li>
+    <li><strong>Sentences alone</strong> send the fewest tokens (48) and find the right document more often than plain sections, but the answer phrase is in the context only 67% of the time: a matching sentence is often next to, not on, the answer.</li>
+    <li><strong>Context helps sentences too</strong> (77% answer in context), and returning the parent section adds a little more for plain sentences.</li>
+    <li><strong>Parent-child adds little here because these sections are already short</strong>, about 33 tokens each. It pays off with long sections or pages, where the matching sentence is a small part of what the model needs. That is a corpus-dependent choice, which is why it is measured, not assumed.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Contextual headers are cheap and almost always worth it: title and section path from the parser, or a one-sentence model-written summary per chunk computed once at ingestion. Use parent-child for long documents such as contracts and manuals, and cap the parent size. Measure both "right document" and "answer in context", because a retriever can find the right document and still hand the model the wrong part of it.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Switch between the six strategies and compare quality with the tokens each sends to the model.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 170" role="img" aria-label="Retrieval quality and context size per chunking strategy">
+      <text data-k="l0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,34px);text-anchor:start;font-size:12px">right document</text>
+      <rect data-k="b0" rx="5" class="box g" style="opacity:1;x:150px;y:16px;width:280.0px;height:26px"/>
+      <text data-k="t0" x="0" y="0" style="opacity:1;transform:translate(436.0px,34px);text-anchor:start;font-size:12px">70%</text>
+      <text data-k="l1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,78px);text-anchor:start;font-size:12px">answer in context</text>
+      <rect data-k="b1" rx="5" class="box t" style="opacity:1;x:150px;y:60px;width:268.0px;height:26px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(424.0px,78px);text-anchor:start;font-size:12px">67%</text>
+      <text data-k="l2" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,122px);text-anchor:start;font-size:12px">tokens sent</text>
+      <rect data-k="b2" rx="5" class="box o" style="opacity:1;x:150px;y:104px;width:311.4px;height:26px"/>
+      <text data-k="t2" x="0" y="0" style="opacity:1;transform:translate(467.4px,122px);text-anchor:start;font-size:12px">109</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real results from chunk_context.py over the 30 test questions of Stage 4.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["sections","sections with header","sentences","sentences with context","sentences -> parent section","sentences with context -> parent"],"interval":1300,"start":0,"notes":["<b>sections<\/b>: the right document in 70% of questions, the answer phrase in the context in 67%, 109 tokens per question.","<b>sections with 'Document > Section'<\/b>: the right document in 90% of questions, the answer phrase in the context in 87%, 134 tokens per question.","<b>sentences<\/b>: the right document in 77% of questions, the answer phrase in the context in 67%, 48 tokens per question.","<b>sentences with context<\/b>: the right document in 83% of questions, the answer phrase in the context in 77%, 71 tokens per question.","<b>sentences -> parent section<\/b>: the right document in 77% of questions, the answer phrase in the context in 70%, 84 tokens per question.","<b>sentences with context -> parent<\/b>: the right document in 83% of questions, the answer phrase in the context in 77%, 70 tokens per question."],"frames":[{"l0":{"tx":0,"ty":34,"t":"right document","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":280.0,"h":26,"o":1,"c":"box g"},"t0":{"tx":436.0,"ty":34,"t":"70%","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"answer in context","o":1,"c":"v"},"b1":{"x":150,"y":60,"w":268.0,"h":26,"o":1,"c":"box t"},"t1":{"tx":424.0,"ty":78,"t":"67%","o":1,"c":""},"l2":{"tx":0,"ty":122,"t":"tokens sent","o":1,"c":"v"},"b2":{"x":150,"y":104,"w":311.4,"h":26,"o":1,"c":"box o"},"t2":{"tx":467.4,"ty":122,"t":"109","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"right document","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":360.0,"h":26,"o":1,"c":"box g"},"t0":{"tx":516.0,"ty":34,"t":"90%","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"answer in context","o":1,"c":"v"},"b1":{"x":150,"y":60,"w":348.0,"h":26,"o":1,"c":"box t"},"t1":{"tx":504.0,"ty":78,"t":"87%","o":1,"c":""},"l2":{"tx":0,"ty":122,"t":"tokens sent","o":1,"c":"v"},"b2":{"x":150,"y":104,"w":382.9,"h":26,"o":1,"c":"box o"},"t2":{"tx":538.9,"ty":122,"t":"134","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"right document","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":308.0,"h":26,"o":1,"c":"box g"},"t0":{"tx":464.0,"ty":34,"t":"77%","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"answer in context","o":1,"c":"v"},"b1":{"x":150,"y":60,"w":268.0,"h":26,"o":1,"c":"box t"},"t1":{"tx":424.0,"ty":78,"t":"67%","o":1,"c":""},"l2":{"tx":0,"ty":122,"t":"tokens sent","o":1,"c":"v"},"b2":{"x":150,"y":104,"w":137.1,"h":26,"o":1,"c":"box o"},"t2":{"tx":293.1,"ty":122,"t":"48","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"right document","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":332.0,"h":26,"o":1,"c":"box g"},"t0":{"tx":488.0,"ty":34,"t":"83%","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"answer in context","o":1,"c":"v"},"b1":{"x":150,"y":60,"w":308.0,"h":26,"o":1,"c":"box t"},"t1":{"tx":464.0,"ty":78,"t":"77%","o":1,"c":""},"l2":{"tx":0,"ty":122,"t":"tokens sent","o":1,"c":"v"},"b2":{"x":150,"y":104,"w":202.9,"h":26,"o":1,"c":"box o"},"t2":{"tx":358.9,"ty":122,"t":"71","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"right document","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":308.0,"h":26,"o":1,"c":"box g"},"t0":{"tx":464.0,"ty":34,"t":"77%","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"answer in context","o":1,"c":"v"},"b1":{"x":150,"y":60,"w":280.0,"h":26,"o":1,"c":"box t"},"t1":{"tx":436.0,"ty":78,"t":"70%","o":1,"c":""},"l2":{"tx":0,"ty":122,"t":"tokens sent","o":1,"c":"v"},"b2":{"x":150,"y":104,"w":240.0,"h":26,"o":1,"c":"box o"},"t2":{"tx":396.0,"ty":122,"t":"84","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"right document","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":332.0,"h":26,"o":1,"c":"box g"},"t0":{"tx":488.0,"ty":34,"t":"83%","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"answer in context","o":1,"c":"v"},"b1":{"x":150,"y":60,"w":308.0,"h":26,"o":1,"c":"box t"},"t1":{"tx":464.0,"ty":78,"t":"77%","o":1,"c":""},"l2":{"tx":0,"ty":122,"t":"tokens sent","o":1,"c":"v"},"b2":{"x":150,"y":104,"w":200.0,"h":26,"o":1,"c":"box o"},"t2":{"tx":356.0,"ty":122,"t":"70","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>The contextual header gives the largest gain for 25 extra tokens per question.</li>
+    <li>Sentences alone send the fewest tokens but often cut the answer away from the words that identify it.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why can a header improve retrieval of a chunk whose text is unchanged?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Search scores the indexed text. The header adds the words that say what the chunk is about (document title, section name), which questions often use but the chunk body leaves implicit.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">When does parent-child retrieval help most?</span><span class="chev"></span></summary>
+    <div class="ans"><p>When sections are long: small chunks give precise matches, and the parent supplies the surrounding text the answer needs. With short sections, as here, a small chunk is already most of its parent.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "Our RAG finds the right document but answers wrongly. What do you check?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Whether the answer is actually in the retrieved chunks ("answer in context"), not only the document. If not, the chunks are cut badly or lack context: add contextual headers, use parent-child retrieval or larger sections, or rerank. If the answer is there, look at the prompt, the citation rules and the model.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Chunks need enough context to be found and enough text to answer from.</p>
+  <ul>
+    <li>Contextual headers: the right document 70% → 90%, answer in context 67% → 87%.</li>
+    <li>Parent-child: match small, return big; worth it for long sections.</li>
+    <li>Measure "answer in context" alongside "right document" and tokens.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>knowledge graphs</strong>. Answering questions that need facts from several documents joined together.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

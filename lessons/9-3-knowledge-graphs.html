@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>9.3 · Knowledge graphs</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l9-3" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 9 · Advanced RAG</span></div>
+  <h1>9.3 Knowledge graphs</h1>
+  <p>Some questions need two facts that live in different documents, joined by something the question never mentions. "How much does single sign-on cost?" needs "SSO is available on Enterprise" from the security page and "Enterprise: custom price" from the plans table. Search looks for the question's words and finds only the first half. A knowledge graph stores facts as connected entities, so retrieval can follow the connection. This lesson builds a small graph from the Stage 4 documents, checks every fact against its source, and compares graph retrieval with plain search on such questions.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 9</span><span class="chip">1 real run</span><span class="chip">Python</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="idea">
+  <h2><span class="n">1</span>Facts as a network</h2>
+  <p>A knowledge graph is the same idea as a star schema's relationships, at the level of single facts: each fact is a <strong>triple</strong> (subject, relation, object), such as (SSO, available on, Enterprise). Entities are the nodes, relations the edges. Questions that need a chain of facts ("multi-hop" questions) become walks along the edges.</p>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>GraphRAG</strong> is retrieval that uses a knowledge graph built from the documents: entities and relations are extracted (usually by an LLM at ingestion), questions are matched to entities, the graph is walked to collect related facts, and the source passages of those facts go into the prompt. Some variants also summarise clusters of the graph to answer broad questions such as "what are the main themes?".</p></div></div>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">2</span>A graph from the help centre</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">graph_rag.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 70 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">from</span> collections <span class="tk-k">import</span> defaultdict
+
+<span class="tk-k">from</span> rag9 <span class="tk-k">import</span> Index, chunks_by_heading, covers
+
+chunks = chunks_by_heading()
+by_id = {c.id: c <span class="tk-k">for</span> c <span class="tk-k">in</span> chunks}
+index = Index(chunks)
+
+<span class="tk-c"># (subject, relation, object, source chunk): what an extraction model returned when asked for facts as triples</span>
+TRIPLES = [
+    (<span class="tk-s">"SSO"</span>, <span class="tk-s">"available on"</span>, <span class="tk-s">"Enterprise"</span>, <span class="tk-s">"security#0"</span>), (<span class="tk-s">"Enterprise"</span>, <span class="tk-s">"price per month"</span>, <span class="tk-s">"custom"</span>, <span class="tk-s">"plans#0"</span>),
+    (<span class="tk-s">"Team"</span>, <span class="tk-s">"price per month"</span>, <span class="tk-s">"$49"</span>, <span class="tk-s">"plans#0"</span>), (<span class="tk-s">"Starter"</span>, <span class="tk-s">"price per month"</span>, <span class="tk-s">"$0"</span>, <span class="tk-s">"plans#0"</span>),
+    (<span class="tk-s">"Team"</span>, <span class="tk-s">"storage"</span>, <span class="tk-s">"500 GB"</span>, <span class="tk-s">"plans#0"</span>), (<span class="tk-s">"Team"</span>, <span class="tk-s">"members"</span>, <span class="tk-s">"50"</span>, <span class="tk-s">"plans#0"</span>), (<span class="tk-s">"Starter"</span>, <span class="tk-s">"storage"</span>, <span class="tk-s">"5 GB"</span>, <span class="tk-s">"plans#0"</span>),
+    (<span class="tk-s">"Enterprise"</span>, <span class="tk-s">"backup days"</span>, <span class="tk-s">"90"</span>, <span class="tk-s">"backups#0"</span>), (<span class="tk-s">"Team"</span>, <span class="tk-s">"backup days"</span>, <span class="tk-s">"30"</span>, <span class="tk-s">"backups#0"</span>),
+    (<span class="tk-s">"storage limit"</span>, <span class="tk-s">"exceeded gives"</span>, <span class="tk-s">"E-1042"</span>, <span class="tk-s">"errors#0"</span>), (<span class="tk-s">"storage limit"</span>, <span class="tk-s">"blocks"</span>, <span class="tk-s">"uploads"</span>, <span class="tk-s">"plans#1"</span>),
+    (<span class="tk-s">"removed member"</span>, <span class="tk-s">"API keys"</span>, <span class="tk-s">"stop working"</span>, <span class="tk-s">"members#2"</span>), (<span class="tk-s">"E-3007"</span>, <span class="tk-s">"means"</span>, <span class="tk-s">"key revoked"</span>, <span class="tk-s">"errors#2"</span>),
+    (<span class="tk-s">"removed member"</span>, <span class="tk-s">"calls fail with"</span>, <span class="tk-s">"E-3007"</span>, <span class="tk-s">"errors#2"</span>), (<span class="tk-s">"E-2210"</span>, <span class="tk-s">"means"</span>, <span class="tk-s">"region unavailable"</span>, <span class="tk-s">"errors#1"</span>),
+    (<span class="tk-s">"region unavailable"</span>, <span class="tk-s">"check"</span>, <span class="tk-s">"status page"</span>, <span class="tk-s">"errors#1"</span>), (<span class="tk-s">"status page"</span>, <span class="tk-s">"address"</span>, <span class="tk-s">"status.acme.example"</span>, <span class="tk-s">"status#0"</span>),
+    (<span class="tk-s">"backups"</span>, <span class="tk-s">"can move to"</span>, <span class="tk-s">"another region"</span>, <span class="tk-s">"regions#1"</span>), (<span class="tk-s">"Admin"</span>, <span class="tk-s">"can create"</span>, <span class="tk-s">"API keys"</span>, <span class="tk-s">"api-keys#0"</span>),
+    (<span class="tk-s">"Admin"</span>, <span class="tk-s">"manages"</span>, <span class="tk-s">"billing"</span>, <span class="tk-s">"members#1"</span>), (<span class="tk-s">"Enterprise"</span>, <span class="tk-s">"can bring"</span>, <span class="tk-s">"own encryption keys"</span>, <span class="tk-s">"backups#1"</span>),
+    (<span class="tk-s">"Starter"</span>, <span class="tk-s">"backup days"</span>, <span class="tk-s">"7"</span>, <span class="tk-s">"backups#0"</span>),
+]
+ALIASES = {<span class="tk-s">"single sign-on"</span>: <span class="tk-s">"SSO"</span>, <span class="tk-s">"over its storage limit"</span>: <span class="tk-s">"storage limit"</span>, <span class="tk-s">"storage quota"</span>: <span class="tk-s">"storage limit"</span>,
+           <span class="tk-s">"removed"</span>: <span class="tk-s">"removed member"</span>, <span class="tk-s">"region is unavailable"</span>: <span class="tk-s">"region unavailable"</span>, <span class="tk-s">"status"</span>: <span class="tk-s">"status page"</span>}
+
+<span class="tk-c"># every extracted fact must be checkable against its source; this catches invented triples</span>
+<span class="tk-k">for</span> s, r, o, src <span class="tk-k">in</span> TRIPLES:
+    text = by_id[src].text.lower()
+    <span class="tk-k">assert</span> <span class="tk-f">any</span>(part.lower() <span class="tk-k">in</span> text <span class="tk-k">for</span> part <span class="tk-k">in</span> (o, s)), (s, r, o, src)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-f">len</span>(TRIPLES)}<span class="tk-s"> triples, each found in its source chunk</span><span class="tk-s">"</span>)
+
+graph = defaultdict(list)
+<span class="tk-k">for</span> s, r, o, src <span class="tk-k">in</span> TRIPLES:
+    graph[s].append((r, o, src))
+    graph[o].append((<span class="tk-s">f"</span><span class="tk-s">is </span>{r}<span class="tk-s"> of</span><span class="tk-s">"</span>, s, src))
+
+
+<span class="tk-k">def</span> <span class="tk-f">graph_search</span>(q, hops=<span class="tk-n">2</span>):
+    <span class="tk-s">"""Find the entities named in the question, then walk the graph up to `hops` steps; return the facts' sources."""</span>
+    ql = q.lower()
+    start = {e <span class="tk-k">for</span> e <span class="tk-k">in</span> graph <span class="tk-k">if</span> e.lower() <span class="tk-k">in</span> ql} | {e <span class="tk-k">for</span> a, e <span class="tk-k">in</span> ALIASES.items() <span class="tk-k">if</span> a <span class="tk-k">in</span> ql}
+    seen, frontier, facts = <span class="tk-f">set</span>(start), <span class="tk-f">set</span>(start), []
+    <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(hops):
+        nxt = <span class="tk-f">set</span>()
+        <span class="tk-k">for</span> e <span class="tk-k">in</span> frontier:
+            <span class="tk-k">for</span> r, o, src <span class="tk-k">in</span> graph[e]:
+                facts.append((e, r, o, src))
+                <span class="tk-k">if</span> o <span class="tk-k">not</span> <span class="tk-k">in</span> seen:
+                    seen.add(o)
+                    nxt.add(o)
+        frontier = nxt
+    <span class="tk-k">return</span> start, facts
+
+
+QUESTIONS = [   <span class="tk-c"># each needs a fact from a second document that the question never names</span>
+    (<span class="tk-s">"How much does single sign-on cost?"</span>, [{<span class="tk-s">"security"</span>}, {<span class="tk-s">"plans"</span>}]),
+    (<span class="tk-s">"How long are backups kept on the plan that includes SSO?"</span>, [{<span class="tk-s">"security"</span>}, {<span class="tk-s">"backups"</span>, <span class="tk-s">"plans"</span>}]),
+    (<span class="tk-s">"Can customers with custom pricing bring their own encryption keys?"</span>, [{<span class="tk-s">"plans"</span>}, {<span class="tk-s">"backups"</span>}]),
+    (<span class="tk-s">"Which error do API calls get after the key owner is removed?"</span>, [{<span class="tk-s">"members"</span>, <span class="tk-s">"errors"</span>}]),
+    (<span class="tk-s">"The region is unavailable: what code is that, and what is the status page address?"</span>, [{<span class="tk-s">"errors"</span>}, {<span class="tk-s">"status"</span>}]),
+]
+<span class="tk-f">print</span>(<span class="tk-s">"\nquestion                                                   plain top-3   graph"</span>)
+<span class="tk-k">for</span> q, need <span class="tk-k">in</span> QUESTIONS:
+    plain = [c.doc_id <span class="tk-k">for</span> c <span class="tk-k">in</span> index.search(q)]
+    start, facts = graph_search(q)
+    docs = {src.split(<span class="tk-s">"#"</span>)[<span class="tk-n">0</span>] <span class="tk-k">for</span> *_, src <span class="tk-k">in</span> facts}
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{q[:<span class="tk-n">56</span>]:<span class="tk-s">56s</span>}<span class="tk-s">   </span>{<span class="tk-s">'found'</span> <span class="tk-k">if</span> covers(plain, need) <span class="tk-k">else</span> <span class="tk-s">'MISSED'</span>:<span class="tk-s">6s</span>}<span class="tk-s">       </span>{<span class="tk-s">'found'</span> <span class="tk-k">if</span> covers(docs, need) <span class="tk-k">else</span> <span class="tk-s">'MISSED'</span>:<span class="tk-s">6s</span>}<span class="tk-s">  (</span>{<span class="tk-f">len</span>({f[<span class="tk-n">3</span>] <span class="tk-k">for</span> f <span class="tk-k">in</span> facts})}<span class="tk-s"> chunks)</span><span class="tk-s">"</span>)
+
+start, facts = graph_search(QUESTIONS[<span class="tk-n">0</span>][<span class="tk-n">0</span>])
+<span class="tk-f">print</span>(<span class="tk-s">"\npath for question 1:"</span>, <span class="tk-s">" -&gt; "</span>.join(<span class="tk-s">f"</span>{e}<span class="tk-s"> [</span>{r}<span class="tk-s">] </span>{o}<span class="tk-s">"</span> <span class="tk-k">for</span> e, r, o, _ <span class="tk-k">in</span> facts <span class="tk-k">if</span> e == <span class="tk-s">"SSO"</span> <span class="tk-k">or</span> (e == <span class="tk-s">"Enterprise"</span> <span class="tk-k">and</span> r == <span class="tk-s">"price per month"</span>)))</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>22 triples, each found in its source chunk
+
+question                                                   plain top-3   graph
+  How much does single sign-on cost?                         MISSED       found   (4 chunks)
+  How long are backups kept on the plan that includes SSO?   found        found   (5 chunks)
+  Can customers with custom pricing bring their own encryp   MISSED       found   (4 chunks)
+  Which error do API calls get after the key owner is remo   found        found   (2 chunks)
+  The region is unavailable: what code is that, and what i   found        found   (2 chunks)
+
+path for question 1: SSO [available on] Enterprise -&gt; Enterprise [price per month] custom</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>TRIPLES</code></strong> stands in for the extraction step: in a real system an LLM reads each chunk with a prompt such as "List the facts in this text as (subject, relation, object) triples" and returns lines like these. Each triple keeps the id of the chunk it came from.</li>
+    <li><strong>The <code>assert</code> loop</strong> checks every triple against its source chunk: its subject or object must appear in that chunk's text. A cheap check like this catches facts the extractor invented or attached to the wrong chunk.</li>
+    <li><strong><code>graph</code></strong> is an adjacency list, a dictionary from each entity to its edges. Every triple is stored in both directions, so "Enterprise" also knows "SSO is available on me".</li>
+    <li><strong><code>graph_search</code></strong> finds the entities named in the question (by name or by an alias such as "single sign-on" for SSO), then walks up to two hops, collecting every fact it passes and its source chunk.</li>
+    <li><strong><code>QUESTIONS</code></strong> are five questions whose answer needs a second document that the question does not name.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>All 22 triples were found in their sources,</strong> so the graph contains nothing the documents do not say.</li>
+    <li><strong>Plain search finds 3 of 5; the graph finds all 5,</strong> with 2 to 5 chunks each. The two misses are the true bridges: "How much does single sign-on cost?" (SSO → Enterprise → price) and "custom pricing ... encryption keys" (custom → Enterprise → own keys).</li>
+    <li><strong>The path is an explanation:</strong> "SSO [available on] Enterprise → Enterprise [price per month] custom" shows why the answer is "custom pricing on Enterprise", and both facts point to the chunks to cite.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">The graph is only as good as the extraction</div>
+    <p>Here the triples were written to cover these questions, which flatters the graph. In real systems extraction misses facts, names the same entity several ways ("Enterprise plan", "enterprise tier"), and costs a model call per chunk at ingestion. Entity resolution (merging names), extraction checks like the one above, and an evaluation set of multi-hop questions decide whether a graph beats simpler fixes such as query decomposition (lesson 9.1) or iterative retrieval (lesson 9.4).</p></div></div>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Use a graph when the domain really is a network: products and parts, people and organisations, drugs and interactions, systems and dependencies, and when questions follow those links. Store it in a graph database or simply in relational tables (subject, relation, object, source), keep the source for every edge, and combine graph facts with normal chunk retrieval rather than replacing it.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Play the walk for "How much does single sign-on cost?".</p>
+  <figure class="fig viz" data-mode="steps">
+    <div class="sv"><svg viewBox="0 0 640 330" role="img" aria-label="Walking the graph for one question">
+      <line x1="60" y1="110" x2="230" y2="110" class="ax"/>
+      <text x="145.0" y="104.0" style="text-anchor:middle;font-size:10px">available on</text>
+      <line x1="230" y1="110" x2="420" y2="40" class="ax"/>
+      <text x="325.0" y="69.0" style="text-anchor:middle;font-size:10px">price per month</text>
+      <line x1="230" y1="260" x2="420" y2="300" class="ax"/>
+      <text x="325.0" y="274.0" style="text-anchor:middle;font-size:10px">price per month</text>
+      <line x1="230" y1="110" x2="420" y2="110" class="ax"/>
+      <text x="325.0" y="104.0" style="text-anchor:middle;font-size:10px">backup days</text>
+      <line x1="230" y1="260" x2="420" y2="240" class="ax"/>
+      <text x="325.0" y="244.0" style="text-anchor:middle;font-size:10px">backup days</text>
+      <line x1="230" y1="110" x2="420" y2="180" class="ax"/>
+      <text x="325.0" y="139.0" style="text-anchor:middle;font-size:10px">can bring</text>
+      <rect data-k="nSSO" rx="8" class="box g" style="opacity:1;x:15.0px;y:94px;width:90px;height:32px"/>
+      <text data-k="tSSO" x="0" y="0" class="w" style="opacity:1;transform:translate(60px,115px);text-anchor:middle;font-size:11.5px">SSO</text>
+      <rect data-k="nEnterprise" rx="8" class="box" style="opacity:1;x:185.0px;y:94px;width:90px;height:32px"/>
+      <text data-k="tEnterprise" x="0" y="0" style="opacity:1;transform:translate(230px,115px);text-anchor:middle;font-size:11.5px">Enterprise</text>
+      <rect data-k="ncustom" rx="8" class="box" style="opacity:1;x:375.0px;y:24px;width:90px;height:32px"/>
+      <text data-k="tcustom" x="0" y="0" style="opacity:1;transform:translate(420px,45px);text-anchor:middle;font-size:11.5px">custom</text>
+      <rect data-k="n90" rx="8" class="box" style="opacity:1;x:375.0px;y:94px;width:90px;height:32px"/>
+      <text data-k="t90" x="0" y="0" style="opacity:1;transform:translate(420px,115px);text-anchor:middle;font-size:11.5px">90</text>
+      <rect data-k="nown encryption keys" rx="8" class="box" style="opacity:1;x:343.5px;y:164px;width:153px;height:32px"/>
+      <text data-k="town encryption keys" x="0" y="0" style="opacity:1;transform:translate(420px,185px);text-anchor:middle;font-size:11.5px">own encryption keys</text>
+      <rect data-k="nTeam" rx="8" class="box" style="opacity:1;x:185.0px;y:244px;width:90px;height:32px"/>
+      <text data-k="tTeam" x="0" y="0" style="opacity:1;transform:translate(230px,265px);text-anchor:middle;font-size:11.5px">Team</text>
+      <rect data-k="n$49" rx="8" class="box" style="opacity:1;x:375.0px;y:284px;width:90px;height:32px"/>
+      <text data-k="t$49" x="0" y="0" style="opacity:1;transform:translate(420px,305px);text-anchor:middle;font-size:11.5px">$49</text>
+      <rect data-k="n30" rx="8" class="box" style="opacity:1;x:375.0px;y:224px;width:90px;height:32px"/>
+      <text data-k="t30" x="0" y="0" style="opacity:1;transform:translate(420px,245px);text-anchor:middle;font-size:11.5px">30</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>A part of the real graph from graph_rag.py; edge positions are drawn by hand.</figcaption>
+    <script type="application/json">{"mode":"steps","name":"","labels":null,"interval":1600,"start":0,"notes":["\"How much does single sign-on cost?\" Step: <b>the question names one entity: SSO<\/b>.","\"How much does single sign-on cost?\" Step: <b>hop 1: SSO is available on Enterprise<\/b>.","\"How much does single sign-on cost?\" Step: <b>hop 2: everything known about Enterprise, including its price<\/b>."],"frames":[{"nSSO":{"x":15.0,"y":94,"w":90,"h":32,"o":1,"c":"box g"},"tSSO":{"tx":60,"ty":115,"t":"SSO","o":1,"c":"w"},"nEnterprise":{"x":185.0,"y":94,"w":90,"h":32,"o":1,"c":"box"},"tEnterprise":{"tx":230,"ty":115,"t":"Enterprise","o":1,"c":""},"ncustom":{"x":375.0,"y":24,"w":90,"h":32,"o":1,"c":"box"},"tcustom":{"tx":420,"ty":45,"t":"custom","o":1,"c":""},"n90":{"x":375.0,"y":94,"w":90,"h":32,"o":1,"c":"box"},"t90":{"tx":420,"ty":115,"t":"90","o":1,"c":""},"nown encryption keys":{"x":343.5,"y":164,"w":153,"h":32,"o":1,"c":"box"},"town encryption keys":{"tx":420,"ty":185,"t":"own encryption keys","o":1,"c":""},"nTeam":{"x":185.0,"y":244,"w":90,"h":32,"o":1,"c":"box"},"tTeam":{"tx":230,"ty":265,"t":"Team","o":1,"c":""},"n$49":{"x":375.0,"y":284,"w":90,"h":32,"o":1,"c":"box"},"t$49":{"tx":420,"ty":305,"t":"$49","o":1,"c":""},"n30":{"x":375.0,"y":224,"w":90,"h":32,"o":1,"c":"box"},"t30":{"tx":420,"ty":245,"t":"30","o":1,"c":""}},{"nSSO":{"x":15.0,"y":94,"w":90,"h":32,"o":1,"c":"box g"},"tSSO":{"tx":60,"ty":115,"t":"SSO","o":1,"c":"w"},"nEnterprise":{"x":185.0,"y":94,"w":90,"h":32,"o":1,"c":"box g"},"tEnterprise":{"tx":230,"ty":115,"t":"Enterprise","o":1,"c":"w"},"ncustom":{"x":375.0,"y":24,"w":90,"h":32,"o":1,"c":"box"},"tcustom":{"tx":420,"ty":45,"t":"custom","o":1,"c":""},"n90":{"x":375.0,"y":94,"w":90,"h":32,"o":1,"c":"box"},"t90":{"tx":420,"ty":115,"t":"90","o":1,"c":""},"nown encryption keys":{"x":343.5,"y":164,"w":153,"h":32,"o":1,"c":"box"},"town encryption keys":{"tx":420,"ty":185,"t":"own encryption keys","o":1,"c":""},"nTeam":{"x":185.0,"y":244,"w":90,"h":32,"o":1,"c":"box"},"tTeam":{"tx":230,"ty":265,"t":"Team","o":1,"c":""},"n$49":{"x":375.0,"y":284,"w":90,"h":32,"o":1,"c":"box"},"t$49":{"tx":420,"ty":305,"t":"$49","o":1,"c":""},"n30":{"x":375.0,"y":224,"w":90,"h":32,"o":1,"c":"box"},"t30":{"tx":420,"ty":245,"t":"30","o":1,"c":""}},{"nSSO":{"x":15.0,"y":94,"w":90,"h":32,"o":1,"c":"box g"},"tSSO":{"tx":60,"ty":115,"t":"SSO","o":1,"c":"w"},"nEnterprise":{"x":185.0,"y":94,"w":90,"h":32,"o":1,"c":"box g"},"tEnterprise":{"tx":230,"ty":115,"t":"Enterprise","o":1,"c":"w"},"ncustom":{"x":375.0,"y":24,"w":90,"h":32,"o":1,"c":"box g"},"tcustom":{"tx":420,"ty":45,"t":"custom","o":1,"c":"w"},"n90":{"x":375.0,"y":94,"w":90,"h":32,"o":1,"c":"box g"},"t90":{"tx":420,"ty":115,"t":"90","o":1,"c":"w"},"nown encryption keys":{"x":343.5,"y":164,"w":153,"h":32,"o":1,"c":"box g"},"town encryption keys":{"tx":420,"ty":185,"t":"own encryption keys","o":1,"c":"w"},"nTeam":{"x":185.0,"y":244,"w":90,"h":32,"o":1,"c":"box"},"tTeam":{"tx":230,"ty":265,"t":"Team","o":1,"c":""},"n$49":{"x":375.0,"y":284,"w":90,"h":32,"o":1,"c":"box"},"t$49":{"tx":420,"ty":305,"t":"$49","o":1,"c":""},"n30":{"x":375.0,"y":224,"w":90,"h":32,"o":1,"c":"box"},"t30":{"tx":420,"ty":245,"t":"30","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>The question never names Enterprise; the graph gets there in one hop from SSO.</li>
+    <li>Plain search sees only the words "single sign-on" and "cost", which match the security page but not the price table.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why does plain search miss "How much does single sign-on cost?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>The price is in the plans table, which never mentions single sign-on. The link, "SSO is on Enterprise", is on another page. Search can only match the question's words, so it finds the SSO page and stops.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why store each triple's source chunk?</span><span class="chev"></span></summary>
+    <div class="ans"><p>To check the fact against its source, to give the model the original text rather than only the triple, and to cite where each fact came from.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "When would you use GraphRAG instead of vector search?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>When questions need chains of facts across documents, or aggregate questions over many entities, and the domain has clear entities and relations. Otherwise start with hybrid search, query decomposition and iterative retrieval, which are cheaper. If a graph is built, verify extracted facts against their sources, resolve duplicate entities, and measure on multi-hop questions.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>A graph lets retrieval follow connections that the question does not name.</p>
+  <ul>
+    <li>Facts as (subject, relation, object, source) triples; walk from the question's entities.</li>
+    <li>Check every extracted fact against its source.</li>
+    <li>Here: plain search 3 of 5 multi-hop questions, the graph 5 of 5.</li>
+    <li>Extraction quality and cost decide whether a graph is worth it.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>agentic RAG</strong>. A loop that decides whether it has found enough.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>
