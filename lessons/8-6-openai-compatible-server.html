@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>8.6 · An OpenAI-compatible server</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l8-6" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 8 · Open models and serving</span></div>
+  <h1>8.6 An OpenAI-compatible server</h1>
+  <p>Most LLM code is written against one API shape: a list of messages in, a message (or a stream of pieces) out. Serving engines, local tools and many providers copy that shape, so the same client code can talk to any of them. This lesson builds a small server with the same URLs and JSON as the hosted API, backed by the character model, calls it with the official SDK, streams from it, and puts a router in front that uses the local model when it can and a hosted model otherwise.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 8</span><span class="chip">1 real run</span><span class="chip">FastAPI · openai SDK</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="idea">
+  <h2><span class="n">1</span>One API shape, many back ends</h2>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 170" role="img" aria-label="The same client code calling a hosted API or a self-hosted server">
+      <defs><marker id="m86" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="60" width="120" height="46" rx="9" class="box t"/><text x="60.0" y="79.5" class="mid w">your code</text><text x="60.0" y="94.5" class="mid w">(openai SDK)</text>
+      <rect x="190" y="10" width="170" height="40" rx="9" class="box o"/><text x="275.0" y="34.0" class="mid w">hosted API</text>
+      <rect x="190" y="110" width="170" height="46" rx="9" class="box g"/><text x="275.0" y="129.5" class="mid w">your server</text><text x="275.0" y="144.5" class="mid w">/v1/chat/completions</text>
+      <rect x="420" y="110" width="100" height="46" rx="9" class="box g"/><text x="470.0" y="137.0" class="mid w">open model</text>
+      <rect x="560" y="110" width="70" height="46" rx="9" class="box "/><text x="595.0" y="137.0" class="mid v">GPU</text>
+      <path d="M122 74 L188 32" class="arr " marker-end="url(#m86)"/>
+      <path d="M122 92 L188 128" class="arr " marker-end="url(#m86)"/>
+      <path d="M362 133 L418 133" class="arr " marker-end="url(#m86)"/>
+      <path d="M522 133 L558 133" class="arr " marker-end="url(#m86)"/>
+      <text x="150" y="46" style="text-anchor:middle;font-size:11px">base_url</text>
+      <text x="150" y="124" style="text-anchor:middle;font-size:11px">base_url</text>
+    </svg></div>
+    <figcaption>One client, two back ends. Because the server speaks the same API, switching between a hosted model and your own is a change of base URL, and a router can use both.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> An <strong>OpenAI-compatible</strong> server accepts the same endpoints and request fields as OpenAI's Chat Completions API (<code>POST /v1/chat/completions</code> with <code>model</code>, <code>messages</code>, <code>max_tokens</code>, <code>stream</code> ...) and returns the same response shape. vLLM, llama.cpp's server, Ollama and many gateways offer it, so switching back ends means changing the <strong>base URL</strong> and model name.</p></div></div>
+</section>
+
+<section class="sec" id="server">
+  <h2><span class="n">2</span>The server</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">local_server.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 85 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""A small OpenAI-compatible server: the same URLs and JSON shapes as the hosted API, backed by our own model."""</span>
+<span class="tk-k">import</span> json
+<span class="tk-k">import</span> pickle
+<span class="tk-k">import</span> threading
+<span class="tk-k">import</span> time
+<span class="tk-k">import</span> uuid
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+<span class="tk-k">from</span> fastapi <span class="tk-k">import</span> FastAPI
+<span class="tk-k">from</span> fastapi.responses <span class="tk-k">import</span> StreamingResponse
+<span class="tk-k">from</span> pydantic <span class="tk-k">import</span> BaseModel
+
+<span class="tk-k">import</span> charlm <span class="tk-k">as</span> lm
+
+MODEL_ID = <span class="tk-s">"charlm-50k"</span>
+P = pickle.load(<span class="tk-f">open</span>(<span class="tk-s">"base_model.pkl"</span>, <span class="tk-s">"rb"</span>))
+TEXT = <span class="tk-f">open</span>(<span class="tk-s">r"C:\Users\THATTSR\AppData\Local\Temp\g26\corpus.txt"</span>, encoding=<span class="tk-s">"utf8"</span>).read()
+CHARS, STOI = lm.make_vocab(TEXT)
+DEVICE = threading.Lock()   <span class="tk-c"># one accelerator: only one model step runs at a time</span>
+STEP_S = <span class="tk-n">0.004</span>              <span class="tk-c"># stand-in for a GPU decode step (lesson 8.4): about the same time whatever the batch size</span>
+app = FastAPI()
+
+
+<span class="tk-k">def</span> <span class="tk-f">device_wait</span>(t0):
+    <span class="tk-s">"""Hold until STEP_S has passed since t0. (time.sleep is too coarse for 4 ms on some systems.)"""</span>
+    <span class="tk-k">while</span> time.perf_counter() - t0 &lt; STEP_S:
+        time.sleep(<span class="tk-n">0</span>)
+
+
+<span class="tk-k">class</span> <span class="tk-f">Message</span>(BaseModel):
+    role: str
+    content: str
+
+
+<span class="tk-k">class</span> <span class="tk-f">ChatRequest</span>(BaseModel):
+    model: str
+    messages: list[Message]
+    max_tokens: int = <span class="tk-n">60</span>
+    temperature: float = <span class="tk-n">0.6</span>
+    stream: bool = <span class="tk-k">False</span>
+    seed: int = <span class="tk-n">3</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">chat_template</span>(messages):
+    <span class="tk-s">"""Turn the message list into the one text the model reads. Every model family has its own template."""</span>
+    <span class="tk-k">return</span> <span class="tk-s">""</span>.join(<span class="tk-s">f"</span>{m.role}<span class="tk-s">: </span>{m.content.lower()}<span class="tk-s">\n</span><span class="tk-s">"</span> <span class="tk-k">for</span> m <span class="tk-k">in</span> messages) + <span class="tk-s">"assistant: "</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">generate</span>(req):
+    <span class="tk-s">"""Yield characters one at a time, so the same code serves streaming and normal responses."""</span>
+    rng = np.random.default_rng(req.seed)
+    ids = [STOI[c] <span class="tk-k">for</span> c <span class="tk-k">in</span> chat_template(req.messages) <span class="tk-k">if</span> c <span class="tk-k">in</span> STOI]
+    <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(req.max_tokens):
+        <span class="tk-k">with</span> DEVICE:
+            t0 = time.perf_counter()
+            z = lm.forward(P, np.array([ids[-lm.CTX:]]))[<span class="tk-n">2</span>][<span class="tk-n">0</span>]
+            device_wait(t0)
+        q = np.exp((z - z.max()) / <span class="tk-f">max</span>(req.temperature, <span class="tk-n">1e-3</span>))
+        ids.append(<span class="tk-f">int</span>(rng.choice(<span class="tk-f">len</span>(CHARS), p=q / q.sum())))
+        <span class="tk-k">yield</span> CHARS[ids[-<span class="tk-n">1</span>]]
+
+
+@app.get(<span class="tk-s">"/v1/models"</span>)
+<span class="tk-k">def</span> <span class="tk-f">models</span>():
+    <span class="tk-k">return</span> {<span class="tk-s">"object"</span>: <span class="tk-s">"list"</span>, <span class="tk-s">"data"</span>: [{<span class="tk-s">"id"</span>: MODEL_ID, <span class="tk-s">"object"</span>: <span class="tk-s">"model"</span>, <span class="tk-s">"owned_by"</span>: <span class="tk-s">"us"</span>}]}
+
+
+@app.post(<span class="tk-s">"/v1/chat/completions"</span>)
+<span class="tk-k">def</span> <span class="tk-f">chat</span>(req: ChatRequest):
+    rid, created = <span class="tk-s">f"</span><span class="tk-s">chatcmpl-</span>{uuid.uuid4().hex[:<span class="tk-n">10</span>]}<span class="tk-s">"</span>, <span class="tk-f">int</span>(time.time())
+    n_prompt = <span class="tk-f">len</span>(chat_template(req.messages))
+    <span class="tk-k">if</span> req.stream:
+        <span class="tk-k">def</span> <span class="tk-f">events</span>():                                   <span class="tk-c"># server-sent events: "data: {json}" lines (lesson 3.4)</span>
+            <span class="tk-k">for</span> ch <span class="tk-k">in</span> generate(req):
+                chunk = {<span class="tk-s">"id"</span>: rid, <span class="tk-s">"object"</span>: <span class="tk-s">"chat.completion.chunk"</span>, <span class="tk-s">"created"</span>: created, <span class="tk-s">"model"</span>: MODEL_ID,
+                         <span class="tk-s">"choices"</span>: [{<span class="tk-s">"index"</span>: <span class="tk-n">0</span>, <span class="tk-s">"delta"</span>: {<span class="tk-s">"content"</span>: ch}, <span class="tk-s">"finish_reason"</span>: <span class="tk-k">None</span>}]}
+                <span class="tk-k">yield</span> <span class="tk-s">f"</span><span class="tk-s">data: </span>{json.dumps(chunk)}<span class="tk-s">\n\n</span><span class="tk-s">"</span>
+            end = {<span class="tk-s">"id"</span>: rid, <span class="tk-s">"object"</span>: <span class="tk-s">"chat.completion.chunk"</span>, <span class="tk-s">"created"</span>: created, <span class="tk-s">"model"</span>: MODEL_ID,
+                   <span class="tk-s">"choices"</span>: [{<span class="tk-s">"index"</span>: <span class="tk-n">0</span>, <span class="tk-s">"delta"</span>: {}, <span class="tk-s">"finish_reason"</span>: <span class="tk-s">"length"</span>}]}
+            <span class="tk-k">yield</span> <span class="tk-s">f"</span><span class="tk-s">data: </span>{json.dumps(end)}<span class="tk-s">\n\ndata: [DONE]\n\n</span><span class="tk-s">"</span>
+        <span class="tk-k">return</span> StreamingResponse(events(), media_type=<span class="tk-s">"text/event-stream"</span>)
+    text = <span class="tk-s">""</span>.join(generate(req))
+    <span class="tk-k">return</span> {<span class="tk-s">"id"</span>: rid, <span class="tk-s">"object"</span>: <span class="tk-s">"chat.completion"</span>, <span class="tk-s">"created"</span>: created, <span class="tk-s">"model"</span>: MODEL_ID,
+            <span class="tk-s">"choices"</span>: [{<span class="tk-s">"index"</span>: <span class="tk-n">0</span>, <span class="tk-s">"message"</span>: {<span class="tk-s">"role"</span>: <span class="tk-s">"assistant"</span>, <span class="tk-s">"content"</span>: text}, <span class="tk-s">"finish_reason"</span>: <span class="tk-s">"length"</span>}],
+            <span class="tk-s">"usage"</span>: {<span class="tk-s">"prompt_tokens"</span>: n_prompt, <span class="tk-s">"completion_tokens"</span>: <span class="tk-f">len</span>(text), <span class="tk-s">"total_tokens"</span>: n_prompt + <span class="tk-f">len</span>(text)}}</code></pre></details></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>ChatRequest</code></strong> is the request body as a Pydantic model (lessons 3.3, 6.7): FastAPI rejects malformed requests with a 422 before the model runs.</li>
+    <li><strong><code>chat_template</code></strong> turns the list of messages into the single text the model reads. Every model family is trained with its own exact format (special tokens, role markers); using the wrong one quietly lowers quality. Serving engines read the template from the model's files.</li>
+    <li><strong><code>generate</code></strong> is a Python generator: it <code>yield</code>s one character at a time, so the same function feeds both the normal and the streaming response.</li>
+    <li><strong><code>DEVICE</code> and <code>STEP_S</code></strong> make the model behave like one GPU: a lock lets only one step run at a time, and each step takes at least 4 ms. The character model alone would be far faster than any real model, which would hide the effects measured in lesson 8.7.</li>
+    <li><strong><code>/v1/models</code></strong> lists the available models, as the SDK's <code>models.list()</code> expects.</li>
+    <li><strong>Streaming</strong> returns a <code>StreamingResponse</code> of <strong>server-sent events</strong> (lesson 3.4): each line is <code>data: </code> followed by a JSON chunk whose <code>delta</code> holds the new text, and the stream ends with <code>data: [DONE]</code>.</li>
+    <li><strong>The normal response</strong> has the fields clients rely on: <code>choices[0].message.content</code>, <code>finish_reason</code> and <code>usage</code> (counted in characters here, since this model's tokens are characters).</li>
+  </ul>
+</section>
+
+<section class="sec" id="client">
+  <h2><span class="n">3</span>Calling it with the official SDK</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">use_local.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">from</span> fastapi.testclient <span class="tk-k">import</span> TestClient
+<span class="tk-k">from</span> openai <span class="tk-k">import</span> OpenAI
+
+<span class="tk-k">from</span> local_server <span class="tk-k">import</span> app
+
+<span class="tk-c"># the official SDK, pointed at our server instead of the hosted API; only base_url changes</span>
+http = TestClient(app)                                   <span class="tk-c"># in production: base_url="http://gpu-box:8000/v1"</span>
+client = OpenAI(base_url=<span class="tk-s">"http://testserver/v1"</span>, api_key=<span class="tk-s">"not-needed"</span>, http_client=http)
+
+<span class="tk-f">print</span>(<span class="tk-s">"models:"</span>, [m.id <span class="tk-k">for</span> m <span class="tk-k">in</span> client.models.list()])
+r = client.chat.completions.create(model=<span class="tk-s">"charlm-50k"</span>, messages=[{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"What is a token?"</span>}], max_tokens=<span class="tk-n">50</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"answer:"</span>, repr(r.choices[<span class="tk-n">0</span>].message.content))
+<span class="tk-f">print</span>(<span class="tk-s">"usage: "</span>, r.usage.prompt_tokens, <span class="tk-s">"prompt +"</span>, r.usage.completion_tokens, <span class="tk-s">"completion"</span>)
+
+stream = client.chat.completions.create(model=<span class="tk-s">"charlm-50k"</span>, messages=[{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"What is a token?"</span>}],
+                                        max_tokens=<span class="tk-n">50</span>, stream=<span class="tk-k">True</span>)
+pieces = [c.choices[<span class="tk-n">0</span>].delta.content <span class="tk-k">or</span> <span class="tk-s">""</span> <span class="tk-k">for</span> c <span class="tk-k">in</span> stream]
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\nstreamed </span>{<span class="tk-f">len</span>(pieces)}<span class="tk-s"> chunks; same text: </span>{<span class="tk-s">''</span>.join(pieces) == r.choices[<span class="tk-n">0</span>].message.content}<span class="tk-s">"</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">ask</span>(messages, hosted, local=client, local_ok=<span class="tk-k">lambda</span> m: <span class="tk-f">len</span>(m[-<span class="tk-n">1</span>][<span class="tk-s">"content"</span>]) &lt; <span class="tk-n">200</span>):
+    <span class="tk-s">"""Route: the local model for short, simple requests; the hosted model otherwise or if the local one fails."""</span>
+    <span class="tk-k">if</span> local_ok(messages):
+        <span class="tk-k">try</span>:
+            out = local.chat.completions.create(model=<span class="tk-s">"charlm-50k"</span>, messages=messages, max_tokens=<span class="tk-n">40</span>, timeout=<span class="tk-n">5</span>)
+            <span class="tk-k">return</span> <span class="tk-s">"local"</span>, out.choices[<span class="tk-n">0</span>].message.content
+        <span class="tk-k">except</span> Exception <span class="tk-k">as</span> e:                           <span class="tk-c"># server down, timeout, overloaded</span>
+            <span class="tk-f">print</span>(<span class="tk-s">"  local failed:"</span>, type(e).__name__)
+    <span class="tk-k">return</span> <span class="tk-s">"hosted"</span>, hosted(messages)
+
+
+<span class="tk-k">def</span> <span class="tk-f">hosted_standin</span>(messages):
+    <span class="tk-k">return</span> <span class="tk-s">"(answer from the hosted model)"</span>
+
+
+<span class="tk-f">print</span>(<span class="tk-s">"\nrouting:"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">" "</span>, ask([{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"Define attention."</span>}], hosted_standin)[<span class="tk-n">0</span>])
+<span class="tk-f">print</span>(<span class="tk-s">" "</span>, ask([{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"Summarise this contract: "</span> + <span class="tk-s">"clause "</span> * <span class="tk-n">60</span>}], hosted_standin)[<span class="tk-n">0</span>])
+broken = OpenAI(base_url=<span class="tk-s">"http://127.0.0.1:9/v1"</span>, api_key=<span class="tk-s">"x"</span>, max_retries=<span class="tk-n">0</span>)    <span class="tk-c"># nothing listens on port 9</span>
+<span class="tk-f">print</span>(<span class="tk-s">" "</span>, ask([{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">"Define attention."</span>}], hosted_standin, local=broken)[<span class="tk-n">0</span>])</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>models: ['charlm-50k']
+answer: 'each row a times in "wars collects mixh suntence. '
+usage:  34 prompt + 50 completion
+
+streamed 51 chunks; same text: True
+
+routing:
+  local
+  hosted
+  local failed: APIConnectionError
+  hosted</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>OpenAI(base_url=..., http_client=TestClient(app))</code></strong>: the SDK is unchanged; <code>base_url</code> points it at our server. <code>TestClient</code> is an HTTP client that calls the FastAPI app inside this process, so no network is needed for the lesson; on a real deployment it would be <code>base_url="http://gpu-box:8000/v1"</code>.</li>
+    <li><strong>The streaming call</strong> iterates over chunks and joins each <code>delta.content</code>.</li>
+    <li><strong><code>ask</code></strong> is a router: short requests try the local model with a 5-second timeout; long ones, or any failure, go to the hosted model. <code>hosted_standin</code> stands in for the hosted call.</li>
+    <li><strong><code>broken</code></strong> points a client at a port where nothing listens, to test the fallback; <code>max_retries=0</code> turns off the SDK's automatic retries (lesson 3.6) so the failure is immediate.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The SDK lists the model and parses the answer</strong> without knowing it is not talking to the hosted service. The text itself is the character model's half-English, which is all a 50,000-parameter model can do.</li>
+    <li><strong>The stream</strong> delivered 51 chunks (50 characters plus the closing chunk), and joined they equal the non-streamed answer, because the seed is the same.</li>
+    <li><strong>Routing:</strong> the short question went local, the long contract to the hosted model, and when the local server was unreachable the request fell back to the hosted model after an <code>APIConnectionError</code>.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Do not write your own server for production: run a serving engine that exposes this API (lessons 8.4, 8.5) and put an API gateway in front for authentication, rate limits and logging. Keep the model name configurable, test the exact features you use (tool calling, structured output, streaming) on the self-hosted model, since compatible servers differ in the details, and route by measured quality per task (lesson 6.6).</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Switch between the request, the response and the stream.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 166" role="img" aria-label="The JSON on the wire">
+      <text data-k="l0" x="0" y="0" style="opacity:1;transform:translate(4px,22px);text-anchor:start;font-size:11px">{"model": "charlm-50k", "messages": [{"role": "user", "content": "What is a token?"}],</text>
+      <text data-k="l1" x="0" y="0" style="opacity:1;transform:translate(4px,39px);text-anchor:start;font-size:11px">"max_tokens": 12}</text>
+      <text data-k="l2" x="0" y="0" style="opacity:1;transform:translate(4px,56px);text-anchor:start;font-size:11px"></text>
+      <text data-k="l3" x="0" y="0" style="opacity:1;transform:translate(4px,73px);text-anchor:start;font-size:11px"></text>
+      <text data-k="l4" x="0" y="0" style="opacity:1;transform:translate(4px,90px);text-anchor:start;font-size:11px"></text>
+      <text data-k="l5" x="0" y="0" style="opacity:1;transform:translate(4px,107px);text-anchor:start;font-size:11px"></text>
+      <text data-k="l6" x="0" y="0" style="opacity:1;transform:translate(4px,124px);text-anchor:start;font-size:11px"></text>
+      <text data-k="l7" x="0" y="0" style="opacity:1;transform:translate(4px,141px);text-anchor:start;font-size:11px"></text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real JSON from local_server.py.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["request","response","stream"],"interval":1300,"start":0,"notes":["What the SDK sends: model, messages, settings.","What the server returns: the same shape as the hosted API, so the SDK can parse it.","With stream=True: one server-sent event per character, then [DONE]."],"frames":[{"l0":{"tx":4,"ty":22,"t":"{\"model\": \"charlm-50k\", \"messages\": [{\"role\": \"user\", \"content\": \"What is a token?\"}],","o":1,"c":""},"l1":{"tx":4,"ty":39,"t":"\"max_tokens\": 12}","o":1,"c":""},"l2":{"tx":4,"ty":56,"t":"","o":1,"c":""},"l3":{"tx":4,"ty":73,"t":"","o":1,"c":""},"l4":{"tx":4,"ty":90,"t":"","o":1,"c":""},"l5":{"tx":4,"ty":107,"t":"","o":1,"c":""},"l6":{"tx":4,"ty":124,"t":"","o":1,"c":""},"l7":{"tx":4,"ty":141,"t":"","o":1,"c":""}},{"l0":{"tx":4,"ty":22,"t":"{\"id\": \"chatcmpl-a6d0a0ce36\", \"object\": \"chat.completion\", \"created\": 1797390998,","o":1,"c":""},"l1":{"tx":4,"ty":39,"t":"\"model\": \"charlm-50k\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\",","o":1,"c":""},"l2":{"tx":4,"ty":56,"t":"\"content\": \"each row a t\"}, \"finish_reason\": \"length\"}], \"usage\": {\"prompt_tokens\":","o":1,"c":""},"l3":{"tx":4,"ty":73,"t":"34, \"completion_tokens\": 12, \"total_tokens\": 46}}","o":1,"c":""},"l4":{"tx":4,"ty":90,"t":"","o":1,"c":""},"l5":{"tx":4,"ty":107,"t":"","o":1,"c":""},"l6":{"tx":4,"ty":124,"t":"","o":1,"c":""},"l7":{"tx":4,"ty":141,"t":"","o":1,"c":""}},{"l0":{"tx":4,"ty":22,"t":"data: {\"id\": \"chatcmpl-967fd6fbbc\", …, \"choices\": [{\"delta\": {\"content\": \"e\"}, \"finish_reason\": null}]}","o":1,"c":""},"l1":{"tx":4,"ty":39,"t":"data: {\"id\": \"chatcmpl-967fd6fbbc\", …, \"choices\": [{\"delta\": {\"content\": \"a\"}, \"finish_reason\": null}]}","o":1,"c":""},"l2":{"tx":4,"ty":56,"t":"data: {\"id\": \"chatcmpl-967fd6fbbc\", …, \"choices\": [{\"delta\": {\"content\": \"c\"}, \"finish_reason\": null}]}","o":1,"c":""},"l3":{"tx":4,"ty":73,"t":"data: {\"id\": \"chatcmpl-967fd6fbbc\", …, \"choices\": [{\"delta\": {\"content\": \"h\"}, \"finish_reason\": null}]}","o":1,"c":""},"l4":{"tx":4,"ty":90,"t":"data: {\"id\": \"chatcmpl-967fd6fbbc\", …, \"choices\": [{\"delta\": {\"content\": \" \"}, \"finish_reason\": null}]}","o":1,"c":""},"l5":{"tx":4,"ty":107,"t":"…","o":1,"c":""},"l6":{"tx":4,"ty":124,"t":"data: {\"id\": \"chatcmpl-967fd6fbbc\", …, \"choices\": [{\"delta\": {}, \"finish_reason\": \"length\"}]}","o":1,"c":""},"l7":{"tx":4,"ty":141,"t":"data: [DONE]","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>The field names (choices, message, delta, usage, finish_reason) are what makes a server "compatible".</li>
+    <li>Streaming sends small chunks with a delta instead of the whole message; the client joins them.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">What has to change in client code to move from a hosted model to a self-hosted one?</span><span class="chev"></span></summary>
+    <div class="ans"><p>With an OpenAI-compatible server: the base URL, the model name and the API key setting. The code that builds messages and reads responses stays the same, as long as the features used are supported by the server.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why does the chat template matter?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The model only ever sees one text. It was trained on conversations written in an exact format; formatting messages differently gives it input unlike anything it learned from, which lowers quality without any error message.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "How would you combine a self-hosted model with a hosted one?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Put both behind one OpenAI-compatible interface and a router: send each request type to the cheapest model that passes its evaluation, use timeouts and fall back to the other on failure or overload, log which model served each request, and compare quality, cost and latency per route on the dashboard.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>A shared API shape makes models interchangeable behind one client.</p>
+  <ul>
+    <li>Same endpoints, request fields and response shape; streaming as server-sent events.</li>
+    <li>The chat template turns messages into the model's exact input format.</li>
+    <li>Switch back ends with base_url; route between them with timeouts and fallbacks.</li>
+    <li>In production, use a serving engine plus a gateway rather than a hand-written server.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>the Stage 8 milestone</strong>. Running the server for real and load-testing it.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

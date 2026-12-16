@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>8.1 · Open-weight models</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l8-1" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 8 · Open models and serving</span></div>
+  <h1>8.1 Open-weight models</h1>
+  <p>Hosted APIs (Stage 3) are the easy start. Open-weight models are the alternative: you download the weights and run the model on your own hardware or cloud account. This lesson covers what "open" means in practice, how to read a model card and a licence, and how to work out from a model's configuration file how much memory it needs and how many users one GPU can serve, which is the first question of every self-hosting plan.</p>
+  <div class="chips"><span class="chip">~40 min</span><span class="chip">Stage 8</span><span class="chip">1 real run</span><span class="chip">Python</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="why">
+  <h2><span class="n">1</span>Why run a model yourself</h2>
+  <ul>
+    <li><strong>Data control:</strong> prompts and documents never leave your network, which some contracts and regulations require.</li>
+    <li><strong>Cost at scale:</strong> at steady high volume, a GPU you keep busy can cost less per token than an API.</li>
+    <li><strong>Customisation:</strong> fine-tuning and LoRA adapters (lessons 6.2, 6.3) on your own data, with full control of versions.</li>
+    <li><strong>Stability:</strong> the model does not change or disappear unless you change it.</li>
+  </ul>
+  <p>The costs are real too: you run the hardware, the serving software, the scaling and the security updates, and the best open models usually trail the best hosted ones on the hardest tasks. Lesson 3.8 ran a small model locally; this stage is about running models seriously.</p>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> An <strong>open-weight model</strong> publishes its trained weights for download, under a licence that says what you may do with them. That is narrower than <strong>open source</strong> in the software sense, which would also include the training code and data. A <strong>model card</strong> documents a model: intended use, training data summary, evaluation results, known limits and licence.</p></div></div>
+</section>
+
+<section class="sec" id="licences">
+  <h2><span class="n">2</span>Licences and model cards</h2>
+  <ul>
+    <li><strong>Permissive licences</strong> such as Apache 2.0 or MIT allow commercial use, changes and redistribution with few conditions. Mistral 7B, for example, was released under Apache 2.0.</li>
+    <li><strong>Custom community licences</strong> allow broad use with extra rules. The Llama 3 licence, for example, adds an acceptable-use policy and requires a separate licence from Meta for services with more than 700 million monthly users.</li>
+    <li><strong>Research-only or non-commercial licences</strong> forbid production use.</li>
+    <li><strong>Rules can pass to derived models:</strong> a model fine-tuned from a base model usually stays under the base model's licence, and outputs used to train other models may be restricted.</li>
+  </ul>
+  <p>From the model card, read: the context length, the languages and tasks it was evaluated on, the chat template it expects (the exact text format its conversations were trained in), the recommended settings, and the known limits. Then run your own evaluation (lesson 6.1), because published benchmarks rarely match your task.</p>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">3</span>How much memory?</h2>
+  <p>Every open model ships a configuration file with its architecture numbers. From six of them you can compute the parameter count and the memory needed, with no download.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">memory.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 41 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""How big is a model, and how many users fit on one GPU? Worked out from the architecture numbers in each model's config."""</span>
+CONFIGS = {   <span class="tk-c"># layers, hidden size, attention heads, key-value heads, feed-forward size, vocabulary</span>
+    <span class="tk-s">"Mistral 7B"</span>: (<span class="tk-n">32</span>, <span class="tk-n">4096</span>, <span class="tk-n">32</span>, <span class="tk-n">8</span>, <span class="tk-n">14336</span>, <span class="tk-n">32000</span>),
+    <span class="tk-s">"Llama 3 8B"</span>: (<span class="tk-n">32</span>, <span class="tk-n">4096</span>, <span class="tk-n">32</span>, <span class="tk-n">8</span>, <span class="tk-n">14336</span>, <span class="tk-n">128256</span>),
+    <span class="tk-s">"Llama 3 70B"</span>: (<span class="tk-n">80</span>, <span class="tk-n">8192</span>, <span class="tk-n">64</span>, <span class="tk-n">8</span>, <span class="tk-n">28672</span>, <span class="tk-n">128256</span>),
+}
+BYTES = {<span class="tk-s">"fp16"</span>: <span class="tk-n">2</span>, <span class="tk-s">"int8"</span>: <span class="tk-n">1</span>, <span class="tk-s">"int4"</span>: <span class="tk-n">0.5</span>}
+
+
+<span class="tk-k">def</span> <span class="tk-f">params</span>(L, d, h, kv, ff, V):
+    head = d // h
+    attn = d * d + <span class="tk-n">2</span> * d * kv * head + d * d          <span class="tk-c"># query, key, value, output projections</span>
+    mlp = <span class="tk-n">3</span> * d * ff                                  <span class="tk-c"># gate, up and down projections</span>
+    <span class="tk-k">return</span> L * (attn + mlp + <span class="tk-n">2</span> * d) + <span class="tk-n">2</span> * V * d + d   <span class="tk-c"># + norms, input embeddings and output layer</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">kv_bytes_per_token</span>(L, d, h, kv, ff, V, dtype=<span class="tk-s">"fp16"</span>):
+    <span class="tk-s">"""Every layer stores one key and one value vector per KV head for every token in the context."""</span>
+    <span class="tk-k">return</span> <span class="tk-n">2</span> * L * kv * (d // h) * BYTES[dtype]
+
+
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-s">'model'</span>:<span class="tk-s">12s</span>}<span class="tk-s"> </span>{<span class="tk-s">'params'</span>:<span class="tk-s">&gt;8s</span>}<span class="tk-s">   fp16 GB  int8 GB  int4 GB   KV cache per token</span><span class="tk-s">"</span>)
+<span class="tk-k">for</span> name, cfg <span class="tk-k">in</span> CONFIGS.items():
+    n = params(*cfg)
+    gb = {k: n * b / <span class="tk-n">1e9</span> <span class="tk-k">for</span> k, b <span class="tk-k">in</span> BYTES.items()}
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{name:<span class="tk-s">12s</span>}<span class="tk-s"> </span>{n / <span class="tk-n">1e9</span>:<span class="tk-s">7.2f</span>}<span class="tk-s">B   </span>{gb[<span class="tk-s">'fp16'</span>]:<span class="tk-s">7.1f</span>}<span class="tk-s">  </span>{gb[<span class="tk-s">'int8'</span>]:<span class="tk-s">7.1f</span>}<span class="tk-s">  </span>{gb[<span class="tk-s">'int4'</span>]:<span class="tk-s">7.1f</span>}<span class="tk-s">   </span>{kv_bytes_per_token(*cfg) / <span class="tk-n">1024</span>:<span class="tk-s">.0f</span>}<span class="tk-s"> KB</span><span class="tk-s">"</span>)
+
+GPU = <span class="tk-n">80e9</span>                     <span class="tk-c"># one 80 GB accelerator</span>
+CONTEXT = <span class="tk-n">8192</span>                 <span class="tk-c"># tokens per conversation</span>
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\nusers with a full </span>{CONTEXT}<span class="tk-s">-token context on one 80 GB GPU (10% kept free):</span><span class="tk-s">"</span>)
+<span class="tk-k">for</span> name, cfg <span class="tk-k">in</span> CONFIGS.items():
+    <span class="tk-k">for</span> dtype <span class="tk-k">in</span> (<span class="tk-s">"fp16"</span>, <span class="tk-s">"int4"</span>):
+        weights = params(*cfg) * BYTES[dtype]
+        free = GPU * <span class="tk-n">0.9</span> - weights
+        per_user = kv_bytes_per_token(*cfg) * CONTEXT
+        users = <span class="tk-f">int</span>(free // per_user) <span class="tk-k">if</span> free &gt; <span class="tk-n">0</span> <span class="tk-k">else</span> <span class="tk-n">0</span>
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{name:<span class="tk-s">12s</span>}<span class="tk-s"> weights </span>{dtype}<span class="tk-s">: </span>{weights / <span class="tk-n">1e9</span>:<span class="tk-s">5.1f</span>}<span class="tk-s"> GB  -&gt;  </span>{users:<span class="tk-s">4d</span>}<span class="tk-s"> users</span><span class="tk-s">"</span> + (<span class="tk-s">"   (does not fit)"</span> <span class="tk-k">if</span> free &lt;= <span class="tk-n">0</span> <span class="tk-k">else</span> <span class="tk-s">""</span>))
+
+L, d, h, kv, ff, V = CONFIGS[<span class="tk-s">"Llama 3 8B"</span>]
+mha = <span class="tk-n">2</span> * L * h * (d // h) * <span class="tk-n">2</span>
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\nwithout grouped-query attention (32 KV heads instead of 8) the 8B cache would be </span>{mha / <span class="tk-n">1024</span>:<span class="tk-s">.0f</span>}<span class="tk-s"> KB per token, 4 times more</span><span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>model          params   fp16 GB  int8 GB  int4 GB   KV cache per token
+Mistral 7B      7.24B      14.5      7.2      3.6   128 KB
+Llama 3 8B      8.03B      16.1      8.0      4.0   128 KB
+Llama 3 70B    70.55B     141.1     70.6     35.3   320 KB
+
+users with a full 8192-token context on one 80 GB GPU (10% kept free):
+  Mistral 7B   weights fp16:  14.5 GB  -&gt;    53 users
+  Mistral 7B   weights int4:   3.6 GB  -&gt;    63 users
+  Llama 3 8B   weights fp16:  16.1 GB  -&gt;    52 users
+  Llama 3 8B   weights int4:   4.0 GB  -&gt;    63 users
+  Llama 3 70B  weights fp16: 141.1 GB  -&gt;     0 users   (does not fit)
+  Llama 3 70B  weights int4:  35.3 GB  -&gt;    13 users
+
+without grouped-query attention (32 KV heads instead of 8) the 8B cache would be 512 KB per token, 4 times more</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>CONFIGS</code></strong> holds the numbers published in each model's configuration: number of layers, hidden size, attention heads, key-value heads, feed-forward size and vocabulary size.</li>
+    <li><strong><code>params</code></strong> counts weights layer by layer: four attention projections (query and output are hidden × hidden; key and value are smaller because there are fewer KV heads), three feed-forward matrices (these models use a gated MLP with gate, up and down projections), two normalisation vectors, plus the input embeddings and the output layer (vocabulary × hidden each).</li>
+    <li><strong><code>BYTES</code></strong>: fp16 stores each weight in 2 bytes, int8 in 1, int4 in half a byte (lesson 6.3).</li>
+    <li><strong><code>kv_bytes_per_token</code></strong>: during generation, every layer keeps a key and a value vector for every past token so it is not recomputed (lesson 8.2). Per token that is 2 × layers × KV heads × head size numbers.</li>
+    <li><strong>The users loop</strong> takes 90% of an 80 GB GPU, subtracts the weights, and divides what is left by the cache needed for one 8,192-token conversation.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The computed counts match the published sizes:</strong> 7.24B, 8.03B and 70.55B parameters. Llama 3 8B is larger than Mistral 7B with the same layers, mainly because its 128,256-word vocabulary adds about 0.8 billion parameters of embeddings.</li>
+    <li><strong>Memory for weights is parameters × bytes:</strong> 16 GB for 8B in fp16, 141 GB for 70B, which does not fit on one 80 GB GPU at all. In int4 the 70B model needs 35 GB.</li>
+  </ul>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 124" role="img" aria-label="GPU memory split between model weights and the KV cache">
+      <rect x="20" y="40" width="560" height="44" rx="9" class="box"/>
+      <rect x="20" y="40" width="112.4" height="44" rx="9" class="box o"/>
+      <rect x="132.4" y="40" width="390.8" height="44" rx="0" class="box t"/>
+      <text x="76.211828736" y="67" class="w" style="text-anchor:middle;font-size:12px">weights 16 GB</text>
+      <text x="327.84466943999996" y="67" class="w" style="text-anchor:middle;font-size:12px">KV cache: 52 users x 8,192 tokens = 56 GB</text>
+      <text x="552" y="67" style="text-anchor:middle;font-size:11.5px">free</text>
+      <text x="20" y="28" class="v" style="font-size:12px">one 80 GB GPU running Llama 3 8B in fp16</text>
+      <text x="20" y="108" style="font-size:11.5px">The weights are paid once; the cache is paid per user and per token of context.</text>
+    </svg></div>
+    <figcaption>Where GPU memory goes when serving. With long contexts the KV cache, not the weights, decides how many users one GPU can serve.</figcaption>
+  </figure>
+  <ul>
+    <li><strong>The cache decides capacity.</strong> With the 8B model, 52 users with full 8,192-token contexts fill the GPU; quantising the weights to int4 frees 12 GB but adds only 11 users, because each user's cache needs 1 GB.</li>
+    <li><strong>Grouped-query attention matters:</strong> these models share each key-value head between 4 query heads (8 KV heads for 32 query heads). With one KV head per query head, the cache would be 4 times larger and a quarter as many users would fit.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Start the plan from the workload: typical prompt and answer lengths, peak concurrent users, latency target. Compute weights plus cache per user, leave headroom for activations and fragmentation, and choose the smallest model that passes your evaluation. Check the licence with your legal team before building on a model, and record the model version and licence in your system documentation.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Change the context length each user may fill and watch how many users fit.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 170" role="img" aria-label="Users per GPU against context length">
+      <text data-k="l0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,34px);text-anchor:start;font-size:12px">Llama 3 8B fp16</text>
+      <rect data-k="b0" rx="5" class="box o" style="opacity:1;x:150px;y:16px;width:41.6px;height:26px"/>
+      <text data-k="n0" x="0" y="0" style="opacity:1;transform:translate(199.6px,34px);text-anchor:start;font-size:12px">52 users</text>
+      <text data-k="l1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,78px);text-anchor:start;font-size:12px">Llama 3 8B int4</text>
+      <rect data-k="b1" rx="5" class="box t" style="opacity:1;x:150px;y:60px;width:50.4px;height:26px"/>
+      <text data-k="n1" x="0" y="0" style="opacity:1;transform:translate(208.4px,78px);text-anchor:start;font-size:12px">63 users</text>
+      <text data-k="l2" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,122px);text-anchor:start;font-size:12px">Llama 3 70B int4</text>
+      <rect data-k="b2" rx="5" class="box p" style="opacity:1;x:150px;y:104px;width:10.4px;height:26px"/>
+      <text data-k="n2" x="0" y="0" style="opacity:1;transform:translate(168.4px,122px);text-anchor:start;font-size:12px">13 users</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Computed with memory.py for one 80 GB GPU, 10% kept free.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["1k","4k","8k","32k","128k"],"interval":1300,"start":2,"notes":["Context of <b>1,024<\/b> tokens per user: 416, 506 and 109 users.","Context of <b>4,096<\/b> tokens per user: 104, 126 and 27 users.","Context of <b>8,192<\/b> tokens per user: 52, 63 and 13 users.","Context of <b>32,768<\/b> tokens per user: 13, 15 and 3 users.","Context of <b>131,072<\/b> tokens per user: 3, 3 and 0 users."],"frames":[{"l0":{"tx":0,"ty":34,"t":"Llama 3 8B fp16","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":332.8,"h":26,"o":1,"c":"box o"},"n0":{"tx":490.8,"ty":34,"t":"416 users","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"Llama 3 8B int4","o":1,"c":"v"},"b1":{"x":150,"y":60,"w":404.8,"h":26,"o":1,"c":"box t"},"n1":{"tx":562.8,"ty":78,"t":"506 users","o":1,"c":""},"l2":{"tx":0,"ty":122,"t":"Llama 3 70B int4","o":1,"c":"v"},"b2":{"x":150,"y":104,"w":87.2,"h":26,"o":1,"c":"box p"},"n2":{"tx":245.2,"ty":122,"t":"109 users","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"Llama 3 8B fp16","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":83.2,"h":26,"o":1,"c":"box o"},"n0":{"tx":241.2,"ty":34,"t":"104 users","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"Llama 3 8B int4","o":1,"c":"v"},"b1":{"x":150,"y":60,"w":100.8,"h":26,"o":1,"c":"box t"},"n1":{"tx":258.8,"ty":78,"t":"126 users","o":1,"c":""},"l2":{"tx":0,"ty":122,"t":"Llama 3 70B int4","o":1,"c":"v"},"b2":{"x":150,"y":104,"w":21.6,"h":26,"o":1,"c":"box p"},"n2":{"tx":179.6,"ty":122,"t":"27 users","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"Llama 3 8B fp16","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":41.6,"h":26,"o":1,"c":"box o"},"n0":{"tx":199.6,"ty":34,"t":"52 users","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"Llama 3 8B int4","o":1,"c":"v"},"b1":{"x":150,"y":60,"w":50.4,"h":26,"o":1,"c":"box t"},"n1":{"tx":208.4,"ty":78,"t":"63 users","o":1,"c":""},"l2":{"tx":0,"ty":122,"t":"Llama 3 70B int4","o":1,"c":"v"},"b2":{"x":150,"y":104,"w":10.4,"h":26,"o":1,"c":"box p"},"n2":{"tx":168.4,"ty":122,"t":"13 users","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"Llama 3 8B fp16","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":10.4,"h":26,"o":1,"c":"box o"},"n0":{"tx":168.4,"ty":34,"t":"13 users","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"Llama 3 8B int4","o":1,"c":"v"},"b1":{"x":150,"y":60,"w":12.0,"h":26,"o":1,"c":"box t"},"n1":{"tx":170.0,"ty":78,"t":"15 users","o":1,"c":""},"l2":{"tx":0,"ty":122,"t":"Llama 3 70B int4","o":1,"c":"v"},"b2":{"x":150,"y":104,"w":2.4,"h":26,"o":1,"c":"box p"},"n2":{"tx":160.4,"ty":122,"t":"3 users","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"Llama 3 8B fp16","o":1,"c":"v"},"b0":{"x":150,"y":16,"w":2.4,"h":26,"o":1,"c":"box o"},"n0":{"tx":160.4,"ty":34,"t":"3 users","o":1,"c":""},"l1":{"tx":0,"ty":78,"t":"Llama 3 8B int4","o":1,"c":"v"},"b1":{"x":150,"y":60,"w":2.4,"h":26,"o":1,"c":"box t"},"n1":{"tx":160.4,"ty":78,"t":"3 users","o":1,"c":""},"l2":{"tx":0,"ty":122,"t":"Llama 3 70B int4","o":1,"c":"v"},"b2":{"x":150,"y":104,"w":2,"h":26,"o":1,"c":"box p"},"n2":{"tx":158.0,"ty":122,"t":"0 users","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Users per GPU falls in proportion to context length: 16 times the context, a sixteenth of the users.</li>
+    <li>Quantising the weights helps most when the weights are large compared with the cache, as for the 70B model.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why does quantising the 8B model to int4 add only 11 users?</span><span class="chev"></span></summary>
+    <div class="ans"><p>It saves 12 GB of weights, but each user with an 8,192-token context needs about 1 GB of KV cache in fp16. The saved memory holds only 11 more caches. To serve many more users, shorten contexts or quantise the cache itself.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">What is the difference between open-weight and open source?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Open-weight means the trained weights can be downloaded under some licence. Open source in the software sense would also include the training code and data under an open licence, so others could rebuild the model; few large models meet that.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "Can we serve a 70B model for 50 concurrent users on one GPU?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Not with full contexts on one 80 GB GPU: fp16 weights alone are 141 GB, and even in int4 (35 GB) the remaining memory holds about 13 users with 8,192-token contexts. Options: several GPUs with tensor parallelism, shorter contexts, a quantised KV cache, or a smaller model if it passes the evaluation.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Open weights give control at the price of running the model yourself; the config file tells you what that costs.</p>
+  <ul>
+    <li>Read the licence and the model card; evaluate on your own task.</li>
+    <li>Weights memory = parameters × bytes per weight.</li>
+    <li>KV cache = 2 × layers × KV heads × head size × bytes, per token, per user; it limits capacity.</li>
+    <li>Here: 52 users of an 8B fp16 model at 8k context on one 80 GB GPU.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>local inference and the KV cache</strong>. What the cache saves, measured.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

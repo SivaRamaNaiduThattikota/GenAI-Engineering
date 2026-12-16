@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>8.2 · Local inference and the KV cache</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l8-2" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 8 · Open models and serving</span></div>
+  <h1>8.2 Local inference and the KV cache</h1>
+  <p>Generation adds one token at a time, and each new token attends to all earlier ones (lesson 2.5). Done naively, every step pushes the whole sequence through the model again. The KV cache removes that repeated work, and it is the single most important idea in running models fast. This lesson writes a small transformer in NumPy, generates with and without a cache, checks that the output is identical, and measures the difference.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 8</span><span class="chip">1 real run</span><span class="chip">NumPy</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="idea">
+  <h2><span class="n">1</span>What gets repeated</h2>
+  <p>In every layer, each token is turned into a query, a key and a value (lesson 2.3). When token 101 is generated, the keys and values of tokens 1 to 100 are exactly the same as they were in the previous step: earlier tokens never look at later ones, so nothing about them changes. Only the new token's query, key and value are new. Keeping the old keys and values in memory means each step processes one token instead of all of them.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 196" role="img" aria-label="Tokens with cached keys and values and one new token">
+      <defs><marker id="m82" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="20" y="20" width="80" height="34" rx="9" class="box t"/><text x="60.0" y="41.0" class="mid w">The</text>
+      <rect x="20" y="70" width="80" height="30" rx="9" class="box g"/><text x="60.0" y="89.0" class="mid w">K, V</text>
+      <rect x="112" y="20" width="80" height="34" rx="9" class="box t"/><text x="152.0" y="41.0" class="mid w">cat</text>
+      <rect x="112" y="70" width="80" height="30" rx="9" class="box g"/><text x="152.0" y="89.0" class="mid w">K, V</text>
+      <rect x="204" y="20" width="80" height="34" rx="9" class="box t"/><text x="244.0" y="41.0" class="mid w">sat</text>
+      <rect x="204" y="70" width="80" height="30" rx="9" class="box g"/><text x="244.0" y="89.0" class="mid w">K, V</text>
+      <rect x="296" y="20" width="80" height="34" rx="9" class="box t"/><text x="336.0" y="41.0" class="mid w">on</text>
+      <rect x="296" y="70" width="80" height="30" rx="9" class="box g"/><text x="336.0" y="89.0" class="mid w">K, V</text>
+      <rect x="388" y="20" width="80" height="34" rx="9" class="box o"/><text x="428.0" y="41.0" class="mid w">the</text>
+      <rect x="388" y="70" width="80" height="30" rx="9" class="box o"/><text x="428.0" y="89.0" class="mid w">K, V</text>
+      <text x="244" y="124" style="text-anchor:middle;font-size:11.5px">stored in the cache from earlier steps</text>
+      <text x="428" y="124" style="text-anchor:middle;font-size:11.5px">computed now</text>
+      <rect x="500" y="150" width="120" height="34" rx="9" class="box p"/><text x="560.0" y="171.0" class="mid w">next: "mat"</text>
+      <path d="M408 104 L500 160" class="arr " marker-end="url(#m82)"/>
+      <text x="20" y="168" style="font-size:11.5px">The new token's query attends to all cached keys and values.</text>
+    </svg></div>
+    <figcaption>One decoding step with a KV cache. Only the newest token goes through the layers; the keys and values of earlier tokens are read from memory instead of being recomputed.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> The <strong>KV cache</strong> stores the key and value vectors of every processed token in every layer, so a decoding step only computes them for the new token. Inference has two phases: <strong>prefill</strong> processes the whole prompt in one parallel pass and fills the cache; <strong>decode</strong> then generates one token per step, reading the cache.</p></div></div>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">2</span>Measuring it</h2>
+  <p>The model has untrained random weights: the generated text is meaningless, but the amount of computation is exactly that of a trained model of this size.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">kvcache.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 72 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> os
+<span class="tk-k">import</span> time
+
+os.environ[<span class="tk-s">"OPENBLAS_NUM_THREADS"</span>] = <span class="tk-s">"1"</span>           <span class="tk-c"># one CPU thread, for steadier timings</span>
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np  <span class="tk-c"># noqa: E402</span>
+
+rng = np.random.default_rng(<span class="tk-n">0</span>)
+V, D, H, L = <span class="tk-n">256</span>, <span class="tk-n">128</span>, <span class="tk-n">4</span>, <span class="tk-n">4</span>                       <span class="tk-c"># vocabulary, width, heads, layers; untrained weights</span>
+HD = D // H
+P = {<span class="tk-s">"emb"</span>: rng.normal(<span class="tk-n">0</span>, <span class="tk-n">0.02</span>, (V, D)), <span class="tk-s">"pos"</span>: rng.normal(<span class="tk-n">0</span>, <span class="tk-n">0.02</span>, (<span class="tk-n">1024</span>, D)),
+     <span class="tk-s">"layers"</span>: [{k: rng.normal(<span class="tk-n">0</span>, <span class="tk-n">0.02</span>, s) <span class="tk-k">for</span> k, s <span class="tk-k">in</span> [(<span class="tk-s">"qkv"</span>, (D, <span class="tk-n">3</span> * D)), (<span class="tk-s">"o"</span>, (D, D)), (<span class="tk-s">"up"</span>, (D, <span class="tk-n">4</span> * D)), (<span class="tk-s">"down"</span>, (<span class="tk-n">4</span> * D, D))]}
+                <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(L)]}
+
+
+<span class="tk-k">def</span> <span class="tk-f">norm</span>(x):
+    <span class="tk-k">return</span> (x - x.mean(-<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>)) / (x.std(-<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>) + <span class="tk-n">1e-5</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">attend</span>(q, k, v, causal):
+    <span class="tk-s">"""q: (heads, n_new, hd); k, v: (heads, n_all, hd)."""</span>
+    s = q @ k.transpose(<span class="tk-n">0</span>, <span class="tk-n">2</span>, <span class="tk-n">1</span>) / np.sqrt(HD)
+    <span class="tk-k">if</span> causal:
+        n_new, n_all = q.shape[<span class="tk-n">1</span>], k.shape[<span class="tk-n">1</span>]
+        s = s + np.triu(np.full((n_new, n_all), -<span class="tk-n">1e9</span>), <span class="tk-n">1</span> + n_all - n_new)
+    w = np.exp(s - s.max(-<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>))
+    <span class="tk-k">return</span> (w / w.sum(-<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>)) @ v
+
+
+<span class="tk-k">def</span> <span class="tk-f">forward</span>(tokens, start=<span class="tk-n">0</span>, cache=<span class="tk-k">None</span>):
+    <span class="tk-s">"""Run the new tokens through the model. With a cache, keys and values of earlier tokens are reused."""</span>
+    x = P[<span class="tk-s">"emb"</span>][tokens] + P[<span class="tk-s">"pos"</span>][start:start + <span class="tk-f">len</span>(tokens)]
+    <span class="tk-k">for</span> i, lp <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(P[<span class="tk-s">"layers"</span>]):
+        q, k, v = (norm(x) @ lp[<span class="tk-s">"qkv"</span>]).reshape(<span class="tk-f">len</span>(tokens), <span class="tk-n">3</span>, H, HD).transpose(<span class="tk-n">1</span>, <span class="tk-n">2</span>, <span class="tk-n">0</span>, <span class="tk-n">3</span>)
+        <span class="tk-k">if</span> cache <span class="tk-k">is</span> <span class="tk-k">not</span> <span class="tk-k">None</span>:
+            <span class="tk-k">if</span> i <span class="tk-k">in</span> cache:
+                k, v = np.concatenate([cache[i][<span class="tk-n">0</span>], k], <span class="tk-n">1</span>), np.concatenate([cache[i][<span class="tk-n">1</span>], v], <span class="tk-n">1</span>)
+            cache[i] = (k, v)
+        a = attend(q, k, v, <span class="tk-k">True</span>).transpose(<span class="tk-n">1</span>, <span class="tk-n">0</span>, <span class="tk-n">2</span>).reshape(<span class="tk-f">len</span>(tokens), D)
+        x = x + a @ lp[<span class="tk-s">"o"</span>]
+        x = x + np.maximum(norm(x) @ lp[<span class="tk-s">"up"</span>], <span class="tk-n">0</span>) @ lp[<span class="tk-s">"down"</span>]
+    <span class="tk-k">return</span> norm(x) @ P[<span class="tk-s">"emb"</span>].T                       <span class="tk-c"># logits for every new position</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">generate</span>(prompt, n, use_cache):
+    toks, times, cache = <span class="tk-f">list</span>(prompt), [], {} <span class="tk-k">if</span> use_cache <span class="tk-k">else</span> <span class="tk-k">None</span>
+    t0 = time.perf_counter()
+    logits = forward(np.array(toks), <span class="tk-n">0</span>, cache)        <span class="tk-c"># prefill: the whole prompt in one pass</span>
+    prefill = time.perf_counter() - t0
+    <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(n):
+        toks.append(<span class="tk-f">int</span>(logits[-<span class="tk-n">1</span>].argmax()))
+        t0 = time.perf_counter()
+        <span class="tk-k">if</span> use_cache:
+            logits = forward(np.array(toks[-<span class="tk-n">1</span>:]), <span class="tk-f">len</span>(toks) - <span class="tk-n">1</span>, cache)     <span class="tk-c"># only the newest token</span>
+        <span class="tk-k">else</span>:
+            logits = forward(np.array(toks), <span class="tk-n">0</span>)                             <span class="tk-c"># everything again</span>
+        times.append(time.perf_counter() - t0)
+    <span class="tk-k">return</span> toks, prefill, times
+
+
+prompt = <span class="tk-f">list</span>(<span class="tk-s">b"The KV cache stores the keys and values of every earlier token. "</span>)
+a, pre_a, ta = generate(prompt, <span class="tk-n">240</span>, use_cache=<span class="tk-k">False</span>)
+b, pre_b, tb = generate(prompt, <span class="tk-n">240</span>, use_cache=<span class="tk-k">True</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"same tokens with and without the cache:"</span>, a == b)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">prompt of </span>{<span class="tk-f">len</span>(prompt)}<span class="tk-s"> tokens, prefill </span>{pre_b * <span class="tk-n">1000</span>:<span class="tk-s">.1f</span>}<span class="tk-s"> ms</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"\naverage ms per new token   no cache   with cache"</span>)
+<span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">0</span>, <span class="tk-n">240</span>, <span class="tk-n">60</span>):
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  length </span>{<span class="tk-f">len</span>(prompt) + i:<span class="tk-s">3d</span>}<span class="tk-s"> to </span>{<span class="tk-f">len</span>(prompt) + i + <span class="tk-n">59</span>:<span class="tk-s">3d</span>}<span class="tk-s">     </span>{np.mean(ta[i:i + <span class="tk-n">60</span>]) * <span class="tk-n">1000</span>:<span class="tk-s">7.2f</span>}<span class="tk-s">     </span>{np.mean(tb[i:i + <span class="tk-n">60</span>]) * <span class="tk-n">1000</span>:<span class="tk-s">6.2f</span>}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\n240 tokens in total:  no cache </span>{<span class="tk-f">sum</span>(ta):<span class="tk-s">.2f</span>}<span class="tk-s"> s   with cache </span>{<span class="tk-f">sum</span>(tb):<span class="tk-s">.2f</span>}<span class="tk-s"> s   (</span>{<span class="tk-f">sum</span>(ta) / <span class="tk-f">sum</span>(tb):<span class="tk-s">.0f</span>}<span class="tk-s">x)</span><span class="tk-s">"</span>)
+cache = {}
+forward(np.array(b), <span class="tk-n">0</span>, cache)
+size = <span class="tk-f">sum</span>(k.nbytes + v.nbytes <span class="tk-k">for</span> k, v <span class="tk-k">in</span> cache.values())
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">cache for </span>{<span class="tk-f">len</span>(b)}<span class="tk-s"> tokens: </span>{size / <span class="tk-n">1024</span>:<span class="tk-s">.0f</span>}<span class="tk-s"> KB  = 2 x </span>{L}<span class="tk-s"> layers x </span>{H}<span class="tk-s"> heads x </span>{HD}<span class="tk-s"> x 8 bytes x </span>{<span class="tk-f">len</span>(b)}<span class="tk-s"> tokens</span><span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>same tokens with and without the cache: True
+prompt of 64 tokens, prefill 6.2 ms
+
+average ms per new token   no cache   with cache
+  length  64 to 123       23.18       0.93
+  length 124 to 183       75.74       1.10
+  length 184 to 243      108.06       0.91
+  length 244 to 303      113.24       1.13
+
+240 tokens in total:  no cache 19.21 s   with cache 0.24 s   (79x)
+cache for 304 tokens: 2432 KB  = 2 x 4 layers x 4 heads x 32 x 8 bytes x 304 tokens</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>P</code></strong> holds a 4-layer transformer: token and position embeddings, and per layer one matrix that makes queries, keys and values together (<code>qkv</code>), an output projection and a two-matrix MLP.</li>
+    <li><strong><code>attend</code></strong> is scaled dot-product attention. The causal mask uses <code>np.triu</code> with an offset, so it also works when only the last few queries are new: new token <code>i</code> may see every cached position and itself.</li>
+    <li><strong><code>forward(tokens, start, cache)</code></strong> runs only the given tokens. With a cache, each layer joins the stored keys and values with the new ones (<code>np.concatenate</code> along the token axis) and stores the result for the next step. <code>start</code> picks the right position embeddings.</li>
+    <li><strong><code>generate</code></strong> does the prefill, then picks the most likely token (greedy decoding, lesson 2.8) and runs either just that token with the cache, or the whole sequence again without it. Each step is timed with <code>time.perf_counter</code>.</li>
+    <li><strong><code>OPENBLAS_NUM_THREADS=1</code></strong> keeps NumPy on one CPU thread, so timings are less noisy.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The tokens are identical</strong> with and without the cache: it is an exact optimisation, not an approximation.</li>
+    <li><strong>Without the cache, the time per token keeps growing</strong> with the length of the sequence, because every step repeats all the earlier work. With the cache it stays around a millisecond.</li>
+    <li><strong>In total, the cached run is tens of times faster</strong> for only 240 tokens, and the gap widens with length. (Exact milliseconds vary between runs and machines.)</li>
+    <li><strong>The cache costs memory:</strong> 2,432 KB for 304 tokens in this tiny model, from the same formula as lesson 8.1. For real models it is the main memory cost of serving.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Decoding is limited by memory, not arithmetic</div>
+    <p>A decode step does little arithmetic per token but must read every weight and the whole cache from memory. On GPUs, decode speed is therefore set mostly by memory bandwidth: a rough upper bound is bandwidth divided by model size, for example about 3,000 GB/s ÷ 16 GB ≈ 190 tokens per second for an 8B fp16 model. That is why quantisation (lesson 8.3) speeds up decoding, and why serving many users at once (lesson 8.4) is nearly free per extra user.</p></div></div>
+</section>
+
+<section class="sec" id="tools">
+  <h2><span class="n">3</span>Running models locally</h2>
+  <ul>
+    <li><strong>llama.cpp</strong> and tools built on it (such as Ollama and LM Studio) run quantised models on laptops and CPUs, with the GGUF file format.</li>
+    <li><strong>Hugging Face Transformers</strong> runs almost any open model in Python, convenient for experiments and fine-tuning, slower for serving.</li>
+    <li><strong>vLLM, SGLang and TensorRT-LLM</strong> are serving engines for GPUs, built around cache management and batching (lessons 8.4, 8.5).</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Measure the two phases separately: time to first token is mostly prefill (it grows with prompt length), and tokens per second is decode speed. Long system prompts make every request's prefill slower; serving engines reuse the cache of a shared prompt prefix across requests ("prefix caching"), the self-hosted version of the prompt caching in lesson 6.6.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Step through generation and compare the work done per token.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 200" role="img" aria-label="Work per step with and without a cache">
+      <text x="0" y="52" class="v" style="font-size:12px">no cache</text>
+      <text x="0" y="132" class="v" style="font-size:12px">with cache</text>
+      <text x="0" y="186" style="font-size:11px">orange: computed this step; green: read from the cache; thin bars: total work so far</text>
+      <rect data-k="u0" rx="5" class="box o" style="opacity:1;x:120px;y:30px;width:50px;height:34px"/>
+      <rect data-k="c0" rx="5" class="box g" style="opacity:1;x:120px;y:110px;width:50px;height:34px"/>
+      <rect data-k="u1" rx="5" class="box o" style="opacity:1;x:180px;y:30px;width:50px;height:34px"/>
+      <rect data-k="c1" rx="5" class="box g" style="opacity:1;x:180px;y:110px;width:50px;height:34px"/>
+      <rect data-k="u2" rx="5" class="box o" style="opacity:1;x:240px;y:30px;width:50px;height:34px"/>
+      <rect data-k="c2" rx="5" class="box g" style="opacity:1;x:240px;y:110px;width:50px;height:34px"/>
+      <rect data-k="u3" rx="5" class="box o" style="opacity:1;x:300px;y:30px;width:50px;height:34px"/>
+      <rect data-k="c3" rx="5" class="box o" style="opacity:1;x:300px;y:110px;width:50px;height:34px"/>
+      <rect data-k="u4" rx="5" class="box" style="opacity:0.25;x:360px;y:30px;width:50px;height:34px"/>
+      <rect data-k="c4" rx="5" class="box" style="opacity:0.25;x:360px;y:110px;width:50px;height:34px"/>
+      <rect data-k="u5" rx="5" class="box" style="opacity:0.25;x:420px;y:30px;width:50px;height:34px"/>
+      <rect data-k="c5" rx="5" class="box" style="opacity:0.25;x:420px;y:110px;width:50px;height:34px"/>
+      <rect data-k="u6" rx="5" class="box" style="opacity:0.25;x:480px;y:30px;width:50px;height:34px"/>
+      <rect data-k="c6" rx="5" class="box" style="opacity:0.25;x:480px;y:110px;width:50px;height:34px"/>
+      <rect data-k="u7" rx="5" class="box" style="opacity:0.25;x:540px;y:30px;width:50px;height:34px"/>
+      <rect data-k="c7" rx="5" class="box" style="opacity:0.25;x:540px;y:110px;width:50px;height:34px"/>
+      <rect data-k="tu" rx="5" class="box o" style="opacity:0.6;x:120px;y:72px;width:133.0px;height:10px"/>
+      <rect data-k="tc" rx="5" class="box o" style="opacity:0.6;x:120px;y:152px;width:53.2px;height:10px"/>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Each box is one token position. The thin bars grow with the total number of token computations.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["1","2","3","4","5","6","7","8"],"interval":1300,"start":3,"notes":["Step <b>1<\/b>: without a cache 1 tokens go through the model (1 in total so far); with a cache 1 token (1 so far).","Step <b>2<\/b>: without a cache 2 tokens go through the model (3 in total so far); with a cache 1 token (2 so far).","Step <b>3<\/b>: without a cache 3 tokens go through the model (6 in total so far); with a cache 1 token (3 so far).","Step <b>4<\/b>: without a cache 4 tokens go through the model (10 in total so far); with a cache 1 token (4 so far).","Step <b>5<\/b>: without a cache 5 tokens go through the model (15 in total so far); with a cache 1 token (5 so far).","Step <b>6<\/b>: without a cache 6 tokens go through the model (21 in total so far); with a cache 1 token (6 so far).","Step <b>7<\/b>: without a cache 7 tokens go through the model (28 in total so far); with a cache 1 token (7 so far).","Step <b>8<\/b>: without a cache 8 tokens go through the model (36 in total so far); with a cache 1 token (8 so far)."],"frames":[{"u0":{"x":120,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c0":{"x":120,"y":110,"w":50,"h":34,"o":1,"c":"box o"},"u1":{"x":180,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c1":{"x":180,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u2":{"x":240,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c2":{"x":240,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u3":{"x":300,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c3":{"x":300,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u4":{"x":360,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c4":{"x":360,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u5":{"x":420,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c5":{"x":420,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u6":{"x":480,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c6":{"x":480,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u7":{"x":540,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c7":{"x":540,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"tu":{"x":120,"y":72,"w":13.3,"h":10,"o":0.6,"c":"box o"},"tc":{"x":120,"y":152,"w":13.3,"h":10,"o":0.6,"c":"box o"}},{"u0":{"x":120,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c0":{"x":120,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u1":{"x":180,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c1":{"x":180,"y":110,"w":50,"h":34,"o":1,"c":"box o"},"u2":{"x":240,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c2":{"x":240,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u3":{"x":300,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c3":{"x":300,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u4":{"x":360,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c4":{"x":360,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u5":{"x":420,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c5":{"x":420,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u6":{"x":480,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c6":{"x":480,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u7":{"x":540,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c7":{"x":540,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"tu":{"x":120,"y":72,"w":39.9,"h":10,"o":0.6,"c":"box o"},"tc":{"x":120,"y":152,"w":26.6,"h":10,"o":0.6,"c":"box o"}},{"u0":{"x":120,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c0":{"x":120,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u1":{"x":180,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c1":{"x":180,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u2":{"x":240,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c2":{"x":240,"y":110,"w":50,"h":34,"o":1,"c":"box o"},"u3":{"x":300,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c3":{"x":300,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u4":{"x":360,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c4":{"x":360,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u5":{"x":420,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c5":{"x":420,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u6":{"x":480,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c6":{"x":480,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u7":{"x":540,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c7":{"x":540,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"tu":{"x":120,"y":72,"w":79.8,"h":10,"o":0.6,"c":"box o"},"tc":{"x":120,"y":152,"w":39.9,"h":10,"o":0.6,"c":"box o"}},{"u0":{"x":120,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c0":{"x":120,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u1":{"x":180,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c1":{"x":180,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u2":{"x":240,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c2":{"x":240,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u3":{"x":300,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c3":{"x":300,"y":110,"w":50,"h":34,"o":1,"c":"box o"},"u4":{"x":360,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c4":{"x":360,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u5":{"x":420,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c5":{"x":420,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u6":{"x":480,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c6":{"x":480,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u7":{"x":540,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c7":{"x":540,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"tu":{"x":120,"y":72,"w":133.0,"h":10,"o":0.6,"c":"box o"},"tc":{"x":120,"y":152,"w":53.2,"h":10,"o":0.6,"c":"box o"}},{"u0":{"x":120,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c0":{"x":120,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u1":{"x":180,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c1":{"x":180,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u2":{"x":240,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c2":{"x":240,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u3":{"x":300,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c3":{"x":300,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u4":{"x":360,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c4":{"x":360,"y":110,"w":50,"h":34,"o":1,"c":"box o"},"u5":{"x":420,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c5":{"x":420,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u6":{"x":480,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c6":{"x":480,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u7":{"x":540,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c7":{"x":540,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"tu":{"x":120,"y":72,"w":199.5,"h":10,"o":0.6,"c":"box o"},"tc":{"x":120,"y":152,"w":66.5,"h":10,"o":0.6,"c":"box o"}},{"u0":{"x":120,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c0":{"x":120,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u1":{"x":180,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c1":{"x":180,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u2":{"x":240,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c2":{"x":240,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u3":{"x":300,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c3":{"x":300,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u4":{"x":360,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c4":{"x":360,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u5":{"x":420,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c5":{"x":420,"y":110,"w":50,"h":34,"o":1,"c":"box o"},"u6":{"x":480,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c6":{"x":480,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"u7":{"x":540,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c7":{"x":540,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"tu":{"x":120,"y":72,"w":279.3,"h":10,"o":0.6,"c":"box o"},"tc":{"x":120,"y":152,"w":79.8,"h":10,"o":0.6,"c":"box o"}},{"u0":{"x":120,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c0":{"x":120,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u1":{"x":180,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c1":{"x":180,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u2":{"x":240,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c2":{"x":240,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u3":{"x":300,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c3":{"x":300,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u4":{"x":360,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c4":{"x":360,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u5":{"x":420,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c5":{"x":420,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u6":{"x":480,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c6":{"x":480,"y":110,"w":50,"h":34,"o":1,"c":"box o"},"u7":{"x":540,"y":30,"w":50,"h":34,"o":0.25,"c":"box"},"c7":{"x":540,"y":110,"w":50,"h":34,"o":0.25,"c":"box"},"tu":{"x":120,"y":72,"w":372.4,"h":10,"o":0.6,"c":"box o"},"tc":{"x":120,"y":152,"w":93.1,"h":10,"o":0.6,"c":"box o"}},{"u0":{"x":120,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c0":{"x":120,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u1":{"x":180,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c1":{"x":180,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u2":{"x":240,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c2":{"x":240,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u3":{"x":300,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c3":{"x":300,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u4":{"x":360,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c4":{"x":360,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u5":{"x":420,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c5":{"x":420,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u6":{"x":480,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c6":{"x":480,"y":110,"w":50,"h":34,"o":1,"c":"box g"},"u7":{"x":540,"y":30,"w":50,"h":34,"o":1,"c":"box o"},"c7":{"x":540,"y":110,"w":50,"h":34,"o":1,"c":"box o"},"tu":{"x":120,"y":72,"w":478.8,"h":10,"o":0.6,"c":"box o"},"tc":{"x":120,"y":152,"w":106.4,"h":10,"o":0.6,"c":"box o"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Without a cache the total work grows with the square of the length; with it, linearly.</li>
+    <li>The cache trades compute for memory: every green box is stored keys and values (lesson 8.1).</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why can earlier keys and values be reused safely?</span><span class="chev"></span></summary>
+    <div class="ans"><p>With causal attention, a token's vectors depend only on itself and earlier tokens. Adding a new token at the end cannot change them, so recomputing them would give the same numbers.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">What does the cache cost?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Memory: 2 × layers × KV heads × head size values per token, for every token of every active conversation. Long contexts and many users can need more memory for the cache than for the weights.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "Why is the first token slow and the rest fast?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>The first token needs the prefill: the whole prompt goes through every layer to build the KV cache. After that, each new token is one small step that reuses the cache. Long prompts raise time to first token; prefix caching, shorter prompts and faster hardware reduce it.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>The KV cache turns quadratic work into linear work at the price of memory.</p>
+  <ul>
+    <li>Prefill fills the cache in one pass; decode adds one token per step.</li>
+    <li>Same output with and without the cache, far less computation with it.</li>
+    <li>Decode speed is bounded by memory bandwidth ÷ bytes read per step.</li>
+    <li>Measure time to first token and tokens per second separately.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>quantisation</strong>. Smaller weights, measured error.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

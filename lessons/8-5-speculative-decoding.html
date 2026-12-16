@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>8.5 · Speculative decoding</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l8-5" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 8 · Open models and serving</span></div>
+  <h1>8.5 Speculative decoding</h1>
+  <p>A large model spends each decode step mostly reading its weights (lesson 8.2), and it makes one token per step. But checking several tokens in one step costs about the same as making one, because the positions can be processed in parallel, like a prefill. Speculative decoding uses that: a cheap model guesses a few tokens ahead, and the large model checks them all in one call. This lesson implements it with the trained character model and a counting-based draft, and verifies that the output is exactly what the large model would write alone.</p>
+  <div class="chips"><span class="chip">~40 min</span><span class="chip">Stage 8</span><span class="chip">1 real run</span><span class="chip">NumPy</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="idea">
+  <h2><span class="n">1</span>Guess, then check</h2>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 146" role="img" aria-label="Draft, verify, accept loop">
+      <defs><marker id="m85" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="30" width="120" height="48" rx="9" class="box t"/><text x="60.0" y="50.5" class="mid w">draft model</text><text x="60.0" y="65.5" class="mid w">writes k tokens</text>
+      <rect x="170" y="30" width="160" height="48" rx="9" class="box o"/><text x="250.0" y="50.5" class="mid w">target model</text><text x="250.0" y="65.5" class="mid w">checks all k at once</text>
+      <rect x="380" y="30" width="120" height="48" rx="9" class="box g"/><text x="440.0" y="50.5" class="mid w">keep the</text><text x="440.0" y="65.5" class="mid w">agreed prefix</text>
+      <rect x="540" y="30" width="90" height="48" rx="9" class="box p"/><text x="585.0" y="50.5" class="mid w">+1 token</text><text x="585.0" y="65.5" class="mid w">from target</text>
+      <path d="M122 54 L168 54" class="arr " marker-end="url(#m85)"/>
+      <path d="M332 54 L378 54" class="arr " marker-end="url(#m85)"/>
+      <path d="M502 54 L538 54" class="arr " marker-end="url(#m85)"/>
+      <path d="M585 80 L585 112 L60 112 L60 82" class="arr " marker-end="url(#m85)"/>
+      <text x="320" y="130" style="text-anchor:middle;font-size:11.5px">repeat from the new end</text>
+    </svg></div>
+    <figcaption>Speculative decoding. A cheap draft guesses several tokens; one call of the big model checks them all in parallel; the agreed part is kept and the big model adds one token of its own, so every call produces at least one token.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Speculative decoding</strong> pairs a large <strong>target</strong> model with a small, fast <strong>draft</strong>. The draft proposes <code>k</code> tokens; the target scores all <code>k + 1</code> positions in one forward pass; the longest prefix the target agrees with is kept, plus one token from the target. With greedy decoding, "agrees" means the target's top choice is the same; with sampling, an acceptance rule based on both models' probabilities keeps the output distribution exactly that of the target.</p></div></div>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">2</span>Implementing it</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">speculative.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 61 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> pickle
+<span class="tk-k">from</span> collections <span class="tk-k">import</span> Counter, defaultdict
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">import</span> charlm <span class="tk-k">as</span> lm
+
+target = pickle.load(<span class="tk-f">open</span>(<span class="tk-s">"base_model.pkl"</span>, <span class="tk-s">"rb"</span>))     <span class="tk-c"># the trained character model (lesson 6.2), as the big model</span>
+text = <span class="tk-f">open</span>(<span class="tk-s">r"C:\Users\THATTSR\AppData\Local\Temp\g26\corpus.txt"</span>, encoding=<span class="tk-s">"utf8"</span>).read()
+chars, stoi = lm.make_vocab(text)
+train = text[:<span class="tk-f">int</span>(<span class="tk-n">0.9</span> * <span class="tk-f">len</span>(text))]
+
+<span class="tk-c"># the draft model: next-character counts after the previous 3 characters, a tiny and very fast model</span>
+counts = defaultdict(Counter)
+<span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">3</span>, <span class="tk-f">len</span>(train)):
+    counts[train[i - <span class="tk-n">3</span>:i]][train[i]] += <span class="tk-n">1</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">draft_next</span>(ctx):
+    c = counts.get(ctx[-<span class="tk-n">3</span>:])
+    <span class="tk-k">return</span> c.most_common(<span class="tk-n">1</span>)[<span class="tk-n">0</span>][<span class="tk-n">0</span>] <span class="tk-k">if</span> c <span class="tk-k">else</span> <span class="tk-s">" "</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">target_next_many</span>(contexts):
+    <span class="tk-s">"""One call of the big model for several positions at once: the cost of about one decode step."""</span>
+    X = np.stack([lm.encode(c[-lm.CTX:], stoi) <span class="tk-k">for</span> c <span class="tk-k">in</span> contexts])
+    <span class="tk-k">return</span> [chars[i] <span class="tk-k">for</span> i <span class="tk-k">in</span> lm.forward(target, X)[<span class="tk-n">2</span>].argmax(<span class="tk-n">1</span>)]
+
+
+<span class="tk-k">def</span> <span class="tk-f">plain</span>(prompt, n):
+    s, calls = prompt, <span class="tk-n">0</span>
+    <span class="tk-k">while</span> <span class="tk-f">len</span>(s) &lt; <span class="tk-f">len</span>(prompt) + n:
+        s += target_next_many([s])[<span class="tk-n">0</span>]
+        calls += <span class="tk-n">1</span>
+    <span class="tk-k">return</span> s, calls
+
+
+<span class="tk-k">def</span> <span class="tk-f">speculative</span>(prompt, n, k):
+    s, calls, proposed, accepted = prompt, <span class="tk-n">0</span>, <span class="tk-n">0</span>, <span class="tk-n">0</span>
+    <span class="tk-k">while</span> <span class="tk-f">len</span>(s) &lt; <span class="tk-f">len</span>(prompt) + n:
+        guess = s
+        <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(k):                                  <span class="tk-c"># the draft writes k characters</span>
+            guess += draft_next(guess)
+        checks = target_next_many([guess[:<span class="tk-f">len</span>(s) + j] <span class="tk-k">for</span> j <span class="tk-k">in</span> <span class="tk-f">range</span>(k + <span class="tk-n">1</span>)])   <span class="tk-c"># the target checks all of them at once</span>
+        calls += <span class="tk-n">1</span>
+        good = <span class="tk-n">0</span>
+        <span class="tk-k">while</span> good &lt; k <span class="tk-k">and</span> guess[<span class="tk-f">len</span>(s) + good] == checks[good]:
+            good += <span class="tk-n">1</span>
+        s = guess[:<span class="tk-f">len</span>(s) + good] + checks[good]            <span class="tk-c"># keep the agreed part, plus the target's own next character</span>
+        proposed, accepted = proposed + k, accepted + good
+    <span class="tk-k">return</span> s[:<span class="tk-f">len</span>(prompt) + n], calls, accepted / proposed
+
+
+prompt = <span class="tk-s">"the model reads the prompt and "</span>
+ref, ref_calls = plain(prompt, <span class="tk-n">300</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"target alone:"</span>, repr(ref[<span class="tk-f">len</span>(prompt):<span class="tk-f">len</span>(prompt) + <span class="tk-n">70</span>]), <span class="tk-s">"..."</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{ref_calls}<span class="tk-s"> target calls for 300 characters\n</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"draft length k   same text   target calls   draft accepted   characters per call"</span>)
+<span class="tk-k">for</span> k <span class="tk-k">in</span> (<span class="tk-n">1</span>, <span class="tk-n">2</span>, <span class="tk-n">4</span>, <span class="tk-n">6</span>, <span class="tk-n">8</span>):
+    out, calls, acc = speculative(prompt, <span class="tk-n">300</span>, k)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">      </span>{k}<span class="tk-s">           </span>{<span class="tk-f">str</span>(out == ref):<span class="tk-s">5s</span>}<span class="tk-s">       </span>{calls:<span class="tk-s">4d</span>}<span class="tk-s">          </span>{acc:<span class="tk-s">5.1%</span>}<span class="tk-s">            </span>{<span class="tk-n">300</span> / calls:<span class="tk-s">.2f</span>}<span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>target alone: 'the tokenizer can be start word more token is a list and context with ' ...
+  300 target calls for 300 characters
+
+draft length k   same text   target calls   draft accepted   characters per call
+      1           True         179          67.6%            1.68
+      2           True         131          64.9%            2.29
+      4           True          88          60.5%            3.41
+      6           True          82          44.5%            3.66
+      8           True          82          33.4%            3.66</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>The target</strong> is the character model trained in lesson 6.2. <strong>The draft</strong> is far simpler: <code>counts</code> records which character followed each 3-character context in the training text, and <code>draft_next</code> returns the most frequent one. It costs a dictionary lookup.</li>
+    <li><strong><code>target_next_many(contexts)</code></strong> runs the target once on a stack of contexts and returns its top character for each. This is the parallel check: in a transformer it would be one forward pass over the drafted tokens with the KV cache.</li>
+    <li><strong><code>plain</code></strong> is normal greedy decoding: one target call per character.</li>
+    <li><strong><code>speculative</code></strong> drafts <code>k</code> characters, asks the target for its choice at each of the <code>k + 1</code> positions in one call, counts how many drafted characters match (<code>good</code>), keeps those and appends the target's own character at the first mismatch (or after all <code>k</code> if every one matched).</li>
+    <li><strong>The table</strong> compares the result with plain decoding and counts target calls and the share of drafted characters accepted.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The text is identical in every case</strong> (<code>True</code>): speculative decoding with greedy acceptance never changes the output, only how many big-model calls it takes.</li>
+    <li><strong>With k = 4, 300 characters take 88 target calls instead of 300</strong>, 3.4 characters per call; the draft is right 60% of the time.</li>
+    <li><strong>Longer drafts stop paying:</strong> k = 6 and k = 8 still need 82 calls, because the acceptance rate falls (44%, 33%): the further ahead the draft guesses, the more likely an early mistake throws the rest away.</li>
+    <li><strong>In wall-clock terms</strong> the gain is smaller than the call ratio: each verification call is a little more expensive than a single step, and the draft costs something too. Real systems typically report 2 to 3 times faster decoding.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">It helps one user, not a full server</div>
+    <p>Speculative decoding makes use of idle compute in memory-bound steps. A server already running large batches (lesson 8.4) has less idle compute, so the gain shrinks. It shines for low-latency, low-concurrency cases: a single user waiting on a long answer, or code completion in an editor.</p></div></div>
+</section>
+
+<section class="sec" id="variants">
+  <h2><span class="n">3</span>Kinds of drafts</h2>
+  <ul>
+    <li><strong>A small model of the same family</strong> (sharing the tokenizer), for example a 1B draft for a 70B target.</li>
+    <li><strong>Prompt lookup / n-gram drafts</strong> like the one here: copy likely continuations from the prompt or past text, very effective for editing and summarising, where the answer repeats the input.</li>
+    <li><strong>Extra prediction heads</strong> trained on the target itself to guess several tokens ahead (Medusa- and EAGLE-style methods).</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Serving engines support speculative decoding as a configuration option. Measure on your traffic: acceptance rate, tokens per second per user, and throughput at your real concurrency, since the gain varies a lot by task. Hosted APIs may use it internally; you see it only as faster tokens.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Play the rounds and watch which drafted characters survive.</p>
+  <figure class="fig viz" data-mode="steps">
+    <div class="sv"><svg viewBox="0 0 640 170" role="img" aria-label="Speculative rounds, k = 4">
+      <text x="10" y="20" style="font-size:11px">text so far</text>
+      <text x="430" y="20" style="font-size:11px">draft (green kept, red thrown away)</text>
+      <text x="10" y="150" style="font-size:11px">purple: the character the target model adds itself</text>
+      <rect data-k="c0" rx="5" class="box" style="opacity:1;x:10px;y:30px;width:26px;height:34px"/>
+      <text data-k="ct0" x="0" y="0" style="opacity:1;transform:translate(23px,52px);text-anchor:middle;font-size:13px">h</text>
+      <rect data-k="c1" rx="5" class="box" style="opacity:1;x:40px;y:30px;width:26px;height:34px"/>
+      <text data-k="ct1" x="0" y="0" style="opacity:1;transform:translate(53px,52px);text-anchor:middle;font-size:13px">e</text>
+      <rect data-k="c2" rx="5" class="box" style="opacity:1;x:70px;y:30px;width:26px;height:34px"/>
+      <text data-k="ct2" x="0" y="0" style="opacity:1;transform:translate(83px,52px);text-anchor:middle;font-size:13px">·</text>
+      <rect data-k="c3" rx="5" class="box" style="opacity:1;x:100px;y:30px;width:26px;height:34px"/>
+      <text data-k="ct3" x="0" y="0" style="opacity:1;transform:translate(113px,52px);text-anchor:middle;font-size:13px">p</text>
+      <rect data-k="c4" rx="5" class="box" style="opacity:1;x:130px;y:30px;width:26px;height:34px"/>
+      <text data-k="ct4" x="0" y="0" style="opacity:1;transform:translate(143px,52px);text-anchor:middle;font-size:13px">r</text>
+      <rect data-k="c5" rx="5" class="box" style="opacity:1;x:160px;y:30px;width:26px;height:34px"/>
+      <text data-k="ct5" x="0" y="0" style="opacity:1;transform:translate(173px,52px);text-anchor:middle;font-size:13px">o</text>
+      <rect data-k="c6" rx="5" class="box" style="opacity:1;x:190px;y:30px;width:26px;height:34px"/>
+      <text data-k="ct6" x="0" y="0" style="opacity:1;transform:translate(203px,52px);text-anchor:middle;font-size:13px">m</text>
+      <rect data-k="c7" rx="5" class="box" style="opacity:1;x:220px;y:30px;width:26px;height:34px"/>
+      <text data-k="ct7" x="0" y="0" style="opacity:1;transform:translate(233px,52px);text-anchor:middle;font-size:13px">p</text>
+      <rect data-k="c8" rx="5" class="box" style="opacity:1;x:250px;y:30px;width:26px;height:34px"/>
+      <text data-k="ct8" x="0" y="0" style="opacity:1;transform:translate(263px,52px);text-anchor:middle;font-size:13px">t</text>
+      <rect data-k="c9" rx="5" class="box" style="opacity:1;x:280px;y:30px;width:26px;height:34px"/>
+      <text data-k="ct9" x="0" y="0" style="opacity:1;transform:translate(293px,52px);text-anchor:middle;font-size:13px">·</text>
+      <rect data-k="c10" rx="5" class="box" style="opacity:1;x:310px;y:30px;width:26px;height:34px"/>
+      <text data-k="ct10" x="0" y="0" style="opacity:1;transform:translate(323px,52px);text-anchor:middle;font-size:13px">a</text>
+      <rect data-k="c11" rx="5" class="box" style="opacity:1;x:340px;y:30px;width:26px;height:34px"/>
+      <text data-k="ct11" x="0" y="0" style="opacity:1;transform:translate(353px,52px);text-anchor:middle;font-size:13px">n</text>
+      <rect data-k="c12" rx="5" class="box" style="opacity:1;x:370px;y:30px;width:26px;height:34px"/>
+      <text data-k="ct12" x="0" y="0" style="opacity:1;transform:translate(383px,52px);text-anchor:middle;font-size:13px">d</text>
+      <rect data-k="c13" rx="5" class="box" style="opacity:1;x:400px;y:30px;width:26px;height:34px"/>
+      <text data-k="ct13" x="0" y="0" style="opacity:1;transform:translate(413px,52px);text-anchor:middle;font-size:13px">·</text>
+      <rect data-k="d0" rx="5" class="box g" style="opacity:1;x:430px;y:30px;width:26px;height:34px"/>
+      <text data-k="dt0" x="0" y="0" class="w" style="opacity:1;transform:translate(443px,52px);text-anchor:middle;font-size:13px">t</text>
+      <rect data-k="d1" rx="5" class="box g" style="opacity:1;x:460px;y:30px;width:26px;height:34px"/>
+      <text data-k="dt1" x="0" y="0" class="w" style="opacity:1;transform:translate(473px,52px);text-anchor:middle;font-size:13px">h</text>
+      <rect data-k="d2" rx="5" class="box g" style="opacity:1;x:490px;y:30px;width:26px;height:34px"/>
+      <text data-k="dt2" x="0" y="0" class="w" style="opacity:1;transform:translate(503px,52px);text-anchor:middle;font-size:13px">e</text>
+      <rect data-k="d3" rx="5" class="box g" style="opacity:1;x:520px;y:30px;width:26px;height:34px"/>
+      <text data-k="dt3" x="0" y="0" class="w" style="opacity:1;transform:translate(533px,52px);text-anchor:middle;font-size:13px">·</text>
+      <rect data-k="t" rx="5" class="box p" style="opacity:1;x:550px;y:90px;width:26px;height:34px"/>
+      <text data-k="tt" x="0" y="0" class="w" style="opacity:1;transform:translate(563px,112px);text-anchor:middle;font-size:13px">t</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real rounds of speculative.py with a draft of 4 characters (spaces shown as dots).</figcaption>
+    <script type="application/json">{"mode":"steps","name":"","labels":null,"interval":1600,"start":0,"notes":["Round 1: the draft guessed \"<b>the <\/b>\", the target agreed with 4 of 4, and added \"<b>t<\/b>\".","Round 2: the draft guessed \"<b>he s<\/b>\", the target agreed with 0 of 4, and added \"<b>o<\/b>\".","Round 3: the draft guessed \"<b>ken <\/b>\", the target agreed with 3 of 4, and added \"<b>i<\/b>\".","Round 4: the draft guessed \"<b>zer <\/b>\", the target agreed with 4 of 4, and added \"<b>c<\/b>\".","Round 5: the draft guessed \"<b>onte<\/b>\", the target agreed with 0 of 4, and added \"<b>a<\/b>\".","Round 6: the draft guessed \"<b>n an<\/b>\", the target agreed with 2 of 4, and added \"<b>b<\/b>\".","Round 7: the draft guessed \"<b>ecau<\/b>\", the target agreed with 1 of 4, and added \"<b> <\/b>\".","Round 8: the draft guessed \"<b>and <\/b>\", the target agreed with 0 of 4, and added \"<b>s<\/b>\"."],"frames":[{"c0":{"x":10,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct0":{"tx":23,"ty":52,"t":"h","o":1,"c":""},"c1":{"x":40,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct1":{"tx":53,"ty":52,"t":"e","o":1,"c":""},"c2":{"x":70,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct2":{"tx":83,"ty":52,"t":"·","o":1,"c":""},"c3":{"x":100,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct3":{"tx":113,"ty":52,"t":"p","o":1,"c":""},"c4":{"x":130,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct4":{"tx":143,"ty":52,"t":"r","o":1,"c":""},"c5":{"x":160,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct5":{"tx":173,"ty":52,"t":"o","o":1,"c":""},"c6":{"x":190,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct6":{"tx":203,"ty":52,"t":"m","o":1,"c":""},"c7":{"x":220,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct7":{"tx":233,"ty":52,"t":"p","o":1,"c":""},"c8":{"x":250,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct8":{"tx":263,"ty":52,"t":"t","o":1,"c":""},"c9":{"x":280,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct9":{"tx":293,"ty":52,"t":"·","o":1,"c":""},"c10":{"x":310,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct10":{"tx":323,"ty":52,"t":"a","o":1,"c":""},"c11":{"x":340,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct11":{"tx":353,"ty":52,"t":"n","o":1,"c":""},"c12":{"x":370,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct12":{"tx":383,"ty":52,"t":"d","o":1,"c":""},"c13":{"x":400,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct13":{"tx":413,"ty":52,"t":"·","o":1,"c":""},"d0":{"x":430,"y":30,"w":26,"h":34,"o":1,"c":"box g"},"dt0":{"tx":443,"ty":52,"t":"t","o":1,"c":"w"},"d1":{"x":460,"y":30,"w":26,"h":34,"o":1,"c":"box g"},"dt1":{"tx":473,"ty":52,"t":"h","o":1,"c":"w"},"d2":{"x":490,"y":30,"w":26,"h":34,"o":1,"c":"box g"},"dt2":{"tx":503,"ty":52,"t":"e","o":1,"c":"w"},"d3":{"x":520,"y":30,"w":26,"h":34,"o":1,"c":"box g"},"dt3":{"tx":533,"ty":52,"t":"·","o":1,"c":"w"},"t":{"x":550,"y":90,"w":26,"h":34,"o":1,"c":"box p"},"tt":{"tx":563,"ty":112,"t":"t","o":1,"c":"w"}},{"c0":{"x":10,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct0":{"tx":23,"ty":52,"t":"o","o":1,"c":""},"c1":{"x":40,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct1":{"tx":53,"ty":52,"t":"m","o":1,"c":""},"c2":{"x":70,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct2":{"tx":83,"ty":52,"t":"p","o":1,"c":""},"c3":{"x":100,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct3":{"tx":113,"ty":52,"t":"t","o":1,"c":""},"c4":{"x":130,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct4":{"tx":143,"ty":52,"t":"·","o":1,"c":""},"c5":{"x":160,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct5":{"tx":173,"ty":52,"t":"a","o":1,"c":""},"c6":{"x":190,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct6":{"tx":203,"ty":52,"t":"n","o":1,"c":""},"c7":{"x":220,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct7":{"tx":233,"ty":52,"t":"d","o":1,"c":""},"c8":{"x":250,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct8":{"tx":263,"ty":52,"t":"·","o":1,"c":""},"c9":{"x":280,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct9":{"tx":293,"ty":52,"t":"t","o":1,"c":""},"c10":{"x":310,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct10":{"tx":323,"ty":52,"t":"h","o":1,"c":""},"c11":{"x":340,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct11":{"tx":353,"ty":52,"t":"e","o":1,"c":""},"c12":{"x":370,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct12":{"tx":383,"ty":52,"t":"·","o":1,"c":""},"c13":{"x":400,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct13":{"tx":413,"ty":52,"t":"t","o":1,"c":""},"d0":{"x":430,"y":30,"w":26,"h":34,"o":1,"c":"box r"},"dt0":{"tx":443,"ty":52,"t":"h","o":1,"c":"w"},"d1":{"x":460,"y":30,"w":26,"h":34,"o":0.35,"c":"box r"},"dt1":{"tx":473,"ty":52,"t":"e","o":1,"c":"w"},"d2":{"x":490,"y":30,"w":26,"h":34,"o":0.35,"c":"box r"},"dt2":{"tx":503,"ty":52,"t":"·","o":1,"c":"w"},"d3":{"x":520,"y":30,"w":26,"h":34,"o":0.35,"c":"box r"},"dt3":{"tx":533,"ty":52,"t":"s","o":1,"c":"w"},"t":{"x":430,"y":90,"w":26,"h":34,"o":1,"c":"box p"},"tt":{"tx":443,"ty":112,"t":"o","o":1,"c":"w"}},{"c0":{"x":10,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct0":{"tx":23,"ty":52,"t":"m","o":1,"c":""},"c1":{"x":40,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct1":{"tx":53,"ty":52,"t":"p","o":1,"c":""},"c2":{"x":70,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct2":{"tx":83,"ty":52,"t":"t","o":1,"c":""},"c3":{"x":100,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct3":{"tx":113,"ty":52,"t":"·","o":1,"c":""},"c4":{"x":130,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct4":{"tx":143,"ty":52,"t":"a","o":1,"c":""},"c5":{"x":160,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct5":{"tx":173,"ty":52,"t":"n","o":1,"c":""},"c6":{"x":190,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct6":{"tx":203,"ty":52,"t":"d","o":1,"c":""},"c7":{"x":220,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct7":{"tx":233,"ty":52,"t":"·","o":1,"c":""},"c8":{"x":250,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct8":{"tx":263,"ty":52,"t":"t","o":1,"c":""},"c9":{"x":280,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct9":{"tx":293,"ty":52,"t":"h","o":1,"c":""},"c10":{"x":310,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct10":{"tx":323,"ty":52,"t":"e","o":1,"c":""},"c11":{"x":340,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct11":{"tx":353,"ty":52,"t":"·","o":1,"c":""},"c12":{"x":370,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct12":{"tx":383,"ty":52,"t":"t","o":1,"c":""},"c13":{"x":400,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct13":{"tx":413,"ty":52,"t":"o","o":1,"c":""},"d0":{"x":430,"y":30,"w":26,"h":34,"o":1,"c":"box g"},"dt0":{"tx":443,"ty":52,"t":"k","o":1,"c":"w"},"d1":{"x":460,"y":30,"w":26,"h":34,"o":1,"c":"box g"},"dt1":{"tx":473,"ty":52,"t":"e","o":1,"c":"w"},"d2":{"x":490,"y":30,"w":26,"h":34,"o":1,"c":"box g"},"dt2":{"tx":503,"ty":52,"t":"n","o":1,"c":"w"},"d3":{"x":520,"y":30,"w":26,"h":34,"o":1,"c":"box r"},"dt3":{"tx":533,"ty":52,"t":"·","o":1,"c":"w"},"t":{"x":520,"y":90,"w":26,"h":34,"o":1,"c":"box p"},"tt":{"tx":533,"ty":112,"t":"i","o":1,"c":"w"}},{"c0":{"x":10,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct0":{"tx":23,"ty":52,"t":"a","o":1,"c":""},"c1":{"x":40,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct1":{"tx":53,"ty":52,"t":"n","o":1,"c":""},"c2":{"x":70,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct2":{"tx":83,"ty":52,"t":"d","o":1,"c":""},"c3":{"x":100,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct3":{"tx":113,"ty":52,"t":"·","o":1,"c":""},"c4":{"x":130,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct4":{"tx":143,"ty":52,"t":"t","o":1,"c":""},"c5":{"x":160,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct5":{"tx":173,"ty":52,"t":"h","o":1,"c":""},"c6":{"x":190,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct6":{"tx":203,"ty":52,"t":"e","o":1,"c":""},"c7":{"x":220,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct7":{"tx":233,"ty":52,"t":"·","o":1,"c":""},"c8":{"x":250,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct8":{"tx":263,"ty":52,"t":"t","o":1,"c":""},"c9":{"x":280,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct9":{"tx":293,"ty":52,"t":"o","o":1,"c":""},"c10":{"x":310,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct10":{"tx":323,"ty":52,"t":"k","o":1,"c":""},"c11":{"x":340,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct11":{"tx":353,"ty":52,"t":"e","o":1,"c":""},"c12":{"x":370,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct12":{"tx":383,"ty":52,"t":"n","o":1,"c":""},"c13":{"x":400,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct13":{"tx":413,"ty":52,"t":"i","o":1,"c":""},"d0":{"x":430,"y":30,"w":26,"h":34,"o":1,"c":"box g"},"dt0":{"tx":443,"ty":52,"t":"z","o":1,"c":"w"},"d1":{"x":460,"y":30,"w":26,"h":34,"o":1,"c":"box g"},"dt1":{"tx":473,"ty":52,"t":"e","o":1,"c":"w"},"d2":{"x":490,"y":30,"w":26,"h":34,"o":1,"c":"box g"},"dt2":{"tx":503,"ty":52,"t":"r","o":1,"c":"w"},"d3":{"x":520,"y":30,"w":26,"h":34,"o":1,"c":"box g"},"dt3":{"tx":533,"ty":52,"t":"·","o":1,"c":"w"},"t":{"x":550,"y":90,"w":26,"h":34,"o":1,"c":"box p"},"tt":{"tx":563,"ty":112,"t":"c","o":1,"c":"w"}},{"c0":{"x":10,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct0":{"tx":23,"ty":52,"t":"h","o":1,"c":""},"c1":{"x":40,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct1":{"tx":53,"ty":52,"t":"e","o":1,"c":""},"c2":{"x":70,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct2":{"tx":83,"ty":52,"t":"·","o":1,"c":""},"c3":{"x":100,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct3":{"tx":113,"ty":52,"t":"t","o":1,"c":""},"c4":{"x":130,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct4":{"tx":143,"ty":52,"t":"o","o":1,"c":""},"c5":{"x":160,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct5":{"tx":173,"ty":52,"t":"k","o":1,"c":""},"c6":{"x":190,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct6":{"tx":203,"ty":52,"t":"e","o":1,"c":""},"c7":{"x":220,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct7":{"tx":233,"ty":52,"t":"n","o":1,"c":""},"c8":{"x":250,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct8":{"tx":263,"ty":52,"t":"i","o":1,"c":""},"c9":{"x":280,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct9":{"tx":293,"ty":52,"t":"z","o":1,"c":""},"c10":{"x":310,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct10":{"tx":323,"ty":52,"t":"e","o":1,"c":""},"c11":{"x":340,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct11":{"tx":353,"ty":52,"t":"r","o":1,"c":""},"c12":{"x":370,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct12":{"tx":383,"ty":52,"t":"·","o":1,"c":""},"c13":{"x":400,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct13":{"tx":413,"ty":52,"t":"c","o":1,"c":""},"d0":{"x":430,"y":30,"w":26,"h":34,"o":1,"c":"box r"},"dt0":{"tx":443,"ty":52,"t":"o","o":1,"c":"w"},"d1":{"x":460,"y":30,"w":26,"h":34,"o":0.35,"c":"box r"},"dt1":{"tx":473,"ty":52,"t":"n","o":1,"c":"w"},"d2":{"x":490,"y":30,"w":26,"h":34,"o":0.35,"c":"box r"},"dt2":{"tx":503,"ty":52,"t":"t","o":1,"c":"w"},"d3":{"x":520,"y":30,"w":26,"h":34,"o":0.35,"c":"box r"},"dt3":{"tx":533,"ty":52,"t":"e","o":1,"c":"w"},"t":{"x":430,"y":90,"w":26,"h":34,"o":1,"c":"box p"},"tt":{"tx":443,"ty":112,"t":"a","o":1,"c":"w"}},{"c0":{"x":10,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct0":{"tx":23,"ty":52,"t":"e","o":1,"c":""},"c1":{"x":40,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct1":{"tx":53,"ty":52,"t":"·","o":1,"c":""},"c2":{"x":70,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct2":{"tx":83,"ty":52,"t":"t","o":1,"c":""},"c3":{"x":100,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct3":{"tx":113,"ty":52,"t":"o","o":1,"c":""},"c4":{"x":130,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct4":{"tx":143,"ty":52,"t":"k","o":1,"c":""},"c5":{"x":160,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct5":{"tx":173,"ty":52,"t":"e","o":1,"c":""},"c6":{"x":190,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct6":{"tx":203,"ty":52,"t":"n","o":1,"c":""},"c7":{"x":220,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct7":{"tx":233,"ty":52,"t":"i","o":1,"c":""},"c8":{"x":250,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct8":{"tx":263,"ty":52,"t":"z","o":1,"c":""},"c9":{"x":280,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct9":{"tx":293,"ty":52,"t":"e","o":1,"c":""},"c10":{"x":310,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct10":{"tx":323,"ty":52,"t":"r","o":1,"c":""},"c11":{"x":340,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct11":{"tx":353,"ty":52,"t":"·","o":1,"c":""},"c12":{"x":370,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct12":{"tx":383,"ty":52,"t":"c","o":1,"c":""},"c13":{"x":400,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct13":{"tx":413,"ty":52,"t":"a","o":1,"c":""},"d0":{"x":430,"y":30,"w":26,"h":34,"o":1,"c":"box g"},"dt0":{"tx":443,"ty":52,"t":"n","o":1,"c":"w"},"d1":{"x":460,"y":30,"w":26,"h":34,"o":1,"c":"box g"},"dt1":{"tx":473,"ty":52,"t":"·","o":1,"c":"w"},"d2":{"x":490,"y":30,"w":26,"h":34,"o":1,"c":"box r"},"dt2":{"tx":503,"ty":52,"t":"a","o":1,"c":"w"},"d3":{"x":520,"y":30,"w":26,"h":34,"o":0.35,"c":"box r"},"dt3":{"tx":533,"ty":52,"t":"n","o":1,"c":"w"},"t":{"x":490,"y":90,"w":26,"h":34,"o":1,"c":"box p"},"tt":{"tx":503,"ty":112,"t":"b","o":1,"c":"w"}},{"c0":{"x":10,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct0":{"tx":23,"ty":52,"t":"o","o":1,"c":""},"c1":{"x":40,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct1":{"tx":53,"ty":52,"t":"k","o":1,"c":""},"c2":{"x":70,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct2":{"tx":83,"ty":52,"t":"e","o":1,"c":""},"c3":{"x":100,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct3":{"tx":113,"ty":52,"t":"n","o":1,"c":""},"c4":{"x":130,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct4":{"tx":143,"ty":52,"t":"i","o":1,"c":""},"c5":{"x":160,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct5":{"tx":173,"ty":52,"t":"z","o":1,"c":""},"c6":{"x":190,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct6":{"tx":203,"ty":52,"t":"e","o":1,"c":""},"c7":{"x":220,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct7":{"tx":233,"ty":52,"t":"r","o":1,"c":""},"c8":{"x":250,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct8":{"tx":263,"ty":52,"t":"·","o":1,"c":""},"c9":{"x":280,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct9":{"tx":293,"ty":52,"t":"c","o":1,"c":""},"c10":{"x":310,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct10":{"tx":323,"ty":52,"t":"a","o":1,"c":""},"c11":{"x":340,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct11":{"tx":353,"ty":52,"t":"n","o":1,"c":""},"c12":{"x":370,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct12":{"tx":383,"ty":52,"t":"·","o":1,"c":""},"c13":{"x":400,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct13":{"tx":413,"ty":52,"t":"b","o":1,"c":""},"d0":{"x":430,"y":30,"w":26,"h":34,"o":1,"c":"box g"},"dt0":{"tx":443,"ty":52,"t":"e","o":1,"c":"w"},"d1":{"x":460,"y":30,"w":26,"h":34,"o":1,"c":"box r"},"dt1":{"tx":473,"ty":52,"t":"c","o":1,"c":"w"},"d2":{"x":490,"y":30,"w":26,"h":34,"o":0.35,"c":"box r"},"dt2":{"tx":503,"ty":52,"t":"a","o":1,"c":"w"},"d3":{"x":520,"y":30,"w":26,"h":34,"o":0.35,"c":"box r"},"dt3":{"tx":533,"ty":52,"t":"u","o":1,"c":"w"},"t":{"x":460,"y":90,"w":26,"h":34,"o":1,"c":"box p"},"tt":{"tx":473,"ty":112,"t":"·","o":1,"c":"w"}},{"c0":{"x":10,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct0":{"tx":23,"ty":52,"t":"e","o":1,"c":""},"c1":{"x":40,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct1":{"tx":53,"ty":52,"t":"n","o":1,"c":""},"c2":{"x":70,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct2":{"tx":83,"ty":52,"t":"i","o":1,"c":""},"c3":{"x":100,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct3":{"tx":113,"ty":52,"t":"z","o":1,"c":""},"c4":{"x":130,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct4":{"tx":143,"ty":52,"t":"e","o":1,"c":""},"c5":{"x":160,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct5":{"tx":173,"ty":52,"t":"r","o":1,"c":""},"c6":{"x":190,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct6":{"tx":203,"ty":52,"t":"·","o":1,"c":""},"c7":{"x":220,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct7":{"tx":233,"ty":52,"t":"c","o":1,"c":""},"c8":{"x":250,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct8":{"tx":263,"ty":52,"t":"a","o":1,"c":""},"c9":{"x":280,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct9":{"tx":293,"ty":52,"t":"n","o":1,"c":""},"c10":{"x":310,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct10":{"tx":323,"ty":52,"t":"·","o":1,"c":""},"c11":{"x":340,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct11":{"tx":353,"ty":52,"t":"b","o":1,"c":""},"c12":{"x":370,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct12":{"tx":383,"ty":52,"t":"e","o":1,"c":""},"c13":{"x":400,"y":30,"w":26,"h":34,"o":1,"c":"box"},"ct13":{"tx":413,"ty":52,"t":"·","o":1,"c":""},"d0":{"x":430,"y":30,"w":26,"h":34,"o":1,"c":"box r"},"dt0":{"tx":443,"ty":52,"t":"a","o":1,"c":"w"},"d1":{"x":460,"y":30,"w":26,"h":34,"o":0.35,"c":"box r"},"dt1":{"tx":473,"ty":52,"t":"n","o":1,"c":"w"},"d2":{"x":490,"y":30,"w":26,"h":34,"o":0.35,"c":"box r"},"dt2":{"tx":503,"ty":52,"t":"d","o":1,"c":"w"},"d3":{"x":520,"y":30,"w":26,"h":34,"o":0.35,"c":"box r"},"dt3":{"tx":533,"ty":52,"t":"·","o":1,"c":"w"},"t":{"x":430,"y":90,"w":26,"h":34,"o":1,"c":"box p"},"tt":{"tx":443,"ty":112,"t":"s","o":1,"c":"w"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>When the draft is right, one call of the big model yields up to 5 characters.</li>
+    <li>When it is wrong at the first character, the call still yields one: never slower in calls than plain decoding.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why is checking k drafted tokens about as cheap as generating one?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Decode steps are limited by reading the weights. Checking k positions reads the weights once and processes the positions in parallel, like a small prefill, so the extra arithmetic fits in otherwise idle compute.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why did k = 8 not beat k = 4 here?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The draft's guesses get worse the further ahead they go, and one wrong character throws away everything after it. Acceptance fell from 60% to 33%, so the extra drafted characters were mostly discarded.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "Does speculative decoding change the model's answers?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>No. With greedy decoding the kept tokens are exactly the target's choices, as the test here shows. With sampling, the standard acceptance rule (accept with probability min(1, p_target / p_draft), otherwise resample from the corrected distribution) makes the output distribution identical to the target's. Only speed changes.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>A cheap guess checked in parallel turns one big-model call into several tokens.</p>
+  <ul>
+    <li>Draft k tokens, verify all in one target call, keep the agreed prefix plus one.</li>
+    <li>Exactly the target's output; only fewer calls.</li>
+    <li>Here: 300 characters in 88 calls with k = 4; longer drafts stopped helping.</li>
+    <li>Best for latency at low concurrency.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>an OpenAI-compatible server</strong>. Putting your own model behind the API your code already uses.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

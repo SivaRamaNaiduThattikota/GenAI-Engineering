@@ -64,6 +64,13 @@ Live site: https://sivaramanaiduthattikota.github.io/GenAI-Engineering/
 - 7.5 Image generation
 - 7.6 Multimodal retrieval
 - 7.7 Milestone: from scans to data
+- 8.1 Open-weight models
+- 8.2 Local inference and the KV cache
+- 8.3 Quantisation
+- 8.4 Batching and throughput
+- 8.5 Speculative decoding
+- 8.6 An OpenAI-compatible server
+- 8.7 Milestone: serve and benchmark
 
 ## Running locally
 

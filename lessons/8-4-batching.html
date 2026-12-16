@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>8.4 · Batching and throughput</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l8-4" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 8 · Open models and serving</span></div>
+  <h1>8.4 Batching and throughput</h1>
+  <p>A decode step reads every weight from memory once, whether it produces a token for one user or for sixty (lesson 8.2). Serving engines exploit that by generating for many conversations in the same step. How requests are grouped decides how many users a GPU can serve and how long each one waits. This lesson simulates a server under rising load with three policies, one request at a time, static batches and continuous batching, and finds the point where it runs out of capacity.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 8</span><span class="chip">1 real run</span><span class="chip">Simulation</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="idea">
+  <h2><span class="n">1</span>Why batching is nearly free</h2>
+  <p>For one sequence, a decode step on a GPU is mostly waiting for weights to arrive from memory; the arithmetic units are idle most of the time. Adding a second sequence to the same step reuses the weights already loaded, so it adds only a little time. Up to a point, a batch of 32 takes barely longer per step than a batch of 1, but produces 32 tokens.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 250" role="img" aria-label="Static against continuous batching over time">
+      <text x="0" y="14" class="v" style="font-size:12px">static batching: new requests wait for the whole batch</text>
+      <rect x="90" y="24" width="324" height="16" rx="4" class="box o"/>
+      <rect x="414" y="24" width="0" height="16" rx="4" class="box" style="opacity:.5"/>
+      <text x="80" y="36" style="text-anchor:end;font-size:11px">req 1</text>
+      <rect x="90" y="44" width="144" height="16" rx="4" class="box o"/>
+      <rect x="234" y="44" width="180" height="16" rx="4" class="box" style="opacity:.5"/>
+      <text x="80" y="56" style="text-anchor:end;font-size:11px">req 2</text>
+      <rect x="90" y="64" width="252" height="16" rx="4" class="box o"/>
+      <rect x="342" y="64" width="72" height="16" rx="4" class="box" style="opacity:.5"/>
+      <text x="80" y="76" style="text-anchor:end;font-size:11px">req 3</text>
+      <rect x="90" y="84" width="108" height="16" rx="4" class="box o"/>
+      <rect x="198" y="84" width="216" height="16" rx="4" class="box" style="opacity:.5"/>
+      <text x="80" y="96" style="text-anchor:end;font-size:11px">req 4</text>
+      <text x="0" y="132" class="v" style="font-size:12px">continuous batching: a finished slot is refilled at the next step</text>
+      <rect x="90" y="142" width="324" height="16" rx="4" class="box o"/>
+      <text x="80" y="154" style="text-anchor:end;font-size:11px">slot 1</text>
+      <rect x="90" y="162" width="144" height="16" rx="4" class="box o"/>
+      <text x="80" y="174" style="text-anchor:end;font-size:11px">slot 2</text>
+      <rect x="90" y="182" width="252" height="16" rx="4" class="box o"/>
+      <text x="80" y="194" style="text-anchor:end;font-size:11px">slot 3</text>
+      <rect x="90" y="202" width="108" height="16" rx="4" class="box o"/>
+      <text x="80" y="214" style="text-anchor:end;font-size:11px">slot 4</text>
+      <rect x="234" y="162" width="180" height="16" rx="4" class="box t"/>
+      <rect x="198" y="202" width="216" height="16" rx="4" class="box t"/>
+      <rect x="342" y="182" width="72" height="16" rx="4" class="box t"/>
+      <text x="90" y="238" style="font-size:11px">time → (one column = one decode step)   grey: idle slot   teal: a new request joins</text>
+    </svg></div>
+    <figcaption>With static batching the GPU slots of short requests sit idle until the longest one finishes, and new requests wait outside. Continuous batching fills every slot again as soon as it frees up.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Throughput</strong> is the total tokens a server produces per second across all users; <strong>latency</strong> is what one user experiences (time to first token, total time). <strong>Static batching</strong> collects a batch, runs it until every request in it is finished, then starts the next. <strong>Continuous batching</strong> (also called in-flight batching) adds and removes requests at every decode step.</p></div></div>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">2</span>Simulating a server</h2>
+  <p>The timing model is a stand-in with realistic proportions: each decode step costs 20 ms plus 0.25 ms per sequence in the batch, and prefill costs 0.05 ms per prompt token. Prompts are 100 to 1,500 tokens and answers 20 to 400.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">batching.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 56 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> random
+<span class="tk-k">import</span> statistics
+
+STEP_MS, PER_SEQ_MS = <span class="tk-n">20.0</span>, <span class="tk-n">0.25</span>     <span class="tk-c"># stand-in GPU: a decode step reads all weights once (20 ms) plus a little per sequence</span>
+PREFILL_MS_PER_TOKEN = <span class="tk-n">0.05</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">requests</span>(rate, n=<span class="tk-n">400</span>, seed=<span class="tk-n">0</span>):
+    <span class="tk-s">"""Arrival times (Poisson process) with prompt and answer lengths."""</span>
+    r, t, out = random.Random(seed), <span class="tk-n">0.0</span>, []
+    <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(n):
+        t += r.expovariate(rate) * <span class="tk-n">1000</span>
+        out.append({<span class="tk-s">"id"</span>: i, <span class="tk-s">"arrive"</span>: t, <span class="tk-s">"prompt"</span>: r.randint(<span class="tk-n">100</span>, <span class="tk-n">1500</span>), <span class="tk-s">"need"</span>: r.randint(<span class="tk-n">20</span>, <span class="tk-n">400</span>)})
+    <span class="tk-k">return</span> out
+
+
+<span class="tk-k">def</span> <span class="tk-f">serve</span>(reqs, policy, max_batch=<span class="tk-n">64</span>, static_size=<span class="tk-n">8</span>, wait_ms=<span class="tk-n">2000</span>):
+    clock, queue, active, done = <span class="tk-n">0.0</span>, <span class="tk-f">list</span>(reqs), [], []
+    <span class="tk-k">while</span> queue <span class="tk-k">or</span> active:
+        <span class="tk-k">if</span> <span class="tk-k">not</span> active:
+            clock = <span class="tk-f">max</span>(clock, queue[<span class="tk-n">0</span>][<span class="tk-s">"arrive"</span>])
+        <span class="tk-k">if</span> policy == <span class="tk-s">"continuous"</span> <span class="tk-k">or</span> <span class="tk-k">not</span> active:
+            ready = [q <span class="tk-k">for</span> q <span class="tk-k">in</span> queue <span class="tk-k">if</span> q[<span class="tk-s">"arrive"</span>] &lt;= clock]
+            <span class="tk-k">if</span> policy == <span class="tk-s">"one at a time"</span>:
+                take = ready[:<span class="tk-n">1</span>]
+            <span class="tk-k">elif</span> policy == <span class="tk-s">"static"</span>:
+                <span class="tk-k">if</span> <span class="tk-f">len</span>(ready) &lt; static_size <span class="tk-k">and</span> queue[<span class="tk-n">0</span>][<span class="tk-s">"arrive"</span>] + wait_ms &gt; clock <span class="tk-k">and</span> <span class="tk-f">len</span>(ready) &lt; <span class="tk-f">len</span>(queue):
+                    clock = <span class="tk-f">min</span>(queue[<span class="tk-n">0</span>][<span class="tk-s">"arrive"</span>] + wait_ms, queue[<span class="tk-f">min</span>(static_size, <span class="tk-f">len</span>(queue)) - <span class="tk-n">1</span>][<span class="tk-s">"arrive"</span>])
+                    <span class="tk-k">continue</span>
+                take = ready[:static_size]
+            <span class="tk-k">else</span>:
+                take = ready[:max_batch - <span class="tk-f">len</span>(active)]
+            <span class="tk-k">for</span> q <span class="tk-k">in</span> take:
+                queue.remove(q)
+                q[<span class="tk-s">"made"</span>] = <span class="tk-n">0</span>
+                clock += q[<span class="tk-s">"prompt"</span>] * PREFILL_MS_PER_TOKEN          <span class="tk-c"># prefill the newcomer</span>
+            active += take
+        clock += STEP_MS + PER_SEQ_MS * <span class="tk-f">len</span>(active)                <span class="tk-c"># one decode step: every active sequence gets a token</span>
+        <span class="tk-k">for</span> a <span class="tk-k">in</span> active:
+            a[<span class="tk-s">"made"</span>] += <span class="tk-n">1</span>
+            a.setdefault(<span class="tk-s">"first"</span>, clock)
+        done += [a <span class="tk-k">for</span> a <span class="tk-k">in</span> active <span class="tk-k">if</span> a[<span class="tk-s">"made"</span>] == a[<span class="tk-s">"need"</span>]]
+        active = [a <span class="tk-k">for</span> a <span class="tk-k">in</span> active <span class="tk-k">if</span> a[<span class="tk-s">"made"</span>] &lt; a[<span class="tk-s">"need"</span>]]
+        <span class="tk-k">for</span> a <span class="tk-k">in</span> done:
+            a.setdefault(<span class="tk-s">"end"</span>, clock)
+    span = <span class="tk-f">max</span>(d[<span class="tk-s">"end"</span>] <span class="tk-k">for</span> d <span class="tk-k">in</span> done) - <span class="tk-f">min</span>(d[<span class="tk-s">"arrive"</span>] <span class="tk-k">for</span> d <span class="tk-k">in</span> done)
+    lat = <span class="tk-f">sorted</span>((d[<span class="tk-s">"end"</span>] - d[<span class="tk-s">"arrive"</span>]) / <span class="tk-n">1000</span> <span class="tk-k">for</span> d <span class="tk-k">in</span> done)
+    ttft = <span class="tk-f">sorted</span>((d[<span class="tk-s">"first"</span>] - d[<span class="tk-s">"arrive"</span>]) / <span class="tk-n">1000</span> <span class="tk-k">for</span> d <span class="tk-k">in</span> done)
+    <span class="tk-k">return</span> <span class="tk-f">sum</span>(d[<span class="tk-s">"need"</span>] <span class="tk-k">for</span> d <span class="tk-k">in</span> done) / span * <span class="tk-n">1000</span>, statistics.median(ttft), lat[<span class="tk-f">int</span>(<span class="tk-n">0.95</span> * <span class="tk-f">len</span>(lat))]
+
+
+<span class="tk-f">print</span>(<span class="tk-s">"requests/s  policy          tokens/s   median first token   p95 total"</span>)
+<span class="tk-k">for</span> rate <span class="tk-k">in</span> (<span class="tk-n">0.5</span>, <span class="tk-n">2</span>, <span class="tk-n">8</span>):
+    <span class="tk-k">for</span> policy <span class="tk-k">in</span> (<span class="tk-s">"one at a time"</span>, <span class="tk-s">"static"</span>, <span class="tk-s">"continuous"</span>):
+        tps, ttft, p95 = serve([<span class="tk-f">dict</span>(q) <span class="tk-k">for</span> q <span class="tk-k">in</span> requests(rate)], policy)
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{rate:<span class="tk-s">4.1f</span>}<span class="tk-s">     </span>{policy:<span class="tk-s">14s</span>}<span class="tk-s"> </span>{tps:<span class="tk-s">7.0f</span>}<span class="tk-s">      </span>{ttft:<span class="tk-s">8.2f</span>}<span class="tk-s"> s          </span>{p95:<span class="tk-s">7.1f</span>}<span class="tk-s"> s</span><span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>requests/s  policy          tokens/s   median first token   p95 total
+   0.5     one at a time       49        473.80 s            912.5 s
+   0.5     static             113          3.84 s             14.3 s
+   0.5     continuous         115          0.07 s              8.3 s
+   2.0     one at a time       49        752.55 s           1432.2 s
+   2.0     static             201        110.33 s            216.1 s
+   2.0     continuous         442          0.08 s              9.8 s
+   8.0     one at a time       49        822.24 s           1562.2 s
+   8.0     static             206        175.09 s            340.3 s
+   8.0     continuous        1190          5.57 s             25.6 s</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>requests(rate)</code></strong> makes 400 requests whose arrival gaps follow <code>expovariate</code>: random gaps with an average of 1/rate seconds, the usual model of independent users (a Poisson process).</li>
+    <li><strong><code>serve</code></strong> moves a <code>clock</code> forward step by step. Each loop admits requests according to the policy, adds their prefill time, then runs one decode step in which every active request gets one token. Requests that have all their tokens are finished and leave.</li>
+    <li><strong>"one at a time"</strong> admits a request only when the server is idle. <strong>"static"</strong> waits until 8 requests are ready or the first has waited 2 seconds, then runs that batch to the end. <strong>"continuous"</strong> tops the batch up to 64 at every step.</li>
+    <li><strong>The results</strong> are tokens per second over the whole run, the median time to first token, and the 95th percentile of total time.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>One at a time is stuck at 49 tokens per second</strong> (one token per 20.25 ms step) at every load. An average answer takes about 4 seconds, so even 0.5 requests per second overload it, and users queue for minutes.</li>
+    <li><strong>Static batching</strong> helps at low load, but short requests wait for the longest in their batch, new requests wait for the batch to finish, and throughput stops near 200 tokens per second.</li>
+    <li><strong>Continuous batching</strong> matches demand: 115, 442 and 1,190 tokens per second at 0.5, 2 and 8 requests per second, with first tokens in under 0.1 s while there is room in the batch.</li>
+    <li><strong>At 8 requests per second it is near capacity:</strong> demand is about 1,700 tokens per second, the batch of 64 can make about 1,780, and the median first-token wait rises to 5.6 s. Push further (the slider goes to 12 per second) and waiting time grows without limit.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Capacity is a cliff, not a slope</div>
+    <p>Below capacity, waiting stays small; just above it, the queue grows every second and waits explode. Plan for peak load with headroom (often 60 to 70% of measured capacity), and measure capacity with a load test of realistic prompt and answer lengths (lesson 8.7).</p></div></div>
+</section>
+
+<section class="sec" id="memory">
+  <h2><span class="n">3</span>Memory decides the batch</h2>
+  <p>A bigger batch needs a KV cache for every sequence in it (lesson 8.1). Serving engines such as vLLM store the cache in small fixed-size blocks, like pages of memory, and give each sequence blocks as it grows ("PagedAttention"). That avoids reserving the full maximum context for every request and lets far more sequences share the GPU. When memory runs out, the engine pauses or evicts sequences, which shows up as sudden latency spikes.</p>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Use a serving engine with continuous batching and paged cache memory (vLLM, SGLang, TensorRT-LLM, or the provider-managed equivalents). Tune the maximum batch size and context length to your memory, set a maximum output length, and watch queue length and time to first token on the dashboard (lesson 6.5). Separate interactive traffic from batch jobs, or give interactive requests priority.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Raise the arrival rate and compare the three policies.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 200" role="img" aria-label="Throughput and waiting time against load">
+      <text data-k="l0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,36px);text-anchor:start;font-size:12px">one at a time</text>
+      <rect data-k="b0" rx="5" class="box r" style="opacity:1;x:120px;y:20px;width:14.7px;height:24px"/>
+      <text data-k="t0" x="0" y="0" style="opacity:1;transform:translate(140.7px,37px);text-anchor:start;font-size:11.5px">49 tok/s</text>
+      <text data-k="w0" x="0" y="0" style="opacity:1;transform:translate(120px,58px);text-anchor:start;font-size:11px">median wait for first token 752.55 s</text>
+      <text data-k="l1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,92px);text-anchor:start;font-size:12px">static</text>
+      <rect data-k="b1" rx="5" class="box o" style="opacity:1;x:120px;y:76px;width:60.2px;height:24px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(186.2px,93px);text-anchor:start;font-size:11.5px">201 tok/s</text>
+      <text data-k="w1" x="0" y="0" style="opacity:1;transform:translate(120px,114px);text-anchor:start;font-size:11px">median wait for first token 110.33 s</text>
+      <text data-k="l2" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,148px);text-anchor:start;font-size:12px">continuous</text>
+      <rect data-k="b2" rx="5" class="box g" style="opacity:1;x:120px;y:132px;width:132.5px;height:24px"/>
+      <text data-k="t2" x="0" y="0" style="opacity:1;transform:translate(258.5px,149px);text-anchor:start;font-size:11.5px">442 tok/s</text>
+      <text data-k="w2" x="0" y="0" style="opacity:1;transform:translate(120px,170px);text-anchor:start;font-size:11px">median wait for first token 0.08 s</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Simulated with batching.py on 400 requests per load level.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["0.5/s","1/s","2/s","4/s","8/s","12/s"],"interval":1300,"start":2,"notes":["<b>0.5 requests per second<\/b>: continuous batching makes 115 tokens/s with a median first-token wait of 0.07 s.","<b>1 requests per second<\/b>: continuous batching makes 226 tokens/s with a median first-token wait of 0.08 s.","<b>2 requests per second<\/b>: continuous batching makes 442 tokens/s with a median first-token wait of 0.08 s.","<b>4 requests per second<\/b>: continuous batching makes 838 tokens/s with a median first-token wait of 0.09 s.","<b>8 requests per second<\/b>: continuous batching makes 1190 tokens/s with a median first-token wait of 5.57 s.","<b>12 requests per second<\/b>: continuous batching makes 1207 tokens/s with a median first-token wait of 12.34 s."],"frames":[{"l0":{"tx":0,"ty":36,"t":"one at a time","o":1,"c":"v"},"b0":{"x":120,"y":20,"w":14.7,"h":24,"o":1,"c":"box r"},"t0":{"tx":140.7,"ty":37,"t":"49 tok/s","o":1,"c":""},"w0":{"tx":120,"ty":58,"t":"median wait for first token 473.80 s","o":1,"c":""},"l1":{"tx":0,"ty":92,"t":"static","o":1,"c":"v"},"b1":{"x":120,"y":76,"w":34.0,"h":24,"o":1,"c":"box o"},"t1":{"tx":160.0,"ty":93,"t":"113 tok/s","o":1,"c":""},"w1":{"tx":120,"ty":114,"t":"median wait for first token 3.84 s","o":1,"c":""},"l2":{"tx":0,"ty":148,"t":"continuous","o":1,"c":"v"},"b2":{"x":120,"y":132,"w":34.4,"h":24,"o":1,"c":"box g"},"t2":{"tx":160.4,"ty":149,"t":"115 tok/s","o":1,"c":""},"w2":{"tx":120,"ty":170,"t":"median wait for first token 0.07 s","o":1,"c":""}},{"l0":{"tx":0,"ty":36,"t":"one at a time","o":1,"c":"v"},"b0":{"x":120,"y":20,"w":14.7,"h":24,"o":1,"c":"box r"},"t0":{"tx":140.7,"ty":37,"t":"49 tok/s","o":1,"c":""},"w0":{"tx":120,"ty":58,"t":"median wait for first token 659.63 s","o":1,"c":""},"l1":{"tx":0,"ty":92,"t":"static","o":1,"c":"v"},"b1":{"x":120,"y":76,"w":61.5,"h":24,"o":1,"c":"box o"},"t1":{"tx":187.5,"ty":93,"t":"205 tok/s","o":1,"c":""},"w1":{"tx":120,"ty":114,"t":"median wait for first token 15.87 s","o":1,"c":""},"l2":{"tx":0,"ty":148,"t":"continuous","o":1,"c":"v"},"b2":{"x":120,"y":132,"w":67.9,"h":24,"o":1,"c":"box g"},"t2":{"tx":193.9,"ty":149,"t":"226 tok/s","o":1,"c":""},"w2":{"tx":120,"ty":170,"t":"median wait for first token 0.08 s","o":1,"c":""}},{"l0":{"tx":0,"ty":36,"t":"one at a time","o":1,"c":"v"},"b0":{"x":120,"y":20,"w":14.7,"h":24,"o":1,"c":"box r"},"t0":{"tx":140.7,"ty":37,"t":"49 tok/s","o":1,"c":""},"w0":{"tx":120,"ty":58,"t":"median wait for first token 752.55 s","o":1,"c":""},"l1":{"tx":0,"ty":92,"t":"static","o":1,"c":"v"},"b1":{"x":120,"y":76,"w":60.2,"h":24,"o":1,"c":"box o"},"t1":{"tx":186.2,"ty":93,"t":"201 tok/s","o":1,"c":""},"w1":{"tx":120,"ty":114,"t":"median wait for first token 110.33 s","o":1,"c":""},"l2":{"tx":0,"ty":148,"t":"continuous","o":1,"c":"v"},"b2":{"x":120,"y":132,"w":132.5,"h":24,"o":1,"c":"box g"},"t2":{"tx":258.5,"ty":149,"t":"442 tok/s","o":1,"c":""},"w2":{"tx":120,"ty":170,"t":"median wait for first token 0.08 s","o":1,"c":""}},{"l0":{"tx":0,"ty":36,"t":"one at a time","o":1,"c":"v"},"b0":{"x":120,"y":20,"w":14.7,"h":24,"o":1,"c":"box r"},"t0":{"tx":140.7,"ty":37,"t":"49 tok/s","o":1,"c":""},"w0":{"tx":120,"ty":58,"t":"median wait for first token 799.01 s","o":1,"c":""},"l1":{"tx":0,"ty":92,"t":"static","o":1,"c":"v"},"b1":{"x":120,"y":76,"w":61.8,"h":24,"o":1,"c":"box o"},"t1":{"tx":187.8,"ty":93,"t":"206 tok/s","o":1,"c":""},"w1":{"tx":120,"ty":114,"t":"median wait for first token 152.64 s","o":1,"c":""},"l2":{"tx":0,"ty":148,"t":"continuous","o":1,"c":"v"},"b2":{"x":120,"y":132,"w":251.4,"h":24,"o":1,"c":"box g"},"t2":{"tx":377.4,"ty":149,"t":"838 tok/s","o":1,"c":""},"w2":{"tx":120,"ty":170,"t":"median wait for first token 0.09 s","o":1,"c":""}},{"l0":{"tx":0,"ty":36,"t":"one at a time","o":1,"c":"v"},"b0":{"x":120,"y":20,"w":14.7,"h":24,"o":1,"c":"box r"},"t0":{"tx":140.7,"ty":37,"t":"49 tok/s","o":1,"c":""},"w0":{"tx":120,"ty":58,"t":"median wait for first token 822.24 s","o":1,"c":""},"l1":{"tx":0,"ty":92,"t":"static","o":1,"c":"v"},"b1":{"x":120,"y":76,"w":61.9,"h":24,"o":1,"c":"box o"},"t1":{"tx":187.9,"ty":93,"t":"206 tok/s","o":1,"c":""},"w1":{"tx":120,"ty":114,"t":"median wait for first token 175.09 s","o":1,"c":""},"l2":{"tx":0,"ty":148,"t":"continuous","o":1,"c":"v"},"b2":{"x":120,"y":132,"w":357.0,"h":24,"o":1,"c":"box g"},"t2":{"tx":483.0,"ty":149,"t":"1190 tok/s","o":1,"c":""},"w2":{"tx":120,"ty":170,"t":"median wait for first token 5.57 s","o":1,"c":""}},{"l0":{"tx":0,"ty":36,"t":"one at a time","o":1,"c":"v"},"b0":{"x":120,"y":20,"w":14.7,"h":24,"o":1,"c":"box r"},"t0":{"tx":140.7,"ty":37,"t":"49 tok/s","o":1,"c":""},"w0":{"tx":120,"ty":58,"t":"median wait for first token 829.98 s","o":1,"c":""},"l1":{"tx":0,"ty":92,"t":"static","o":1,"c":"v"},"b1":{"x":120,"y":76,"w":62.0,"h":24,"o":1,"c":"box o"},"t1":{"tx":188.0,"ty":93,"t":"207 tok/s","o":1,"c":""},"w1":{"tx":120,"ty":114,"t":"median wait for first token 182.57 s","o":1,"c":""},"l2":{"tx":0,"ty":148,"t":"continuous","o":1,"c":"v"},"b2":{"x":120,"y":132,"w":362.0,"h":24,"o":1,"c":"box g"},"t2":{"tx":488.0,"ty":149,"t":"1207 tok/s","o":1,"c":""},"w2":{"tx":120,"ty":170,"t":"median wait for first token 12.34 s","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>One at a time never exceeds about 49 tokens per second: every step reads all the weights for a single token.</li>
+    <li>Continuous batching grows with the load until the batch is full, then waiting time rises sharply: that point is the server's capacity.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why does a batch of 64 cost little more per step than a batch of 1?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Decode steps are limited by reading the weights from memory. The weights are read once per step and used for every sequence in the batch, so extra sequences add only their small share of arithmetic and cache reads.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">What goes wrong with static batching?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Slots of finished short requests stay empty until the longest request in the batch ends, and new requests cannot join a running batch, so throughput is wasted and waiting times grow.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "How many requests per second can our GPU server handle?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Measure it: a load test with realistic prompt and answer lengths at rising request rates, recording tokens per second, time to first token and p95 latency. Capacity is the rate where latency starts to climb sharply; plan peak traffic well below it. Memory for the KV cache, maximum batch size and answer lengths set where that point is.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Batching turns one GPU into a server for many users; continuous batching does it without making anyone wait for others.</p>
+  <ul>
+    <li>Decode steps are memory-bound, so extra sequences per step are cheap.</li>
+    <li>Continuous batching adds and removes requests at every step.</li>
+    <li>Here: 49 tokens/s one at a time, about 200 static, 1,190 continuous at 8 requests per second.</li>
+    <li>Capacity is a cliff: measure it and keep headroom.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>speculative decoding</strong>. Generating several tokens per step with a helper model.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

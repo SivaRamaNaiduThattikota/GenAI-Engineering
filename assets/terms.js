@@ -243,4 +243,10 @@ const TERMS = [
   ['Classifier-free guidance', 'Combining conditional and unconditional noise predictions to follow the prompt more strongly.', 'l7-5'],
   ['Multimodal RAG', 'Retrieval and answering over text, images, tables and other content together.', 'l7-6'],
   ['Intelligent document processing', 'Pipelines that classify documents, extract fields, validate them and route exceptions to people.', 'l7-7'],
+  ['Decode', 'The second inference phase: one new token per step, reading the KV cache.', 'l8-2'],
+  ['Group-wise quantisation', 'Quantisation with one scale per small block of weights instead of one per matrix.', 'l8-3'],
+  ['Throughput', 'Total tokens a server produces per second across all users.', 'l8-4'],
+  ['PagedAttention', 'Storing the KV cache in small fixed-size blocks so many sequences share GPU memory.', 'l8-4'],
+  ['OpenAI-compatible', 'A server that accepts the same endpoints and JSON as the OpenAI Chat Completions API.', 'l8-6'],
+  ['Load test', 'Sending realistic concurrent traffic to a service to measure throughput and latency.', 'l8-7'],
 ];

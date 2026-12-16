@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>8.7 · Milestone: serve and benchmark</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l8-7" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 8 · Open models and serving</span></div>
+  <h1>8.7 Milestone: serve and benchmark</h1>
+  <p>This milestone takes the server of lesson 8.6 out of the test harness: two versions run as real web servers on this machine, one without batching and one with a small continuous-batching engine built from the ideas of lesson 8.4, and a load test hits both with concurrent streaming clients. The goal is the skill every self-hosting decision needs: measuring time to first token, throughput and tail latency under load, and explaining the numbers.</p>
+  <div class="chips"><span class="chip">~50 min</span><span class="chip">Stage 8</span><span class="chip">1 real run</span><span class="chip">Milestone</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="engine">
+  <h2><span class="n">1</span>A continuous-batching engine</h2>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Requests flowing through a pending queue into one engine loop and back out as streams">
+      <defs><marker id="m87" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="20" width="110" height="32" rx="9" class="box t"/><text x="55.0" y="40.0" class="mid w">request 1</text>
+      <rect x="0" y="62" width="110" height="32" rx="9" class="box t"/><text x="55.0" y="82.0" class="mid w">request 2</text>
+      <rect x="0" y="104" width="110" height="32" rx="9" class="box t"/><text x="55.0" y="124.0" class="mid w">request 3</text>
+      <rect x="160" y="62" width="110" height="40" rx="9" class="box o"/><text x="215.0" y="78.5" class="mid w">pending</text><text x="215.0" y="93.5" class="mid w">queue</text>
+      <rect x="320" y="52" width="140" height="60" rx="9" class="box g"/><text x="390.0" y="78.5" class="mid w">engine loop:</text><text x="390.0" y="93.5" class="mid w">one step for all</text>
+      <rect x="510" y="20" width="120" height="32" rx="9" class="box p"/><text x="570.0" y="40.0" class="mid w">stream 1</text>
+      <rect x="510" y="62" width="120" height="32" rx="9" class="box p"/><text x="570.0" y="82.0" class="mid w">stream 2</text>
+      <rect x="510" y="104" width="120" height="32" rx="9" class="box p"/><text x="570.0" y="124.0" class="mid w">stream 3</text>
+      <path d="M112 36 L158 74" class="arr " marker-end="url(#m87)"/>
+      <path d="M112 78 L158 82" class="arr " marker-end="url(#m87)"/>
+      <path d="M112 120 L158 92" class="arr " marker-end="url(#m87)"/>
+      <path d="M272 82 L318 82" class="arr " marker-end="url(#m87)"/>
+      <path d="M462 72 L508 36" class="arr " marker-end="url(#m87)"/>
+      <path d="M462 82 L508 78" class="arr " marker-end="url(#m87)"/>
+      <path d="M462 92 L508 120" class="arr " marker-end="url(#m87)"/>
+    </svg></div>
+    <figcaption>The batched server. Each request puts itself on a queue and waits on its own output queue; a single engine loop runs one model step for every active request and hands each its next character.</figcaption>
+  </figure>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">batched_server.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 70 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""The same API as local_server.py, with continuous batching: one model step serves every active request."""</span>
+<span class="tk-k">import</span> asyncio
+<span class="tk-k">import</span> json
+<span class="tk-k">import</span> time
+<span class="tk-k">from</span> contextlib <span class="tk-k">import</span> asynccontextmanager
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+<span class="tk-k">from</span> fastapi <span class="tk-k">import</span> FastAPI
+<span class="tk-k">from</span> fastapi.responses <span class="tk-k">import</span> StreamingResponse
+
+<span class="tk-k">import</span> charlm <span class="tk-k">as</span> lm
+<span class="tk-k">from</span> local_server <span class="tk-k">import</span> CHARS, MODEL_ID, P, STEP_S, STOI, ChatRequest, chat_template
+
+pending: asyncio.Queue = <span class="tk-k">None</span>
+steps = {<span class="tk-s">"count"</span>: <span class="tk-n">0</span>, <span class="tk-s">"sequences"</span>: <span class="tk-n">0</span>}
+
+
+<span class="tk-k">async</span> <span class="tk-k">def</span> <span class="tk-f">engine</span>(max_batch=<span class="tk-n">32</span>):
+    <span class="tk-s">"""Admit waiting requests, run one forward pass for all of them, hand each its next character."""</span>
+    active = []
+    <span class="tk-k">while</span> <span class="tk-k">True</span>:
+        <span class="tk-k">if</span> <span class="tk-k">not</span> active:
+            active.append(<span class="tk-k">await</span> pending.get())          <span class="tk-c"># sleep until there is work</span>
+        <span class="tk-k">while</span> <span class="tk-k">not</span> pending.empty() <span class="tk-k">and</span> <span class="tk-f">len</span>(active) &lt; max_batch:
+            active.append(pending.get_nowait())
+        t0 = time.perf_counter()
+        X = np.stack([np.array(a[<span class="tk-s">"ids"</span>][-lm.CTX:]) <span class="tk-k">for</span> a <span class="tk-k">in</span> active])
+        z = lm.forward(P, X)[<span class="tk-n">2</span>]                         <span class="tk-c"># one step for the whole batch</span>
+        <span class="tk-k">while</span> time.perf_counter() - t0 &lt; STEP_S:        <span class="tk-c"># the stand-in device time, paid once per step</span>
+            <span class="tk-k">await</span> asyncio.sleep(<span class="tk-n">0</span>)                      <span class="tk-c"># meanwhile the web server keeps working</span>
+        steps[<span class="tk-s">"count"</span>] += <span class="tk-n">1</span>
+        steps[<span class="tk-s">"sequences"</span>] += <span class="tk-f">len</span>(active)
+        <span class="tk-k">for</span> a, row <span class="tk-k">in</span> <span class="tk-f">zip</span>(active, z):
+            q = np.exp((row - row.max()) / a[<span class="tk-s">"temp"</span>])
+            a[<span class="tk-s">"ids"</span>].append(<span class="tk-f">int</span>(a[<span class="tk-s">"rng"</span>].choice(<span class="tk-f">len</span>(CHARS), p=q / q.sum())))
+            a[<span class="tk-s">"left"</span>] -= <span class="tk-n">1</span>
+            a[<span class="tk-s">"out"</span>].put_nowait(CHARS[a[<span class="tk-s">"ids"</span>][-<span class="tk-n">1</span>]])
+            <span class="tk-k">if</span> a[<span class="tk-s">"left"</span>] == <span class="tk-n">0</span>:
+                a[<span class="tk-s">"out"</span>].put_nowait(<span class="tk-k">None</span>)
+        active = [a <span class="tk-k">for</span> a <span class="tk-k">in</span> active <span class="tk-k">if</span> a[<span class="tk-s">"left"</span>] &gt; <span class="tk-n">0</span>]
+
+
+@asynccontextmanager
+<span class="tk-k">async</span> <span class="tk-k">def</span> <span class="tk-f">lifespan</span>(app):
+    <span class="tk-k">global</span> pending
+    pending = asyncio.Queue()
+    task = asyncio.create_task(engine())
+    <span class="tk-k">yield</span>
+    task.cancel()
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.post(<span class="tk-s">"/v1/chat/completions"</span>)
+<span class="tk-k">async</span> <span class="tk-k">def</span> <span class="tk-f">chat</span>(req: ChatRequest):
+    out = asyncio.Queue()
+    <span class="tk-k">await</span> pending.put({<span class="tk-s">"ids"</span>: [STOI[c] <span class="tk-k">for</span> c <span class="tk-k">in</span> chat_template(req.messages) <span class="tk-k">if</span> c <span class="tk-k">in</span> STOI], <span class="tk-s">"left"</span>: req.max_tokens,
+                       <span class="tk-s">"temp"</span>: <span class="tk-f">max</span>(req.temperature, <span class="tk-n">1e-3</span>), <span class="tk-s">"rng"</span>: np.random.default_rng(req.seed), <span class="tk-s">"out"</span>: out})
+
+    <span class="tk-k">async</span> <span class="tk-k">def</span> <span class="tk-f">events</span>():
+        <span class="tk-k">while</span> (ch := <span class="tk-k">await</span> out.get()) <span class="tk-k">is</span> <span class="tk-k">not</span> <span class="tk-k">None</span>:
+            <span class="tk-k">yield</span> <span class="tk-s">f"</span><span class="tk-s">data: </span>{json.dumps({<span class="tk-s">'object'</span>: <span class="tk-s">'chat.completion.chunk'</span>, <span class="tk-s">'model'</span>: MODEL_ID, <span class="tk-s">'choices'</span>: [{<span class="tk-s">'index'</span>: <span class="tk-n">0</span>, <span class="tk-s">'delta'</span>: {<span class="tk-s">'content'</span>: ch}}]})}<span class="tk-s">\n\n</span><span class="tk-s">"</span>
+        <span class="tk-k">yield</span> <span class="tk-s">"data: [DONE]\n\n"</span>
+    <span class="tk-k">return</span> StreamingResponse(events(), media_type=<span class="tk-s">"text/event-stream"</span>)
+
+
+@app.get(<span class="tk-s">"/stats"</span>)
+<span class="tk-k">def</span> <span class="tk-f">stats</span>():
+    <span class="tk-k">return</span> {**steps, <span class="tk-s">"average_batch"</span>: steps[<span class="tk-s">"sequences"</span>] / <span class="tk-f">max</span>(steps[<span class="tk-s">"count"</span>], <span class="tk-n">1</span>)}</code></pre></details></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>It reuses <code>local_server.py</code></strong>: the same model, request schema and chat template, so only the serving strategy differs.</li>
+    <li><strong><code>pending</code></strong> is an <code>asyncio.Queue</code>, a waiting line that async code can put into and take from without blocking the server. Each request adds a dictionary with its token ids, how many characters it still needs, its random generator and its own output queue.</li>
+    <li><strong><code>engine</code></strong> runs forever as a background task started in <code>lifespan</code> (lesson 6.7). When idle it waits for a request; otherwise it admits everything waiting (up to 32), stacks the last 8 characters of every active request into one array, runs <strong>one</strong> forward pass for all of them, samples each request's next character and puts it on that request's output queue. Finished requests get <code>None</code> and leave the batch.</li>
+    <li><strong>The <code>while</code> loop after the forward pass</strong> is the stand-in device time from <code>local_server.py</code>: each step lasts 4 ms, paid once for the whole batch, as on a GPU (lesson 8.4). Each <code>await asyncio.sleep(0)</code> hands control back to the web server, so it keeps accepting requests and sending characters while the "device" works.</li>
+    <li><strong>The endpoint</strong> enqueues the request and streams whatever arrives on its output queue as server-sent events. <code>/stats</code> reports how many steps ran and the average batch size.</li>
+  </ul>
+</section>
+
+<section class="sec" id="bench">
+  <h2><span class="n">2</span>The load test</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">benchmark.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 57 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""Start both servers for real on localhost and load-test them with concurrent streaming clients."""</span>
+<span class="tk-k">import</span> asyncio
+<span class="tk-k">import</span> statistics
+<span class="tk-k">import</span> threading
+<span class="tk-k">import</span> time
+
+<span class="tk-k">import</span> httpx
+<span class="tk-k">import</span> uvicorn
+
+<span class="tk-k">import</span> batched_server
+<span class="tk-k">import</span> local_server
+
+
+<span class="tk-k">def</span> <span class="tk-f">start</span>(app, port):
+    server = uvicorn.Server(uvicorn.Config(app, host=<span class="tk-s">"127.0.0.1"</span>, port=port, log_level=<span class="tk-s">"warning"</span>))
+    threading.Thread(target=server.run, daemon=<span class="tk-k">True</span>).start()
+    <span class="tk-k">while</span> <span class="tk-k">not</span> server.started:
+        time.sleep(<span class="tk-n">0.05</span>)
+    <span class="tk-k">return</span> server
+
+
+<span class="tk-k">async</span> <span class="tk-k">def</span> <span class="tk-f">user</span>(client, url, results, n_requests=<span class="tk-n">3</span>, max_tokens=<span class="tk-n">80</span>):
+    <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(n_requests):
+        body = {<span class="tk-s">"model"</span>: <span class="tk-s">"charlm-50k"</span>, <span class="tk-s">"messages"</span>: [{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: <span class="tk-s">f"</span><span class="tk-s">Question </span>{i}<span class="tk-s">: what is a token?</span><span class="tk-s">"</span>}],
+                <span class="tk-s">"max_tokens"</span>: max_tokens, <span class="tk-s">"stream"</span>: <span class="tk-k">True</span>}
+        t0, first, chars = time.perf_counter(), <span class="tk-k">None</span>, <span class="tk-n">0</span>
+        <span class="tk-k">async</span> <span class="tk-k">with</span> client.stream(<span class="tk-s">"POST"</span>, url, json=body) <span class="tk-k">as</span> r:
+            <span class="tk-k">async</span> <span class="tk-k">for</span> line <span class="tk-k">in</span> r.aiter_lines():
+                <span class="tk-k">if</span> line.startswith(<span class="tk-s">"data: {"</span>):
+                    first = first <span class="tk-k">or</span> time.perf_counter() - t0
+                    chars += <span class="tk-n">1</span>
+        results.append({<span class="tk-s">"first"</span>: first, <span class="tk-s">"total"</span>: time.perf_counter() - t0, <span class="tk-s">"chars"</span>: chars})
+
+
+<span class="tk-k">async</span> <span class="tk-k">def</span> <span class="tk-f">load</span>(url, users):
+    results = []
+    <span class="tk-k">async</span> <span class="tk-k">with</span> httpx.AsyncClient(timeout=<span class="tk-n">120</span>, trust_env=<span class="tk-k">False</span>) <span class="tk-k">as</span> client:
+        t0 = time.perf_counter()
+        <span class="tk-k">await</span> asyncio.gather(*(user(client, url, results) <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">range</span>(users)))
+        wall = time.perf_counter() - t0
+    totals = <span class="tk-f">sorted</span>(r[<span class="tk-s">"total"</span>] <span class="tk-k">for</span> r <span class="tk-k">in</span> results)
+    <span class="tk-k">return</span> <span class="tk-f">sum</span>(r[<span class="tk-s">"chars"</span>] <span class="tk-k">for</span> r <span class="tk-k">in</span> results) / wall, statistics.median(r[<span class="tk-s">"first"</span>] <span class="tk-k">for</span> r <span class="tk-k">in</span> results), totals[<span class="tk-f">int</span>(<span class="tk-n">0.95</span> * <span class="tk-f">len</span>(totals)) - <span class="tk-n">1</span>]
+
+
+summary = {}
+servers = {<span class="tk-s">"no batching (a thread per request)"</span>: (local_server.app, <span class="tk-n">8901</span>), <span class="tk-s">"continuous batching"</span>: (batched_server.app, <span class="tk-n">8902</span>)}
+<span class="tk-k">for</span> name, (app, port) <span class="tk-k">in</span> servers.items():
+    start(app, port)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\n</span>{name}<span class="tk-s">  (http://127.0.0.1:</span>{port}<span class="tk-s">)</span><span class="tk-s">"</span>)
+    <span class="tk-f">print</span>(<span class="tk-s">"  users   chars/s   median first char   p95 request"</span>)
+    <span class="tk-k">for</span> users <span class="tk-k">in</span> (<span class="tk-n">1</span>, <span class="tk-n">8</span>, <span class="tk-n">32</span>):
+        tps, first, p95 = asyncio.run(load(<span class="tk-s">f"</span><span class="tk-s">http://127.0.0.1:</span>{port}<span class="tk-s">/v1/chat/completions</span><span class="tk-s">"</span>, users))
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{users:<span class="tk-s">4d</span>}<span class="tk-s">   </span>{tps:<span class="tk-s">7.0f</span>}<span class="tk-s">       </span>{first * <span class="tk-n">1000</span>:<span class="tk-s">7.0f</span>}<span class="tk-s"> ms        </span>{p95:<span class="tk-s">6.2f</span>}<span class="tk-s"> s</span><span class="tk-s">"</span>)
+        summary[name, users] = (tps, p95)
+(a, pa), (b, pb) = summary[<span class="tk-s">"no batching (a thread per request)"</span>, <span class="tk-n">32</span>], summary[<span class="tk-s">"continuous batching"</span>, <span class="tk-n">32</span>]
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\nat 32 users batching gives </span>{b / a:<span class="tk-s">.0f</span>}<span class="tk-s">x the throughput, and p95 </span>{pb:<span class="tk-s">.1f</span>}<span class="tk-s"> s instead of </span>{pa:<span class="tk-s">.1f</span>}<span class="tk-s"> s</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"batched engine:"</span>, httpx.get(<span class="tk-s">"http://127.0.0.1:8902/stats"</span>, trust_env=<span class="tk-k">False</span>).json())</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>
+no batching (a thread per request)  (http://127.0.0.1:8901)
+  users   chars/s   median first char   p95 request
+     1       187             8 ms          0.40 s
+     8       224            36 ms          3.23 s
+    32       167           150 ms         18.67 s
+
+continuous batching  (http://127.0.0.1:8902)
+  users   chars/s   median first char   p95 request
+     1       239             6 ms          0.33 s
+     8      1745            19 ms          0.37 s
+    32      3203            94 ms          0.86 s
+
+at 32 users batching gives 19x the throughput, and p95 0.9 s instead of 18.7 s
+batched engine: {'count': 779, 'sequences': 9840, 'average_batch': 12.631578947368421}</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>start</code></strong> runs a real Uvicorn web server in a background thread on a local port and waits until it accepts connections.</li>
+    <li><strong><code>user</code></strong> is one simulated user: three streaming requests in a row of 80 characters each. It records the time to the first character, the total time and the characters received.</li>
+    <li><strong><code>load</code></strong> runs many users at once with <code>asyncio.gather</code> and one shared <code>httpx.AsyncClient</code> (an async HTTP client; <code>trust_env=False</code> ignores proxy settings so local calls stay local). It reports characters per second over the whole run, the median first-character time and the 95th percentile request time.</li>
+    <li><strong>Both servers</strong> are tested with 1, 8 and 32 users.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>With one user the two servers are similar,</strong> both below the 250 characters per second that 4 ms steps allow: there is nothing to batch with.</li>
+    <li><strong>Without batching, throughput stays roughly flat</strong> however many users are added, because the requests take turns on the one device. The p95 request time grows many times over: each user waits behind all the others.</li>
+    <li><strong>With batching, throughput grows with the load</strong> and the p95 stays around a second: one device step serves about a dozen requests on average (<code>average_batch</code> in the stats line). The summary line gives the ratio at 32 users, around ten times or more in our runs.</li>
+    <li><strong>The exact numbers vary between runs</strong> and machines, because this test shares one computer with the servers; the pattern is what lesson 8.4 predicted, now measured on real web servers with real clients.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Benchmark with the serving engine you will run, on the hardware you will rent, with prompt and answer lengths taken from real traffic. Record time to first token, inter-token latency, throughput and error rate at rising concurrency, find the knee where latency rises sharply, and size the deployment for peak load below it. Re-run the benchmark when you change the model, quantisation, context limits or engine version, and keep the results with the deployment record.</p></div></div>
+</section>
+
+<section class="sec" id="stage">
+  <h2><span class="n">3</span>What Stage 8 built</h2>
+  <ul>
+    <li><strong>8.1:</strong> memory from the config file, and why the KV cache limits users per GPU.</li>
+    <li><strong>8.2:</strong> the KV cache, prefill and decode, and the memory-bandwidth limit on decode speed.</li>
+    <li><strong>8.3:</strong> quantisation schemes and their measured error.</li>
+    <li><strong>8.4:</strong> batching policies and the capacity cliff.</li>
+    <li><strong>8.5:</strong> speculative decoding with exact output.</li>
+    <li><strong>8.6 and 8.7:</strong> an OpenAI-compatible server, routing, continuous batching and a load test.</li>
+  </ul>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Pick a load level and compare the two servers.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 190" role="img" aria-label="Benchmark results by number of users">
+      <text data-k="n0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,40px);text-anchor:start;font-size:12px">no batching</text>
+      <rect data-k="r0" rx="5" class="box o" style="opacity:1;x:110px;y:24px;width:18.7px;height:26px"/>
+      <text data-k="t0" x="0" y="0" style="opacity:1;transform:translate(134.7px,42px);text-anchor:start;font-size:11.5px">187 chars/s</text>
+      <text data-k="n20" x="0" y="0" style="opacity:1;transform:translate(0px,130px);text-anchor:start;font-size:11.5px">no batching: p95 request time 0.40 s, median first character 8 ms</text>
+      <text data-k="n1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,80px);text-anchor:start;font-size:12px">batching</text>
+      <rect data-k="r1" rx="5" class="box g" style="opacity:1;x:110px;y:64px;width:23.9px;height:26px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(139.9px,82px);text-anchor:start;font-size:11.5px">239 chars/s</text>
+      <text data-k="n21" x="0" y="0" style="opacity:1;transform:translate(0px,156px);text-anchor:start;font-size:11.5px">batching: p95 request time 0.33 s, median first character 6 ms</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real measurements from benchmark.py on this machine; your numbers will differ.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["1 users","8 users","32 users"],"interval":1300,"start":0,"notes":["<b>1 users<\/b>: 1.3 times the throughput with batching; p95 0.33 s against 0.40 s.","<b>8 users<\/b>: 7.8 times the throughput with batching; p95 0.37 s against 3.23 s.","<b>32 users<\/b>: 19.2 times the throughput with batching; p95 0.86 s against 18.67 s."],"frames":[{"n0":{"tx":0,"ty":40,"t":"no batching","o":1,"c":"v"},"r0":{"x":110,"y":24,"w":18.7,"h":26,"o":1,"c":"box o"},"t0":{"tx":134.7,"ty":42,"t":"187 chars/s","o":1,"c":""},"n20":{"tx":0,"ty":130,"t":"no batching: p95 request time 0.40 s, median first character 8 ms","o":1,"c":""},"n1":{"tx":0,"ty":80,"t":"batching","o":1,"c":"v"},"r1":{"x":110,"y":64,"w":23.9,"h":26,"o":1,"c":"box g"},"t1":{"tx":139.9,"ty":82,"t":"239 chars/s","o":1,"c":""},"n21":{"tx":0,"ty":156,"t":"batching: p95 request time 0.33 s, median first character 6 ms","o":1,"c":""}},{"n0":{"tx":0,"ty":40,"t":"no batching","o":1,"c":"v"},"r0":{"x":110,"y":24,"w":22.4,"h":26,"o":1,"c":"box o"},"t0":{"tx":138.4,"ty":42,"t":"224 chars/s","o":1,"c":""},"n20":{"tx":0,"ty":130,"t":"no batching: p95 request time 3.23 s, median first character 36 ms","o":1,"c":""},"n1":{"tx":0,"ty":80,"t":"batching","o":1,"c":"v"},"r1":{"x":110,"y":64,"w":174.5,"h":26,"o":1,"c":"box g"},"t1":{"tx":290.5,"ty":82,"t":"1745 chars/s","o":1,"c":""},"n21":{"tx":0,"ty":156,"t":"batching: p95 request time 0.37 s, median first character 19 ms","o":1,"c":""}},{"n0":{"tx":0,"ty":40,"t":"no batching","o":1,"c":"v"},"r0":{"x":110,"y":24,"w":16.7,"h":26,"o":1,"c":"box o"},"t0":{"tx":132.7,"ty":42,"t":"167 chars/s","o":1,"c":""},"n20":{"tx":0,"ty":130,"t":"no batching: p95 request time 18.67 s, median first character 150 ms","o":1,"c":""},"n1":{"tx":0,"ty":80,"t":"batching","o":1,"c":"v"},"r1":{"x":110,"y":64,"w":320.3,"h":26,"o":1,"c":"box g"},"t1":{"tx":436.3,"ty":82,"t":"3203 chars/s","o":1,"c":""},"n21":{"tx":0,"ty":156,"t":"batching: p95 request time 0.86 s, median first character 94 ms","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>With one user, batching cannot help much: there is nothing to batch with.</li>
+    <li>As users grow, the batched server shares each model step among them, so throughput stays high and the slowest requests finish much sooner.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why did the server without batching stop scaling?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Each request ran its own model steps, and the one device can run only one step at a time. More users meant more steps waiting in line, so total throughput stayed at one character per step while every user waited longer.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">What does p95 request time tell you that the median does not?</span><span class="chev"></span></summary>
+    <div class="ans"><p>How the slowest 5% of users fare. Under load, queues make some requests far slower than typical; those users decide whether the service feels broken, and the median hides them.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "We want to self-host. How do you decide the hardware?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Pick candidate models that pass the evaluation; compute weights plus KV cache per user for the expected context lengths; benchmark the chosen engine on candidate GPUs with realistic traffic to find throughput at the latency target; size for peak load with headroom; compare the cost per million tokens with hosted APIs, including operations work; and plan for redundancy and model updates.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Self-hosting decisions rest on measurements under load.</p>
+  <ul>
+    <li>A continuous-batching engine: a pending queue, one step for all active requests, per-request output streams.</li>
+    <li>Load-test with concurrent streaming clients; record first-token time, throughput and p95.</li>
+    <li>Here: at 32 users, batching gave around ten times the throughput or more, with a far shorter p95.</li>
+    <li>Benchmark the real engine, hardware and traffic before committing.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>Stage 9, advanced RAG</strong>. Better questions, better chunks, graphs, agents and SQL.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>8.3 · Quantisation</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l8-3" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 8 · Open models and serving</span></div>
+  <h1>8.3 Quantisation</h1>
+  <p>Lesson 6.3 stored a frozen model in 4 bits for QLoRA. Quantisation is also the standard way to serve open models: smaller weights fit on smaller GPUs, and since decoding is limited by reading memory (lesson 8.2), smaller weights also mean faster tokens. This lesson implements the main schemes, measures their error on a matrix with outliers, and then measures what they do to a trained model's predictions down to 2 bits.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 8</span><span class="chip">1 real run</span><span class="chip">NumPy</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="idea">
+  <h2><span class="n">1</span>Fewer bits per weight</h2>
+  <p>Each weight is normally a 16-bit floating-point number. Quantisation replaces it with a small integer plus a shared <strong>scale</strong>: with 4 bits, every weight becomes one of the integers −7 to 7, and the real value is the integer × scale. The scale is chosen so the largest weight in its block maps to the largest integer (the "absmax" rule). Everything in between is rounded to the nearest step.</p>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Weight quantisation</strong> stores weights at low precision with one or more scales. <strong>Per-tensor</strong> uses one scale for a whole matrix; <strong>group-wise</strong> uses one per block of, say, 32 or 128 weights, at the cost of storing more scales. <strong>Post-training quantisation</strong> (PTQ) quantises a finished model; methods such as GPTQ and AWQ use a little calibration data to choose roundings and scales that change the outputs least.</p></div></div>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">2</span>Error, measured</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">quant.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 48 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> pickle
+
+<span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+<span class="tk-k">import</span> charlm <span class="tk-k">as</span> lm
+
+
+<span class="tk-k">def</span> <span class="tk-f">quantise</span>(W, bits, group=<span class="tk-k">None</span>):
+    <span class="tk-s">"""Symmetric round-to-nearest. One scale per tensor, or one per group of `group` weights along each row."""</span>
+    q_max = <span class="tk-n">2</span> ** (bits - <span class="tk-n">1</span>) - <span class="tk-n">1</span>                            <span class="tk-c"># 127 for int8, 7 for int4</span>
+    G = W.reshape(W.shape[<span class="tk-n">0</span>], -<span class="tk-n">1</span>, group) <span class="tk-k">if</span> group <span class="tk-k">else</span> W.reshape(<span class="tk-n">1</span>, <span class="tk-n">1</span>, -<span class="tk-n">1</span>)
+    scale = np.abs(G).max(-<span class="tk-n">1</span>, keepdims=<span class="tk-k">True</span>) / q_max
+    q = np.clip(np.round(G / scale), -q_max, q_max)
+    n_scales = scale.size
+    <span class="tk-k">return</span> (q * scale).reshape(W.shape), W.size * bits / <span class="tk-n">8</span> + n_scales * <span class="tk-n">2</span>   <span class="tk-c"># bytes: weights + fp16 scales</span>
+
+
+<span class="tk-c"># part 1: a weight matrix with a few outliers, as real LLM weights have</span>
+rng = np.random.default_rng(<span class="tk-n">0</span>)
+W = rng.normal(<span class="tk-n">0</span>, <span class="tk-n">0.02</span>, (<span class="tk-n">256</span>, <span class="tk-n">1024</span>))
+W[rng.integers(<span class="tk-n">0</span>, <span class="tk-n">256</span>, <span class="tk-n">40</span>), rng.integers(<span class="tk-n">0</span>, <span class="tk-n">1024</span>, <span class="tk-n">40</span>)] = rng.choice([-<span class="tk-n">1</span>, <span class="tk-n">1</span>], <span class="tk-n">40</span>) * <span class="tk-n">0.6</span>
+<span class="tk-f">print</span>(<span class="tk-s">"method               bytes      relative error"</span>)
+<span class="tk-k">for</span> name, bits, group <span class="tk-k">in</span> [(<span class="tk-s">"fp16"</span>, <span class="tk-k">None</span>, <span class="tk-k">None</span>), (<span class="tk-s">"int8 per tensor"</span>, <span class="tk-n">8</span>, <span class="tk-k">None</span>), (<span class="tk-s">"int4 per tensor"</span>, <span class="tk-n">4</span>, <span class="tk-k">None</span>),
+                          (<span class="tk-s">"int4 groups of 128"</span>, <span class="tk-n">4</span>, <span class="tk-n">128</span>), (<span class="tk-s">"int4 groups of 32"</span>, <span class="tk-n">4</span>, <span class="tk-n">32</span>)]:
+    <span class="tk-k">if</span> bits <span class="tk-k">is</span> <span class="tk-k">None</span>:
+        Wq, size = W.astype(np.float16).astype(float), W.size * <span class="tk-n">2</span>
+    <span class="tk-k">else</span>:
+        Wq, size = quantise(W, bits, group)
+    err = np.linalg.norm(Wq - W) / np.linalg.norm(W)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{name:<span class="tk-s">18s</span>}<span class="tk-s"> </span>{size / <span class="tk-n">1024</span>:<span class="tk-s">7.0f</span>}<span class="tk-s"> KB   </span>{err:<span class="tk-s">8.4f</span>}<span class="tk-s">"</span>)
+
+<span class="tk-c"># part 2: the trained character model of lesson 6.2, quantised and tested on held-out text</span>
+base = pickle.load(<span class="tk-f">open</span>(<span class="tk-s">"base_model.pkl"</span>, <span class="tk-s">"rb"</span>))
+text = <span class="tk-f">open</span>(<span class="tk-s">r"C:\Users\THATTSR\AppData\Local\Temp\g26\corpus.txt"</span>, encoding=<span class="tk-s">"utf8"</span>).read()
+chars, stoi = lm.make_vocab(text)
+test = lm.encode(text[<span class="tk-f">int</span>(<span class="tk-n">0.9</span> * <span class="tk-f">len</span>(text)):], stoi)
+X = np.stack([test[i:i + lm.CTX] <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">0</span>, <span class="tk-f">len</span>(test) - lm.CTX - <span class="tk-n">1</span>, <span class="tk-n">3</span>)])
+ref = lm.forward(base, X)[<span class="tk-n">2</span>].argmax(<span class="tk-n">1</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"\ncharacter model        test loss   same next char as full precision"</span>)
+<span class="tk-k">for</span> name, bits, group <span class="tk-k">in</span> [(<span class="tk-s">"full precision"</span>, <span class="tk-k">None</span>, <span class="tk-k">None</span>), (<span class="tk-s">"int8 per tensor"</span>, <span class="tk-n">8</span>, <span class="tk-k">None</span>), (<span class="tk-s">"int4 per tensor"</span>, <span class="tk-n">4</span>, <span class="tk-k">None</span>),
+                          (<span class="tk-s">"int4 groups of 32"</span>, <span class="tk-n">4</span>, <span class="tk-n">32</span>), (<span class="tk-s">"int3 groups of 32"</span>, <span class="tk-n">3</span>, <span class="tk-n">32</span>), (<span class="tk-s">"int2 groups of 32"</span>, <span class="tk-n">2</span>, <span class="tk-n">32</span>)]:
+    p = <span class="tk-f">dict</span>(base)
+    <span class="tk-k">if</span> bits:
+        <span class="tk-k">for</span> k <span class="tk-k">in</span> (<span class="tk-s">"W1"</span>, <span class="tk-s">"W2"</span>, <span class="tk-s">"C"</span>):
+            g = <span class="tk-k">None</span> <span class="tk-k">if</span> <span class="tk-k">not</span> group <span class="tk-k">else</span> group <span class="tk-k">if</span> base[k].shape[<span class="tk-n">1</span>] % group == <span class="tk-n">0</span> <span class="tk-k">else</span> base[k].shape[<span class="tk-n">1</span>]   <span class="tk-c"># else one scale per row</span>
+            p[k] = quantise(base[k], bits, g)[<span class="tk-n">0</span>]
+    agree = (lm.forward(p, X)[<span class="tk-n">2</span>].argmax(<span class="tk-n">1</span>) == ref).mean()
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{name:<span class="tk-s">20s</span>}<span class="tk-s">  </span>{lm.loss(p, test):<span class="tk-s">.3f</span>}<span class="tk-s">       </span>{agree:<span class="tk-s">6.1%</span>}<span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>method               bytes      relative error
+  fp16                   512 KB     0.0002
+  int8 per tensor        256 KB     0.0640
+  int4 per tensor        128 KB     0.8895
+  int4 groups of 128     132 KB     0.1658
+  int4 groups of 32      144 KB     0.1098
+
+character model        test loss   same next char as full precision
+  full precision        1.737       100.0%
+  int8 per tensor       1.738        98.3%
+  int4 per tensor       1.991        67.9%
+  int4 groups of 32     1.806        85.8%
+  int3 groups of 32     2.040        64.1%
+  int2 groups of 32     3.999        29.7%</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>quantise(W, bits, group)</code></strong> reshapes the matrix into groups (or one big group), computes each group's scale as its largest absolute value divided by the largest integer, rounds, clips, and multiplies back, so the result can be compared with the original directly. It also returns the storage size: weights at <code>bits</code> each, plus one 2-byte scale per group.</li>
+    <li><strong>Part 1</strong> builds a 256 × 1,024 matrix of small weights and plants 40 large outliers (0.6 against a typical 0.02). Large language models are known to have such outliers. The error is the size of the difference relative to the size of the matrix.</li>
+    <li><strong>Part 2</strong> loads the trained character model of lesson 6.2, quantises its three weight matrices, and measures two things on held-out text: the test loss, and how often the quantised model predicts the same next character as the original. For matrices whose width is not a multiple of 32, it uses one scale per row instead.</li>
+  </ul>
+  <h3>Reading the output</h3>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 184" role="img" aria-label="Memory against error for five storage formats">
+      <text x="0" y="14" class="v" style="font-size:12px">memory (KB)</text>
+      <text x="360" y="14" class="v" style="font-size:12px">relative error</text>
+      <text x="92" y="41.0" style="text-anchor:end">fp16</text>
+      <rect x="100" y="26" width="215.0" height="22" rx="5" class="box b"/>
+      <text x="321.0" y="41.0" class="v">512 KB</text>
+      <text x="92" y="71.0" style="text-anchor:end">int8 tensor</text>
+      <rect x="100" y="56" width="107.5" height="22" rx="5" class="box o"/>
+      <text x="213.5" y="71.0" class="v">256 KB</text>
+      <text x="92" y="101.0" style="text-anchor:end">int4 tensor</text>
+      <rect x="100" y="86" width="53.8" height="22" rx="5" class="box r"/>
+      <text x="159.8" y="101.0" class="v">128 KB</text>
+      <text x="92" y="131.0" style="text-anchor:end">int4 g128</text>
+      <rect x="100" y="116" width="55.4" height="22" rx="5" class="box t"/>
+      <text x="161.4" y="131.0" class="v">132 KB</text>
+      <text x="92" y="161.0" style="text-anchor:end">int4 g32</text>
+      <rect x="100" y="146" width="60.5" height="22" rx="5" class="box g"/>
+      <text x="166.5" y="161.0" class="v">144 KB</text>
+      <text x="362" y="41.0" style="text-anchor:end"></text>
+      <rect x="370" y="26" width="0.5" height="22" rx="5" class="box b"/>
+      <text x="376.0" y="41.0" class="v">0.000</text>
+      <text x="362" y="71.0" style="text-anchor:end"></text>
+      <rect x="370" y="56" width="15.4" height="22" rx="5" class="box o"/>
+      <text x="391.4" y="71.0" class="v">0.064</text>
+      <text x="362" y="101.0" style="text-anchor:end"></text>
+      <rect x="370" y="86" width="213.5" height="22" rx="5" class="box r"/>
+      <text x="589.5" y="101.0" class="v">0.889</text>
+      <text x="362" y="131.0" style="text-anchor:end"></text>
+      <rect x="370" y="116" width="39.8" height="22" rx="5" class="box t"/>
+      <text x="415.8" y="131.0" class="v">0.166</text>
+      <text x="362" y="161.0" style="text-anchor:end"></text>
+      <rect x="370" y="146" width="26.4" height="22" rx="5" class="box g"/>
+      <text x="402.4" y="161.0" class="v">0.110</text>
+    </svg></div>
+    <figcaption>The matrix with outliers from part 1. int4 with one scale for the whole tensor loses almost everything; giving each group of 32 weights its own scale costs 12% more memory and brings the error down eightfold.</figcaption>
+  </figure>
+  <ul>
+    <li><strong>fp16 is essentially exact</strong> (error 0.0002) at half the memory of 32-bit floats.</li>
+    <li><strong>int8 with one scale</strong> already has 6.4% error, because the outliers make the step size large. <strong>int4 with one scale</strong> loses almost everything (0.89): most small weights round to zero.</li>
+    <li><strong>Groups fix it.</strong> With a scale per 128 weights the error is 0.17, per 32 weights 0.11, for 4 to 16 KB more than plain int4. This is why practical 4-bit formats are group-wise.</li>
+    <li><strong>On the trained model,</strong> int8 is nearly free (loss 1.738 against 1.737, 98% the same predictions). int4 with groups costs a little (1.806, 86% the same), int3 noticeably more, and int2 breaks the model (loss 4.0).</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Small models suffer more</div>
+    <p>This model has about 50,000 parameters; large models are usually far more robust, and 4-bit versions of 7B to 70B models often score within a point or two of the original on benchmarks. But "often" is not "always": quality drops are uneven across tasks, and long reasoning, maths and code tend to suffer first. Always run your evaluation set on the quantised model.</p></div></div>
+</section>
+
+<section class="sec" id="formats">
+  <h2><span class="n">3</span>Formats you will meet</h2>
+  <ul>
+    <li><strong>GGUF</strong> (llama.cpp): files named like <code>Q4_K_M</code> or <code>Q8_0</code>, group-wise formats for CPUs and laptops.</li>
+    <li><strong>GPTQ and AWQ</strong>: 4-bit weights for GPU serving, chosen with calibration data.</li>
+    <li><strong>FP8</strong>: 8-bit floating point, supported in hardware by recent GPUs; often used for both weights and activations.</li>
+    <li><strong>KV cache quantisation</strong>: storing the cache in 8 bits, which doubles the users that fit (lesson 8.1).</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Try 8-bit first: it is usually indistinguishable from the original. Move to 4-bit group-wise when memory or speed requires it, and compare on your evaluation set, not only on general benchmarks. Prefer quantised files published by the model's makers or well-known maintainers, and record the exact format with the model version.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Lower the number of bits and watch where the 32 weights land.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 210" role="img" aria-label="Rounding to the grid: one scale against group scales">
+      <text x="0" y="54" class="v" style="font-size:12px">original</text>
+      <text x="0" y="114" class="v" style="font-size:12px">one scale</text>
+      <text x="0" y="174" class="v" style="font-size:12px">group scales</text>
+      <line x1="320" y1="30" x2="320" y2="190" class="ax" style="stroke-dasharray:3 4"/>
+      <text x="596.0" y="36" style="text-anchor:middle;font-size:11px">outlier</text>
+      <circle data-k="o0" class="box b" style="opacity:0.9;cx:413.9px;cy:50px;r:4px"/>
+      <circle data-k="a0" class="box o" style="opacity:0.9;cx:398.9px;cy:110px;r:4px"/>
+      <circle data-k="g0" class="box g" style="opacity:0.9;cx:398.9px;cy:170px;r:4px"/>
+      <circle data-k="o1" class="box b" style="opacity:0.9;cx:202.4px;cy:50px;r:4px"/>
+      <circle data-k="a1" class="box o" style="opacity:0.9;cx:201.7px;cy:110px;r:4px"/>
+      <circle data-k="g1" class="box g" style="opacity:0.9;cx:201.7px;cy:170px;r:4px"/>
+      <circle data-k="o2" class="box b" style="opacity:0.9;cx:339.2px;cy:50px;r:4px"/>
+      <circle data-k="a2" class="box o" style="opacity:0.9;cx:320.0px;cy:110px;r:4px"/>
+      <circle data-k="g2" class="box g" style="opacity:0.9;cx:320.0px;cy:170px;r:4px"/>
+      <circle data-k="o3" class="box b" style="opacity:0.9;cx:293.9px;cy:50px;r:4px"/>
+      <circle data-k="a3" class="box o" style="opacity:0.9;cx:280.6px;cy:110px;r:4px"/>
+      <circle data-k="g3" class="box g" style="opacity:0.9;cx:280.6px;cy:170px;r:4px"/>
+      <circle data-k="o4" class="box b" style="opacity:0.9;cx:299.2px;cy:50px;r:4px"/>
+      <circle data-k="a4" class="box o" style="opacity:0.9;cx:280.6px;cy:110px;r:4px"/>
+      <circle data-k="g4" class="box g" style="opacity:0.9;cx:280.6px;cy:170px;r:4px"/>
+      <circle data-k="o5" class="box b" style="opacity:0.9;cx:596.0px;cy:50px;r:4px"/>
+      <circle data-k="a5" class="box o" style="opacity:0.9;cx:596.0px;cy:110px;r:4px"/>
+      <circle data-k="g5" class="box g" style="opacity:0.9;cx:596.0px;cy:170px;r:4px"/>
+      <circle data-k="o6" class="box b" style="opacity:0.9;cx:227.1px;cy:50px;r:4px"/>
+      <circle data-k="a6" class="box o" style="opacity:0.9;cx:241.1px;cy:110px;r:4px"/>
+      <circle data-k="g6" class="box g" style="opacity:0.9;cx:241.1px;cy:170px;r:4px"/>
+      <circle data-k="o7" class="box b" style="opacity:0.9;cx:309.3px;cy:50px;r:4px"/>
+      <circle data-k="a7" class="box o" style="opacity:0.9;cx:320.0px;cy:110px;r:4px"/>
+      <circle data-k="g7" class="box g" style="opacity:0.9;cx:320.0px;cy:170px;r:4px"/>
+      <circle data-k="o8" class="box b" style="opacity:0.9;cx:280.2px;cy:50px;r:4px"/>
+      <circle data-k="a8" class="box o" style="opacity:0.9;cx:280.6px;cy:110px;r:4px"/>
+      <circle data-k="g8" class="box g" style="opacity:0.9;cx:276.3px;cy:170px;r:4px"/>
+      <circle data-k="o9" class="box b" style="opacity:0.9;cx:472.9px;cy:50px;r:4px"/>
+      <circle data-k="a9" class="box o" style="opacity:0.9;cx:477.7px;cy:110px;r:4px"/>
+      <circle data-k="g9" class="box g" style="opacity:0.9;cx:472.9px;cy:170px;r:4px"/>
+      <circle data-k="o10" class="box b" style="opacity:0.9;cx:330.4px;cy:50px;r:4px"/>
+      <circle data-k="a10" class="box o" style="opacity:0.9;cx:320.0px;cy:110px;r:4px"/>
+      <circle data-k="g10" class="box g" style="opacity:0.9;cx:320.0px;cy:170px;r:4px"/>
+      <circle data-k="o11" class="box b" style="opacity:0.9;cx:303.8px;cy:50px;r:4px"/>
+      <circle data-k="a11" class="box o" style="opacity:0.9;cx:320.0px;cy:110px;r:4px"/>
+      <circle data-k="g11" class="box g" style="opacity:0.9;cx:298.2px;cy:170px;r:4px"/>
+      <circle data-k="o12" class="box b" style="opacity:0.9;cx:307.1px;cy:50px;r:4px"/>
+      <circle data-k="a12" class="box o" style="opacity:0.9;cx:320.0px;cy:110px;r:4px"/>
+      <circle data-k="g12" class="box g" style="opacity:0.9;cx:298.2px;cy:170px;r:4px"/>
+      <circle data-k="o13" class="box b" style="opacity:0.9;cx:289.3px;cy:50px;r:4px"/>
+      <circle data-k="a13" class="box o" style="opacity:0.9;cx:280.6px;cy:110px;r:4px"/>
+      <circle data-k="g13" class="box g" style="opacity:0.9;cx:298.2px;cy:170px;r:4px"/>
+      <circle data-k="o14" class="box b" style="opacity:0.9;cx:271.5px;cy:50px;r:4px"/>
+      <circle data-k="a14" class="box o" style="opacity:0.9;cx:280.6px;cy:110px;r:4px"/>
+      <circle data-k="g14" class="box g" style="opacity:0.9;cx:276.3px;cy:170px;r:4px"/>
+      <circle data-k="o15" class="box b" style="opacity:0.9;cx:302.0px;cy:50px;r:4px"/>
+      <circle data-k="a15" class="box o" style="opacity:0.9;cx:320.0px;cy:110px;r:4px"/>
+      <circle data-k="g15" class="box g" style="opacity:0.9;cx:298.2px;cy:170px;r:4px"/>
+      <circle data-k="o16" class="box b" style="opacity:0.9;cx:342.2px;cy:50px;r:4px"/>
+      <circle data-k="a16" class="box o" style="opacity:0.9;cx:359.4px;cy:110px;r:4px"/>
+      <circle data-k="g16" class="box g" style="opacity:0.9;cx:340.3px;cy:170px;r:4px"/>
+      <circle data-k="o17" class="box b" style="opacity:0.9;cx:309.0px;cy:50px;r:4px"/>
+      <circle data-k="a17" class="box o" style="opacity:0.9;cx:320.0px;cy:110px;r:4px"/>
+      <circle data-k="g17" class="box g" style="opacity:0.9;cx:309.8px;cy:170px;r:4px"/>
+      <circle data-k="o18" class="box b" style="opacity:0.9;cx:364.1px;cy:50px;r:4px"/>
+      <circle data-k="a18" class="box o" style="opacity:0.9;cx:359.4px;cy:110px;r:4px"/>
+      <circle data-k="g18" class="box g" style="opacity:0.9;cx:360.6px;cy:170px;r:4px"/>
+      <circle data-k="o19" class="box b" style="opacity:0.9;cx:310.8px;cy:50px;r:4px"/>
+      <circle data-k="a19" class="box o" style="opacity:0.9;cx:320.0px;cy:110px;r:4px"/>
+      <circle data-k="g19" class="box g" style="opacity:0.9;cx:309.8px;cy:170px;r:4px"/>
+      <circle data-k="o20" class="box b" style="opacity:0.9;cx:321.1px;cy:50px;r:4px"/>
+      <circle data-k="a20" class="box o" style="opacity:0.9;cx:320.0px;cy:110px;r:4px"/>
+      <circle data-k="g20" class="box g" style="opacity:0.9;cx:320.0px;cy:170px;r:4px"/>
+      <circle data-k="o21" class="box b" style="opacity:0.9;cx:391.1px;cy:50px;r:4px"/>
+      <circle data-k="a21" class="box o" style="opacity:0.9;cx:398.9px;cy:110px;r:4px"/>
+      <circle data-k="g21" class="box g" style="opacity:0.9;cx:391.1px;cy:170px;r:4px"/>
+      <circle data-k="o22" class="box b" style="opacity:0.9;cx:345.1px;cy:50px;r:4px"/>
+      <circle data-k="a22" class="box o" style="opacity:0.9;cx:359.4px;cy:110px;r:4px"/>
+      <circle data-k="g22" class="box g" style="opacity:0.9;cx:340.3px;cy:170px;r:4px"/>
+      <circle data-k="o23" class="box b" style="opacity:0.9;cx:296.8px;cy:50px;r:4px"/>
+      <circle data-k="a23" class="box o" style="opacity:0.9;cx:280.6px;cy:110px;r:4px"/>
+      <circle data-k="g23" class="box g" style="opacity:0.9;cx:299.7px;cy:170px;r:4px"/>
+      <circle data-k="o24" class="box b" style="opacity:0.9;cx:311.6px;cy:50px;r:4px"/>
+      <circle data-k="a24" class="box o" style="opacity:0.9;cx:320.0px;cy:110px;r:4px"/>
+      <circle data-k="g24" class="box g" style="opacity:0.9;cx:307.3px;cy:170px;r:4px"/>
+      <circle data-k="o25" class="box b" style="opacity:0.9;cx:344.9px;cy:50px;r:4px"/>
+      <circle data-k="a25" class="box o" style="opacity:0.9;cx:359.4px;cy:110px;r:4px"/>
+      <circle data-k="g25" class="box g" style="opacity:0.9;cx:345.4px;cy:170px;r:4px"/>
+      <circle data-k="o26" class="box b" style="opacity:0.9;cx:409.0px;cy:50px;r:4px"/>
+      <circle data-k="a26" class="box o" style="opacity:0.9;cx:398.9px;cy:110px;r:4px"/>
+      <circle data-k="g26" class="box g" style="opacity:0.9;cx:409.0px;cy:170px;r:4px"/>
+      <circle data-k="o27" class="box b" style="opacity:0.9;cx:307.6px;cy:50px;r:4px"/>
+      <circle data-k="a27" class="box o" style="opacity:0.9;cx:320.0px;cy:110px;r:4px"/>
+      <circle data-k="g27" class="box g" style="opacity:0.9;cx:307.3px;cy:170px;r:4px"/>
+      <circle data-k="o28" class="box b" style="opacity:0.9;cx:308.8px;cy:50px;r:4px"/>
+      <circle data-k="a28" class="box o" style="opacity:0.9;cx:320.0px;cy:110px;r:4px"/>
+      <circle data-k="g28" class="box g" style="opacity:0.9;cx:307.3px;cy:170px;r:4px"/>
+      <circle data-k="o29" class="box b" style="opacity:0.9;cx:366.1px;cy:50px;r:4px"/>
+      <circle data-k="a29" class="box o" style="opacity:0.9;cx:359.4px;cy:110px;r:4px"/>
+      <circle data-k="g29" class="box g" style="opacity:0.9;cx:370.9px;cy:170px;r:4px"/>
+      <circle data-k="o30" class="box b" style="opacity:0.9;cx:279.2px;cy:50px;r:4px"/>
+      <circle data-k="a30" class="box o" style="opacity:0.9;cx:280.6px;cy:110px;r:4px"/>
+      <circle data-k="g30" class="box g" style="opacity:0.9;cx:281.9px;cy:170px;r:4px"/>
+      <circle data-k="o31" class="box b" style="opacity:0.9;cx:306.6px;cy:50px;r:4px"/>
+      <circle data-k="a31" class="box o" style="opacity:0.9;cx:320.0px;cy:110px;r:4px"/>
+      <circle data-k="g31" class="box g" style="opacity:0.9;cx:307.3px;cy:170px;r:4px"/>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>32 weights with one outlier, quantised with the same rule as quant.py.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["8 bit","6 bit","4 bit","3 bit","2 bit"],"interval":1300,"start":2,"notes":["<b>8 bits<\/b>: 255 levels. Error 0.01 with one scale, 0.00 with a scale per group of 8.","<b>6 bits<\/b>: 63 levels. Error 0.04 with one scale, 0.02 with a scale per group of 8.","<b>4 bits<\/b>: 15 levels. Error 0.17 with one scale, 0.11 with a scale per group of 8.","<b>3 bits<\/b>: 7 levels. Error 0.33 with one scale, 0.17 with a scale per group of 8.","<b>2 bits<\/b>: 3 levels. Error 0.69 with one scale, 0.54 with a scale per group of 8."],"frames":[{"o0":{"cx":413.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a0":{"cx":413.4,"cy":110,"r":4,"o":0.9,"c":"box o"},"g0":{"cx":413.4,"cy":170,"r":4,"o":0.9,"c":"box g"},"o1":{"cx":202.4,"cy":50,"r":4,"o":0.9,"c":"box b"},"a1":{"cx":202.6,"cy":110,"r":4,"o":0.9,"c":"box o"},"g1":{"cx":202.6,"cy":170,"r":4,"o":0.9,"c":"box g"},"o2":{"cx":339.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a2":{"cx":339.6,"cy":110,"r":4,"o":0.9,"c":"box o"},"g2":{"cx":339.6,"cy":170,"r":4,"o":0.9,"c":"box g"},"o3":{"cx":293.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a3":{"cx":293.9,"cy":110,"r":4,"o":0.9,"c":"box o"},"g3":{"cx":293.9,"cy":170,"r":4,"o":0.9,"c":"box g"},"o4":{"cx":299.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a4":{"cx":298.3,"cy":110,"r":4,"o":0.9,"c":"box o"},"g4":{"cx":298.3,"cy":170,"r":4,"o":0.9,"c":"box g"},"o5":{"cx":596.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a5":{"cx":596.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g5":{"cx":596.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o6":{"cx":227.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a6":{"cx":226.6,"cy":110,"r":4,"o":0.9,"c":"box o"},"g6":{"cx":226.6,"cy":170,"r":4,"o":0.9,"c":"box g"},"o7":{"cx":309.3,"cy":50,"r":4,"o":0.9,"c":"box b"},"a7":{"cx":309.1,"cy":110,"r":4,"o":0.9,"c":"box o"},"g7":{"cx":309.1,"cy":170,"r":4,"o":0.9,"c":"box g"},"o8":{"cx":280.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a8":{"cx":280.9,"cy":110,"r":4,"o":0.9,"c":"box o"},"g8":{"cx":280.3,"cy":170,"r":4,"o":0.9,"c":"box g"},"o9":{"cx":472.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a9":{"cx":472.1,"cy":110,"r":4,"o":0.9,"c":"box o"},"g9":{"cx":472.9,"cy":170,"r":4,"o":0.9,"c":"box g"},"o10":{"cx":330.4,"cy":50,"r":4,"o":0.9,"c":"box b"},"a10":{"cx":330.9,"cy":110,"r":4,"o":0.9,"c":"box o"},"g10":{"cx":330.8,"cy":170,"r":4,"o":0.9,"c":"box g"},"o11":{"cx":303.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a11":{"cx":304.8,"cy":110,"r":4,"o":0.9,"c":"box o"},"g11":{"cx":304.4,"cy":170,"r":4,"o":0.9,"c":"box g"},"o12":{"cx":307.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a12":{"cx":307.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g12":{"cx":306.8,"cy":170,"r":4,"o":0.9,"c":"box g"},"o13":{"cx":289.3,"cy":50,"r":4,"o":0.9,"c":"box b"},"a13":{"cx":289.6,"cy":110,"r":4,"o":0.9,"c":"box o"},"g13":{"cx":288.7,"cy":170,"r":4,"o":0.9,"c":"box g"},"o14":{"cx":271.5,"cy":50,"r":4,"o":0.9,"c":"box b"},"a14":{"cx":272.2,"cy":110,"r":4,"o":0.9,"c":"box o"},"g14":{"cx":271.9,"cy":170,"r":4,"o":0.9,"c":"box g"},"o15":{"cx":302.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a15":{"cx":302.6,"cy":110,"r":4,"o":0.9,"c":"box o"},"g15":{"cx":301.9,"cy":170,"r":4,"o":0.9,"c":"box g"},"o16":{"cx":342.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a16":{"cx":341.7,"cy":110,"r":4,"o":0.9,"c":"box o"},"g16":{"cx":342.4,"cy":170,"r":4,"o":0.9,"c":"box g"},"o17":{"cx":309.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a17":{"cx":309.1,"cy":110,"r":4,"o":0.9,"c":"box o"},"g17":{"cx":308.8,"cy":170,"r":4,"o":0.9,"c":"box g"},"o18":{"cx":364.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a18":{"cx":363.5,"cy":110,"r":4,"o":0.9,"c":"box o"},"g18":{"cx":364.2,"cy":170,"r":4,"o":0.9,"c":"box g"},"o19":{"cx":310.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a19":{"cx":311.3,"cy":110,"r":4,"o":0.9,"c":"box o"},"g19":{"cx":311.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o20":{"cx":321.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a20":{"cx":322.2,"cy":110,"r":4,"o":0.9,"c":"box o"},"g20":{"cx":321.1,"cy":170,"r":4,"o":0.9,"c":"box g"},"o21":{"cx":391.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a21":{"cx":391.7,"cy":110,"r":4,"o":0.9,"c":"box o"},"g21":{"cx":391.1,"cy":170,"r":4,"o":0.9,"c":"box g"},"o22":{"cx":345.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a22":{"cx":346.1,"cy":110,"r":4,"o":0.9,"c":"box o"},"g22":{"cx":345.2,"cy":170,"r":4,"o":0.9,"c":"box g"},"o23":{"cx":296.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a23":{"cx":296.1,"cy":110,"r":4,"o":0.9,"c":"box o"},"g23":{"cx":296.5,"cy":170,"r":4,"o":0.9,"c":"box g"},"o24":{"cx":311.6,"cy":50,"r":4,"o":0.9,"c":"box b"},"a24":{"cx":311.3,"cy":110,"r":4,"o":0.9,"c":"box o"},"g24":{"cx":311.6,"cy":170,"r":4,"o":0.9,"c":"box g"},"o25":{"cx":344.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a25":{"cx":343.9,"cy":110,"r":4,"o":0.9,"c":"box o"},"g25":{"cx":344.5,"cy":170,"r":4,"o":0.9,"c":"box g"},"o26":{"cx":409.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a26":{"cx":409.1,"cy":110,"r":4,"o":0.9,"c":"box o"},"g26":{"cx":409.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o27":{"cx":307.6,"cy":50,"r":4,"o":0.9,"c":"box b"},"a27":{"cx":307.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g27":{"cx":307.4,"cy":170,"r":4,"o":0.9,"c":"box g"},"o28":{"cx":308.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a28":{"cx":309.1,"cy":110,"r":4,"o":0.9,"c":"box o"},"g28":{"cx":308.8,"cy":170,"r":4,"o":0.9,"c":"box g"},"o29":{"cx":366.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a29":{"cx":365.6,"cy":110,"r":4,"o":0.9,"c":"box o"},"g29":{"cx":366.3,"cy":170,"r":4,"o":0.9,"c":"box g"},"o30":{"cx":279.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a30":{"cx":278.7,"cy":110,"r":4,"o":0.9,"c":"box o"},"g30":{"cx":279.3,"cy":170,"r":4,"o":0.9,"c":"box g"},"o31":{"cx":306.6,"cy":50,"r":4,"o":0.9,"c":"box b"},"a31":{"cx":307.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g31":{"cx":306.7,"cy":170,"r":4,"o":0.9,"c":"box g"}},{"o0":{"cx":413.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a0":{"cx":417.9,"cy":110,"r":4,"o":0.9,"c":"box o"},"g0":{"cx":417.9,"cy":170,"r":4,"o":0.9,"c":"box g"},"o1":{"cx":202.4,"cy":50,"r":4,"o":0.9,"c":"box b"},"a1":{"cx":204.3,"cy":110,"r":4,"o":0.9,"c":"box o"},"g1":{"cx":204.3,"cy":170,"r":4,"o":0.9,"c":"box g"},"o2":{"cx":339.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a2":{"cx":337.8,"cy":110,"r":4,"o":0.9,"c":"box o"},"g2":{"cx":337.8,"cy":170,"r":4,"o":0.9,"c":"box g"},"o3":{"cx":293.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a3":{"cx":293.3,"cy":110,"r":4,"o":0.9,"c":"box o"},"g3":{"cx":293.3,"cy":170,"r":4,"o":0.9,"c":"box g"},"o4":{"cx":299.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a4":{"cx":302.2,"cy":110,"r":4,"o":0.9,"c":"box o"},"g4":{"cx":302.2,"cy":170,"r":4,"o":0.9,"c":"box g"},"o5":{"cx":596.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a5":{"cx":596.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g5":{"cx":596.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o6":{"cx":227.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a6":{"cx":231.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g6":{"cx":231.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o7":{"cx":309.3,"cy":50,"r":4,"o":0.9,"c":"box b"},"a7":{"cx":311.1,"cy":110,"r":4,"o":0.9,"c":"box o"},"g7":{"cx":311.1,"cy":170,"r":4,"o":0.9,"c":"box g"},"o8":{"cx":280.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a8":{"cx":284.4,"cy":110,"r":4,"o":0.9,"c":"box o"},"g8":{"cx":280.6,"cy":170,"r":4,"o":0.9,"c":"box g"},"o9":{"cx":472.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a9":{"cx":471.4,"cy":110,"r":4,"o":0.9,"c":"box o"},"g9":{"cx":472.9,"cy":170,"r":4,"o":0.9,"c":"box g"},"o10":{"cx":330.4,"cy":50,"r":4,"o":0.9,"c":"box b"},"a10":{"cx":328.9,"cy":110,"r":4,"o":0.9,"c":"box o"},"g10":{"cx":329.9,"cy":170,"r":4,"o":0.9,"c":"box g"},"o11":{"cx":303.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a11":{"cx":302.2,"cy":110,"r":4,"o":0.9,"c":"box o"},"g11":{"cx":305.2,"cy":170,"r":4,"o":0.9,"c":"box g"},"o12":{"cx":307.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a12":{"cx":311.1,"cy":110,"r":4,"o":0.9,"c":"box o"},"g12":{"cx":305.2,"cy":170,"r":4,"o":0.9,"c":"box g"},"o13":{"cx":289.3,"cy":50,"r":4,"o":0.9,"c":"box b"},"a13":{"cx":293.3,"cy":110,"r":4,"o":0.9,"c":"box o"},"g13":{"cx":290.4,"cy":170,"r":4,"o":0.9,"c":"box g"},"o14":{"cx":271.5,"cy":50,"r":4,"o":0.9,"c":"box b"},"a14":{"cx":275.5,"cy":110,"r":4,"o":0.9,"c":"box o"},"g14":{"cx":270.7,"cy":170,"r":4,"o":0.9,"c":"box g"},"o15":{"cx":302.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a15":{"cx":302.2,"cy":110,"r":4,"o":0.9,"c":"box o"},"g15":{"cx":300.3,"cy":170,"r":4,"o":0.9,"c":"box g"},"o16":{"cx":342.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a16":{"cx":337.8,"cy":110,"r":4,"o":0.9,"c":"box o"},"g16":{"cx":342.9,"cy":170,"r":4,"o":0.9,"c":"box g"},"o17":{"cx":309.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a17":{"cx":311.1,"cy":110,"r":4,"o":0.9,"c":"box o"},"g17":{"cx":308.5,"cy":170,"r":4,"o":0.9,"c":"box g"},"o18":{"cx":364.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a18":{"cx":364.5,"cy":110,"r":4,"o":0.9,"c":"box o"},"g18":{"cx":363.6,"cy":170,"r":4,"o":0.9,"c":"box g"},"o19":{"cx":310.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a19":{"cx":311.1,"cy":110,"r":4,"o":0.9,"c":"box o"},"g19":{"cx":310.8,"cy":170,"r":4,"o":0.9,"c":"box g"},"o20":{"cx":321.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a20":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g20":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o21":{"cx":391.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a21":{"cx":391.2,"cy":110,"r":4,"o":0.9,"c":"box o"},"g21":{"cx":391.1,"cy":170,"r":4,"o":0.9,"c":"box g"},"o22":{"cx":345.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a22":{"cx":346.7,"cy":110,"r":4,"o":0.9,"c":"box o"},"g22":{"cx":345.2,"cy":170,"r":4,"o":0.9,"c":"box g"},"o23":{"cx":296.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a23":{"cx":293.3,"cy":110,"r":4,"o":0.9,"c":"box o"},"g23":{"cx":297.1,"cy":170,"r":4,"o":0.9,"c":"box g"},"o24":{"cx":311.6,"cy":50,"r":4,"o":0.9,"c":"box b"},"a24":{"cx":311.1,"cy":110,"r":4,"o":0.9,"c":"box o"},"g24":{"cx":311.4,"cy":170,"r":4,"o":0.9,"c":"box g"},"o25":{"cx":344.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a25":{"cx":346.7,"cy":110,"r":4,"o":0.9,"c":"box o"},"g25":{"cx":345.8,"cy":170,"r":4,"o":0.9,"c":"box g"},"o26":{"cx":409.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a26":{"cx":409.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g26":{"cx":409.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o27":{"cx":307.6,"cy":50,"r":4,"o":0.9,"c":"box b"},"a27":{"cx":311.1,"cy":110,"r":4,"o":0.9,"c":"box o"},"g27":{"cx":308.5,"cy":170,"r":4,"o":0.9,"c":"box g"},"o28":{"cx":308.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a28":{"cx":311.1,"cy":110,"r":4,"o":0.9,"c":"box o"},"g28":{"cx":308.5,"cy":170,"r":4,"o":0.9,"c":"box g"},"o29":{"cx":366.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a29":{"cx":364.5,"cy":110,"r":4,"o":0.9,"c":"box o"},"g29":{"cx":365.9,"cy":170,"r":4,"o":0.9,"c":"box g"},"o30":{"cx":279.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a30":{"cx":275.5,"cy":110,"r":4,"o":0.9,"c":"box o"},"g30":{"cx":279.8,"cy":170,"r":4,"o":0.9,"c":"box g"},"o31":{"cx":306.6,"cy":50,"r":4,"o":0.9,"c":"box b"},"a31":{"cx":302.2,"cy":110,"r":4,"o":0.9,"c":"box o"},"g31":{"cx":305.6,"cy":170,"r":4,"o":0.9,"c":"box g"}},{"o0":{"cx":413.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a0":{"cx":398.9,"cy":110,"r":4,"o":0.9,"c":"box o"},"g0":{"cx":398.9,"cy":170,"r":4,"o":0.9,"c":"box g"},"o1":{"cx":202.4,"cy":50,"r":4,"o":0.9,"c":"box b"},"a1":{"cx":201.7,"cy":110,"r":4,"o":0.9,"c":"box o"},"g1":{"cx":201.7,"cy":170,"r":4,"o":0.9,"c":"box g"},"o2":{"cx":339.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a2":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g2":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o3":{"cx":293.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a3":{"cx":280.6,"cy":110,"r":4,"o":0.9,"c":"box o"},"g3":{"cx":280.6,"cy":170,"r":4,"o":0.9,"c":"box g"},"o4":{"cx":299.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a4":{"cx":280.6,"cy":110,"r":4,"o":0.9,"c":"box o"},"g4":{"cx":280.6,"cy":170,"r":4,"o":0.9,"c":"box g"},"o5":{"cx":596.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a5":{"cx":596.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g5":{"cx":596.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o6":{"cx":227.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a6":{"cx":241.1,"cy":110,"r":4,"o":0.9,"c":"box o"},"g6":{"cx":241.1,"cy":170,"r":4,"o":0.9,"c":"box g"},"o7":{"cx":309.3,"cy":50,"r":4,"o":0.9,"c":"box b"},"a7":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g7":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o8":{"cx":280.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a8":{"cx":280.6,"cy":110,"r":4,"o":0.9,"c":"box o"},"g8":{"cx":276.3,"cy":170,"r":4,"o":0.9,"c":"box g"},"o9":{"cx":472.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a9":{"cx":477.7,"cy":110,"r":4,"o":0.9,"c":"box o"},"g9":{"cx":472.9,"cy":170,"r":4,"o":0.9,"c":"box g"},"o10":{"cx":330.4,"cy":50,"r":4,"o":0.9,"c":"box b"},"a10":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g10":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o11":{"cx":303.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a11":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g11":{"cx":298.2,"cy":170,"r":4,"o":0.9,"c":"box g"},"o12":{"cx":307.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a12":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g12":{"cx":298.2,"cy":170,"r":4,"o":0.9,"c":"box g"},"o13":{"cx":289.3,"cy":50,"r":4,"o":0.9,"c":"box b"},"a13":{"cx":280.6,"cy":110,"r":4,"o":0.9,"c":"box o"},"g13":{"cx":298.2,"cy":170,"r":4,"o":0.9,"c":"box g"},"o14":{"cx":271.5,"cy":50,"r":4,"o":0.9,"c":"box b"},"a14":{"cx":280.6,"cy":110,"r":4,"o":0.9,"c":"box o"},"g14":{"cx":276.3,"cy":170,"r":4,"o":0.9,"c":"box g"},"o15":{"cx":302.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a15":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g15":{"cx":298.2,"cy":170,"r":4,"o":0.9,"c":"box g"},"o16":{"cx":342.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a16":{"cx":359.4,"cy":110,"r":4,"o":0.9,"c":"box o"},"g16":{"cx":340.3,"cy":170,"r":4,"o":0.9,"c":"box g"},"o17":{"cx":309.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a17":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g17":{"cx":309.8,"cy":170,"r":4,"o":0.9,"c":"box g"},"o18":{"cx":364.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a18":{"cx":359.4,"cy":110,"r":4,"o":0.9,"c":"box o"},"g18":{"cx":360.6,"cy":170,"r":4,"o":0.9,"c":"box g"},"o19":{"cx":310.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a19":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g19":{"cx":309.8,"cy":170,"r":4,"o":0.9,"c":"box g"},"o20":{"cx":321.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a20":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g20":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o21":{"cx":391.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a21":{"cx":398.9,"cy":110,"r":4,"o":0.9,"c":"box o"},"g21":{"cx":391.1,"cy":170,"r":4,"o":0.9,"c":"box g"},"o22":{"cx":345.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a22":{"cx":359.4,"cy":110,"r":4,"o":0.9,"c":"box o"},"g22":{"cx":340.3,"cy":170,"r":4,"o":0.9,"c":"box g"},"o23":{"cx":296.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a23":{"cx":280.6,"cy":110,"r":4,"o":0.9,"c":"box o"},"g23":{"cx":299.7,"cy":170,"r":4,"o":0.9,"c":"box g"},"o24":{"cx":311.6,"cy":50,"r":4,"o":0.9,"c":"box b"},"a24":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g24":{"cx":307.3,"cy":170,"r":4,"o":0.9,"c":"box g"},"o25":{"cx":344.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a25":{"cx":359.4,"cy":110,"r":4,"o":0.9,"c":"box o"},"g25":{"cx":345.4,"cy":170,"r":4,"o":0.9,"c":"box g"},"o26":{"cx":409.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a26":{"cx":398.9,"cy":110,"r":4,"o":0.9,"c":"box o"},"g26":{"cx":409.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o27":{"cx":307.6,"cy":50,"r":4,"o":0.9,"c":"box b"},"a27":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g27":{"cx":307.3,"cy":170,"r":4,"o":0.9,"c":"box g"},"o28":{"cx":308.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a28":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g28":{"cx":307.3,"cy":170,"r":4,"o":0.9,"c":"box g"},"o29":{"cx":366.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a29":{"cx":359.4,"cy":110,"r":4,"o":0.9,"c":"box o"},"g29":{"cx":370.9,"cy":170,"r":4,"o":0.9,"c":"box g"},"o30":{"cx":279.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a30":{"cx":280.6,"cy":110,"r":4,"o":0.9,"c":"box o"},"g30":{"cx":281.9,"cy":170,"r":4,"o":0.9,"c":"box g"},"o31":{"cx":306.6,"cy":50,"r":4,"o":0.9,"c":"box b"},"a31":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g31":{"cx":307.3,"cy":170,"r":4,"o":0.9,"c":"box g"}},{"o0":{"cx":413.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a0":{"cx":412.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g0":{"cx":412.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o1":{"cx":202.4,"cy":50,"r":4,"o":0.9,"c":"box b"},"a1":{"cx":228.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g1":{"cx":228.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o2":{"cx":339.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a2":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g2":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o3":{"cx":293.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a3":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g3":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o4":{"cx":299.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a4":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g4":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o5":{"cx":596.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a5":{"cx":596.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g5":{"cx":596.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o6":{"cx":227.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a6":{"cx":228.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g6":{"cx":228.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o7":{"cx":309.3,"cy":50,"r":4,"o":0.9,"c":"box b"},"a7":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g7":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o8":{"cx":280.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a8":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g8":{"cx":269.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o9":{"cx":472.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a9":{"cx":504.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g9":{"cx":472.9,"cy":170,"r":4,"o":0.9,"c":"box g"},"o10":{"cx":330.4,"cy":50,"r":4,"o":0.9,"c":"box b"},"a10":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g10":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o11":{"cx":303.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a11":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g11":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o12":{"cx":307.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a12":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g12":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o13":{"cx":289.3,"cy":50,"r":4,"o":0.9,"c":"box b"},"a13":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g13":{"cx":269.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o14":{"cx":271.5,"cy":50,"r":4,"o":0.9,"c":"box b"},"a14":{"cx":228.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g14":{"cx":269.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o15":{"cx":302.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a15":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g15":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o16":{"cx":342.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a16":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g16":{"cx":343.7,"cy":170,"r":4,"o":0.9,"c":"box g"},"o17":{"cx":309.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a17":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g17":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o18":{"cx":364.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a18":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g18":{"cx":367.4,"cy":170,"r":4,"o":0.9,"c":"box g"},"o19":{"cx":310.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a19":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g19":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o20":{"cx":321.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a20":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g20":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o21":{"cx":391.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a21":{"cx":412.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g21":{"cx":391.1,"cy":170,"r":4,"o":0.9,"c":"box g"},"o22":{"cx":345.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a22":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g22":{"cx":343.7,"cy":170,"r":4,"o":0.9,"c":"box g"},"o23":{"cx":296.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a23":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g23":{"cx":296.3,"cy":170,"r":4,"o":0.9,"c":"box g"},"o24":{"cx":311.6,"cy":50,"r":4,"o":0.9,"c":"box b"},"a24":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g24":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o25":{"cx":344.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a25":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g25":{"cx":349.7,"cy":170,"r":4,"o":0.9,"c":"box g"},"o26":{"cx":409.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a26":{"cx":412.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g26":{"cx":409.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o27":{"cx":307.6,"cy":50,"r":4,"o":0.9,"c":"box b"},"a27":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g27":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o28":{"cx":308.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a28":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g28":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o29":{"cx":366.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a29":{"cx":412.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g29":{"cx":379.3,"cy":170,"r":4,"o":0.9,"c":"box g"},"o30":{"cx":279.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a30":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g30":{"cx":290.3,"cy":170,"r":4,"o":0.9,"c":"box g"},"o31":{"cx":306.6,"cy":50,"r":4,"o":0.9,"c":"box b"},"a31":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g31":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"}},{"o0":{"cx":413.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a0":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g0":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o1":{"cx":202.4,"cy":50,"r":4,"o":0.9,"c":"box b"},"a1":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g1":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o2":{"cx":339.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a2":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g2":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o3":{"cx":293.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a3":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g3":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o4":{"cx":299.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a4":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g4":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o5":{"cx":596.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a5":{"cx":596.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g5":{"cx":596.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o6":{"cx":227.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a6":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g6":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o7":{"cx":309.3,"cy":50,"r":4,"o":0.9,"c":"box b"},"a7":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g7":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o8":{"cx":280.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a8":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g8":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o9":{"cx":472.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a9":{"cx":596.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g9":{"cx":472.9,"cy":170,"r":4,"o":0.9,"c":"box g"},"o10":{"cx":330.4,"cy":50,"r":4,"o":0.9,"c":"box b"},"a10":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g10":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o11":{"cx":303.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a11":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g11":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o12":{"cx":307.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a12":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g12":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o13":{"cx":289.3,"cy":50,"r":4,"o":0.9,"c":"box b"},"a13":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g13":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o14":{"cx":271.5,"cy":50,"r":4,"o":0.9,"c":"box b"},"a14":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g14":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o15":{"cx":302.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a15":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g15":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o16":{"cx":342.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a16":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g16":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o17":{"cx":309.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a17":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g17":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o18":{"cx":364.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a18":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g18":{"cx":391.1,"cy":170,"r":4,"o":0.9,"c":"box g"},"o19":{"cx":310.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a19":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g19":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o20":{"cx":321.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a20":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g20":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o21":{"cx":391.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a21":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g21":{"cx":391.1,"cy":170,"r":4,"o":0.9,"c":"box g"},"o22":{"cx":345.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a22":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g22":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o23":{"cx":296.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a23":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g23":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o24":{"cx":311.6,"cy":50,"r":4,"o":0.9,"c":"box b"},"a24":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g24":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o25":{"cx":344.9,"cy":50,"r":4,"o":0.9,"c":"box b"},"a25":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g25":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o26":{"cx":409.0,"cy":50,"r":4,"o":0.9,"c":"box b"},"a26":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g26":{"cx":409.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o27":{"cx":307.6,"cy":50,"r":4,"o":0.9,"c":"box b"},"a27":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g27":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o28":{"cx":308.8,"cy":50,"r":4,"o":0.9,"c":"box b"},"a28":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g28":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o29":{"cx":366.1,"cy":50,"r":4,"o":0.9,"c":"box b"},"a29":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g29":{"cx":409.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o30":{"cx":279.2,"cy":50,"r":4,"o":0.9,"c":"box b"},"a30":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g30":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"},"o31":{"cx":306.6,"cy":50,"r":4,"o":0.9,"c":"box b"},"a31":{"cx":320.0,"cy":110,"r":4,"o":0.9,"c":"box o"},"g31":{"cx":320.0,"cy":170,"r":4,"o":0.9,"c":"box g"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>With one scale, the outlier sets the step size, so at 4 bits 13 of the 32 weights round to zero.</li>
+    <li>With a scale per group, only the outlier's group pays for it; the other groups keep fine steps.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why does one outlier hurt per-tensor quantisation so much?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The scale is set by the largest absolute value. One weight 30 times larger than the rest makes the step size 30 times larger, so most ordinary weights fall between the first steps and round to zero or one level.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">What does group-wise quantisation cost?</span><span class="chev"></span></summary>
+    <div class="ans"><p>One extra scale per group: with groups of 32 and 2-byte scales, about half a bit more per weight. Here 144 KB instead of 128 KB, for an eight times smaller error.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "Should we serve our model in 4-bit?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>It depends on the measured trade-off. 4-bit cuts weight memory to a quarter and speeds up memory-bound decoding, but can lower quality, especially for small models and reasoning-heavy tasks. Compare fp16, 8-bit and 4-bit group-wise versions on our evaluation set and latency benchmark, and choose the smallest that passes the gate.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Quantisation trades a measured amount of accuracy for memory and speed.</p>
+  <ul>
+    <li>Integer × scale, with the scale from the largest value in its group.</li>
+    <li>Outliers ruin per-tensor scales; group-wise scales fix it cheaply.</li>
+    <li>Here: int8 nearly free, int4 groups a small loss, int2 broken.</li>
+    <li>Evaluate the quantised model on your own tasks.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>batching and throughput</strong>. Serving many users at once.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>
