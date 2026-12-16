@@ -330,6 +330,72 @@ IVF, 64 of 256 lists: 23.13 ms per query, recall@10 98%</pre></div></div>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>With pgvector a retrieval query is literally SQL: <code>SELECT id, text FROM chunks WHERE updated &gt;= '2026-01-01' AND 'everyone' = ANY(groups) ORDER BY embedding &lt;=&gt; :query_vector LIMIT 5;</code> where <code>&lt;=&gt;</code> is the cosine-distance operator. The ANN index plays the role a B-tree index plays for <code>ORDER BY</code> on a normal column.</p></div></div>
 </section>
 
+<section class="sec" id="exact-cost">
+  <h2><span class="n">4</span>The cost of exact search, by hand</h2>
+  <p>Exact (brute-force) search computes the similarity of the query with every stored vector and keeps the top k. With normalised vectors that is one dot product each:</p>
+  <ul>
+    <li>100,000 chunks × 768 dimensions = 76.8 million multiply-adds per query. A CPU doing about a billion per second needs roughly <strong>0.08 s</strong>: fine.</li>
+    <li>10 million chunks: 7.68 billion multiply-adds, about <strong>8 s</strong> per query on the same CPU: far too slow for chat.</li>
+    <li>Memory: 10 million × 768 × 4 bytes = <strong>30.7 GB</strong> of float32 vectors.</li>
+  </ul>
+  <p>Below a few hundred thousand vectors, exact search is simple, exact and fast enough. Above that, approximate indexes (section 2) trade a little recall for orders of magnitude in speed.</p>
+</section>
+
+<section class="sec" id="hnsw">
+  <h2><span class="n">5</span>How HNSW finds neighbours</h2>
+  <p>HNSW (hierarchical navigable small world) is the most common approximate index. It builds a graph in which each vector is linked to a few of its nearest neighbours, in several layers: a sparse top layer with long links, denser layers below with short links.</p>
+  <ol>
+    <li>Start at an entry point in the top layer.</li>
+    <li>Move to whichever linked node is closest to the query, until no neighbour is closer.</li>
+    <li>Drop one layer and repeat from there, with shorter, more precise links.</li>
+    <li>In the bottom layer, keep a list of the best candidates (its size is the <code>ef</code> setting) and return the top k.</li>
+  </ol>
+  <p>A search visits a few hundred to a few thousand vectors instead of millions. Larger <code>ef</code> and more links per node raise recall and cost; the index needs memory for the links and time to build.</p>
+  <div class="callout c-extra"><div class="ci">+</div><div><div class="ct">Extra · IVF and product quantisation</div><p>IVF (inverted file) clusters the vectors with k-means and searches only the few clusters nearest the query. Product quantisation compresses each vector by splitting it into parts and storing each part as the id of its nearest code, cutting memory by 10 to 30 times at some loss of precision. Large indexes often combine both.</p></div></div>
+</section>
+
+<section class="sec" id="threshold">
+  <h2><span class="n">6</span>Top-k and a similarity threshold</h2>
+  <p>"Return the top 5" always returns 5 chunks, even for a question the documents cannot answer: the five least bad matches. A <strong>threshold</strong> on the score adds "unless they are all weak":</p>
+  <ul>
+    <li><strong>Choose it on labelled data:</strong> look at the scores of correct and incorrect top results on the test set and pick a value that removes most irrelevant results while keeping most correct ones.</li>
+    <li><strong>It is model-specific:</strong> a cosine of 0.6 means different things for different embedding models, and changes when the model changes.</li>
+    <li><strong>Use it to refuse:</strong> no chunk above the threshold is a strong signal to answer "I don't know" (lesson 4.7).</li>
+  </ul>
+</section>
+
+<section class="sec" id="filters">
+  <h2><span class="n">7</span>Metadata filters: before or after the search</h2>
+  <p>Questions often come with conditions: only this product, only documents the user may read, only the current version (lesson 4.8).</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Post-filtering</div>
+    <p>Search first, then drop results that fail the filter. Simple, but if 9 of the top 10 are filtered out, only one result is left.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Pre-filtering</div>
+    <p>Search only among vectors that pass the filter. Always returns k valid results; needs an index that supports filters efficiently, which most vector databases now do.</p></div></div>
+  <p>For permissions, filter before (or inside) the search, so restricted content never even appears as a candidate.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How does approximate nearest-neighbour search work, and what does it trade?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Indexes such as HNSW navigate a graph of neighbouring vectors, or IVF searches only nearby clusters, so each query examines a small fraction of the vectors. The trade is a small loss of recall (occasionally missing a true neighbour) for orders-of-magnitude speed, tuned by parameters such as ef or the number of clusters searched.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">When is exact search enough?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Up to a few hundred thousand vectors, where a brute-force dot product takes milliseconds to tens of milliseconds; it is exact and needs no index tuning. Above that, or under strict latency, use an approximate index.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you apply permissions in vector search?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Store access groups with each vector and filter inside or before the search with the user's groups, so unauthorised chunks are never candidates; never rely on the prompt to hide them.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"You need a vector database from day one."</div><div class="d">Small collections work fine with an array and a dot product; add an index when size or latency requires it.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Top-k results are always relevant."</div><div class="d">Top-k always returns k items; use a score threshold to detect when nothing relevant exists.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Approximate means inaccurate."</div><div class="d">Well-tuned indexes reach very high recall; measure recall against exact search on your data.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Drag the number of lists searched and watch recall rise with the work done.</p>

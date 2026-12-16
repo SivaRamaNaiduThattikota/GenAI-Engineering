@@ -291,6 +291,67 @@ no titles    LSA, 16 dimensions:   hit@1  43%  hit@5  73%</pre></div></div>
     <p>As lesson 2.2 warned: vectors from different models are not comparable. Changing the embedding model means re-embedding every chunk, so record the model name and version with the index.</p></div></div>
 </section>
 
+<section class="sec" id="formulas">
+  <h2><span class="n">5</span>The formulas: TF, IDF and cosine</h2>
+  <p>The embedding model of section 2 starts from TF-IDF vectors. The three formulas:</p>
+  <ul>
+    <li><strong>Term frequency</strong>: <code>tf(w, d)</code> = how many times word <code>w</code> occurs in chunk <code>d</code>.</li>
+    <li><strong>Inverse document frequency</strong>: <code>idf(w) = log((1 + N) / (1 + df(w))) + 1</code>, where <code>N</code> is the number of chunks and <code>df(w)</code> the number of chunks containing <code>w</code>. Rare words get a high weight, words in every chunk a low one.</li>
+    <li><strong>TF-IDF weight</strong>: <code>tf × idf</code> for each word, giving one vector per chunk; <strong>cosine similarity</strong> compares the question's vector with each chunk's (lesson 2.2).</li>
+  </ul>
+  <h3>A worked example, by hand</h3>
+  <p>Three chunks: A "refund within 14 days", B "invoice emailed monthly", C "refund via invoice credit". N = 3. Natural logs.</p>
+  <ul>
+    <li>"refund" is in A and C: df = 2, idf = log(4/3) + 1 = 0.288 + 1 = <strong>1.288</strong>.</li>
+    <li>"days" is only in A: df = 1, idf = log(4/2) + 1 = 0.693 + 1 = <strong>1.693</strong>.</li>
+    <li>"invoice" is in B and C: idf = 1.288.</li>
+    <li>Question "refund days": its vector has refund 1.288 and days 1.693. Chunk A has both words, chunk C only "refund", chunk B neither. Cosine ranks A first, then C, and B gets 0.</li>
+  </ul>
+  <p>The rarer word "days" counts more than "refund", which appears in two chunks. That is the whole idea of IDF: words that distinguish chunks matter more than words that many chunks share.</p>
+</section>
+
+<section class="sec" id="dense-models">
+  <h2><span class="n">6</span>How neural embedding models are trained</h2>
+  <p>TF-IDF only matches words that appear. Neural embedding models learn meaning: they are trained with a contrastive objective (lesson 7.3) on millions of pairs that belong together, a question and the passage that answers it, a title and its article, two paraphrases, so that matching pairs get close vectors and other pairs in the batch are pushed apart. That is how "money back" ends up near "refund" without sharing a word.</p>
+  <ul>
+    <li><strong>Dimension:</strong> 384 to 3,072 numbers per vector. More dimensions can hold more detail but cost storage and search time (lesson 10.6's numbers).</li>
+    <li><strong>Maximum input length:</strong> text beyond the model's limit is cut off silently; check it against your chunk size.</li>
+    <li><strong>Query and document prefixes:</strong> some models expect "query:" and "passage:" prefixes; without them, quality drops.</li>
+  </ul>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>TF-IDF search is like <code>WHERE text LIKE '%refund%'</code> with a smart ranking; neural embeddings are like a fuzzy match on meaning, as if every word had been mapped to a synonym group first. One finds exact codes and names reliably, the other finds paraphrases, which is why lesson 4.5 combines them.</p></div></div>
+</section>
+
+<section class="sec" id="metrics-by-hand">
+  <h2><span class="n">7</span>Did retrieval work? Recall@k and MRR by hand</h2>
+  <p>Four test questions, each with one correct chunk, and the rank at which the search returned it: question 1 at rank 1, question 2 at rank 3, question 3 at rank 2, question 4 not in the top 5.</p>
+  <ul>
+    <li><strong>Hit rate (recall) at 1</strong> = questions with the right chunk at rank 1 ÷ questions = 1 / 4 = <strong>25%</strong>.</li>
+    <li><strong>Recall at 3</strong> = 3 / 4 = <strong>75%</strong> (ranks 1, 3 and 2 are within the top 3).</li>
+    <li><strong>MRR</strong> (mean reciprocal rank) = average of 1/rank, with 0 when missed: (1/1 + 1/3 + 1/2 + 0) / 4 = (1 + 0.333 + 0.5 + 0) / 4 = <strong>0.458</strong>.</li>
+  </ul>
+  <p>Recall at k says whether the answer reaches the model at all if you send k chunks; MRR says how near the top it is, which matters when only the first few chunks are used.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">What is the difference between sparse and dense retrieval?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Sparse retrieval (TF-IDF, BM25) represents text by weighted word counts and matches exact words, strong for names, codes and rare terms. Dense retrieval uses learned embeddings that capture meaning and match paraphrases, but can miss exact identifiers. Hybrid search combines both.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you evaluate an embedding model for your use case?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Build a labelled set of real questions with their correct chunks, embed your chunks with each candidate model, and compare recall at k and MRR, along with cost, speed, dimension and input-length limits. Public leaderboards are only a shortlist.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Why does IDF matter?</span><span class="chev"></span></summary>
+    <div class="ans"><p>It down-weights words that appear in many chunks and up-weights rare, distinguishing words, so a match on a specific term counts more than a match on a common one.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Bigger embedding dimensions are always better."</div><div class="d">They cost storage and speed; many smaller models match larger ones on real tasks. Measure.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Embeddings understand everything."</div><div class="d">They are weak on exact numbers, codes and negation ('not covered' can be close to 'covered').</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Any embedding model works with any index."</div><div class="d">Queries and documents must be embedded with the same model and version; mixing them breaks similarity.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Pick a question and see which chunks the embedding model ranks highest.</p>

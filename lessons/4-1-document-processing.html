@@ -546,6 +546,74 @@ faq.html           page -  'Where is my data stored?'         89 chars
     <p>Keep the original files and record a hash of each (lesson 2.6) so only changed files are reprocessed; store the extracted text so you can inspect and diff it; record the extractor and its version in the metadata; and remove or mask personal data here, before it is copied into indexes and prompts. When answers are wrong, look at the extracted text first: it is the most common cause.</p></div></div>
 </section>
 
+<section class="sec" id="scans">
+  <h2><span class="n">6</span>Scanned documents and OCR</h2>
+  <p>A scanned PDF is a picture of text: no text layer at all, so the parsers of section 3 return nothing. Two ways in:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">OCR</div>
+    <p>Optical character recognition turns the pixels into characters, line by line, with a confidence score per word. Fast and cheap; weak on handwriting, poor scans and complex layouts.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">A vision model</div>
+    <p>Reads the page image directly and can describe tables, charts and layout as well as text (lessons 7.1, 7.2). Slower and more expensive per page; better on messy documents.</p></div></div>
+  <p>Detect which pages need it: a page whose text layer has almost no characters but whose file is large is probably an image. Store the OCR confidence with the text, so low-confidence pages can be flagged instead of silently indexed with errors.</p>
+</section>
+
+<section class="sec" id="tables">
+  <h2><span class="n">7</span>Tables: keeping rows and columns together</h2>
+  <p>Tables break naive text extraction: a PDF stores the cells as separate pieces of text, and reading them in order can mix columns. "Starter | $0 | 5 GB" becomes "Starter $0 Team $49 5 GB 500 GB". Three rules:</p>
+  <ul>
+    <li><strong>Extract tables as tables</strong> (the layout analysis of section 3, or the HTML and Word structure of sections 2 and 4), not as running text.</li>
+    <li><strong>Write each row as a sentence-like record with its headers:</strong> "Plan: Team. Price per month: $49. Storage: 500 GB." A row on its own then still means something when it is retrieved without the rest of the table.</li>
+    <li><strong>Keep the whole table too</strong> for questions that compare rows ("which plan has the most storage?").</li>
+  </ul>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Turning each table row into "header: value" text is the same idea as unpivoting a wide table before loading it: every value carries its column name with it, so it can be understood out of context.</p></div></div>
+</section>
+
+<section class="sec" id="cleaning">
+  <h2><span class="n">8</span>Cleaning before indexing</h2>
+  <ul>
+    <li><strong>Boilerplate:</strong> navigation menus, cookie banners, "related articles" lists and footers repeat on every page and pollute search results. Remove them (section 2).</li>
+    <li><strong>Page headers and footers in PDFs:</strong> "Company confidential, page 7 of 40" in the middle of a paragraph breaks sentences. Detect lines that repeat on most pages and drop them.</li>
+    <li><strong>Hyphenation and line breaks:</strong> "invoi- ces" at a line end must become "invoices", or neither search nor the model will see the word.</li>
+    <li><strong>Encoding problems:</strong> broken characters ("Ã©" for "é") come from reading a file with the wrong encoding; fix at the source.</li>
+  </ul>
+</section>
+
+<section class="sec" id="record-example">
+  <h2><span class="n">9</span>A worked example: one good record</h2>
+  <p>Every later stage depends on what the record keeps. For one section of a help article, a useful record holds:</p>
+  <ul>
+    <li><code>doc_id</code>: "billing", stable across updates, so a new version replaces the old (lesson 4.8).</li>
+    <li><code>title</code> and <code>section</code>: "Billing and invoices", "Failed payments", for contextual headers (lesson 9.2) and citations (lesson 4.7).</li>
+    <li><code>text</code>: the cleaned section text.</li>
+    <li><code>source</code>: the URL or file path and the page number, so a person can open it.</li>
+    <li><code>updated</code>: "2026-08-20", for freshness rules.</li>
+    <li><code>groups</code>: ["everyone"], for permissions.</li>
+    <li><code>parser</code>: name and version of the extractor, so a bad parser release can be traced and re-run.</li>
+  </ul>
+  <p>Fields that seem unnecessary on day one (updated, groups, parser) are the ones that are impossible to add later without re-processing everything.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">10</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Why is document processing the most important step of a RAG pipeline?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Everything later can only work with what extraction produced. Lost tables, merged columns, boilerplate and missing metadata cannot be fixed by better embeddings or prompts; they show up as retrieval misses and wrong answers that are hard to trace back.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you handle PDFs with tables and scanned pages?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Detect page types; use the text layer with layout analysis for digital pages, OCR or a vision model for scans; extract tables as tables and store rows as self-describing records plus the whole table; keep page numbers and confidence scores; and spot-check a sample against the originals.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What metadata would you store with each chunk?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Document id, title, section path, source location (URL, page), last-updated date, version, access groups, language, and the parser version. They power citations, freshness, permissions, filtering and debugging.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"PDF text extraction is solved."</div><div class="d">Text order, tables, columns, headers and scans still break extractors. Inspect samples of every document type.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The model will ignore the boilerplate."</div><div class="d">Boilerplate gets retrieved instead of real content and wastes context. Remove it before indexing.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Metadata can be added later."</div><div class="d">Adding it later means re-processing everything. Capture it at extraction.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Switch between the two extractions of the same PDF page.</p>

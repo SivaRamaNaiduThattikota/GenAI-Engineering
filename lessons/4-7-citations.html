@@ -219,6 +219,75 @@ extractive answers over 30 questions: 16 contain the right fact, 30 pass the che
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Show citations as links to the exact document and section (the metadata from lesson 4.1 is what makes this possible). Decide what happens when checks fail: retry with the problems listed (lesson 3.3), show the answer with a warning, or fall back to "I don't know". Log every failure with the question and sources, since they are your best material for improving retrieval and prompts. Some APIs offer built-in citation features that return the exact quoted spans; they still need the same checks.</p></div></div>
 </section>
 
+<section class="sec" id="prompt-anatomy">
+  <h2><span class="n">4</span>A worked example: the grounded prompt, part by part</h2>
+  <p>A grounded prompt has five parts, each fixing one failure:</p>
+  <ol>
+    <li><strong>The rule:</strong> "Answer only from the numbered sources below." Without it, the model mixes in its own knowledge, which may be outdated or wrong for this company.</li>
+    <li><strong>The citation format:</strong> "After each sentence, write the number of the source it comes from, like [2]." A fixed format can be checked by code (section 3).</li>
+    <li><strong>The refusal:</strong> "If the sources do not contain the answer, reply exactly: I don't know." A fixed phrase can be detected and counted.</li>
+    <li><strong>The sources:</strong> numbered, each with its title and section, clearly separated from the instructions, and marked as data, not instructions (lesson 3.2).</li>
+    <li><strong>The question</strong> last, after the sources, so it is closest to where the answer begins.</li>
+  </ol>
+  <p>For the question "How long are backups kept on Team?" with source [1] "Backups are kept for 30 days on the Team plan..." the expected answer is "Backups are kept for 30 days on the Team plan. [1]": one sentence, one citation, checkable.</p>
+</section>
+
+<section class="sec" id="granularity">
+  <h2><span class="n">5</span>How fine should citations be?</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Per document</div>
+    <p>Easy, but a 40-page document is no help to someone checking one claim.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Per chunk or section</div>
+    <p>The usual choice: the citation opens the exact section, with a link and page number (lesson 4.1's metadata).</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Per quoted sentence</div>
+    <p>The strongest: the answer quotes or points to the exact supporting sentence, which can be highlighted. Required in legal, medical and finance settings.</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>A citation is drill-through: from a number on the summary page to the rows that make it up. A total that cannot be drilled into is not trusted in finance; an answer that cannot be traced to a source should not be either.</p></div></div>
+</section>
+
+<section class="sec" id="conflicts">
+  <h2><span class="n">6</span>Missing, partial and conflicting sources</h2>
+  <ul>
+    <li><strong>Missing:</strong> nothing relevant was retrieved. Refuse rather than answer from general knowledge; a score threshold (lesson 4.4) makes this decision before the model is called.</li>
+    <li><strong>Partial:</strong> the sources answer part of the question. Answer that part, cite it, and say clearly what is not covered.</li>
+    <li><strong>Conflicting:</strong> two sources disagree, often an old and a new version. Prefer the newer by its date, or show both with their dates; better still, make sure only current versions are indexed (lesson 4.8).</li>
+  </ul>
+</section>
+
+<section class="sec" id="checks">
+  <h2><span class="n">7</span>Ways to check grounding</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Word overlap</div>
+    <p>Every answer sentence must share enough words or numbers with its cited source. Cheap and strict about numbers; misses paraphrases. Section 3's checker works this way.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Entailment models</div>
+    <p>A small classifier (natural language inference) decides whether the source supports, contradicts or is neutral to each sentence. Handles paraphrase; one more model to run.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">An LLM judge</div>
+    <p>A second model call asks whether each claim is supported by its source. Flexible and good with nuance; slower, and must be validated against human labels (lesson 4.9).</p></div></div>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you reduce hallucinations in a RAG system?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Retrieve well (hybrid search, reranking, good chunks), instruct the model to answer only from numbered sources with citations and a fixed refusal phrase, refuse when retrieval finds nothing above a threshold, check the answer against the sources in code, and measure faithfulness on a test set.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you verify that an answer is supported by its citations?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Check that every cited number exists, then that each sentence is supported by its source: word and number overlap for a fast strict check, an entailment model or an LLM judge for paraphrases. Unsupported answers are replaced by a refusal or sent for review.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What should the system do when sources conflict?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Prefer current, authoritative versions by metadata, ideally by indexing only current versions; if a conflict remains, show both with their dates or sources and let the user decide, rather than silently picking one.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A citation proves the answer is right."</div><div class="d">The model can cite a source that does not support the sentence. Check support, not just presence.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Grounding instructions stop all hallucination."</div><div class="d">They reduce it. Checks in code and measurement are still needed.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Refusing is a failure."</div><div class="d">Refusing when the sources do not answer is the correct behaviour and builds trust.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Pick a candidate answer and see which rule catches it.</p>

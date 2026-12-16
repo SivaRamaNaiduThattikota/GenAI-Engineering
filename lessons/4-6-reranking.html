@@ -174,6 +174,64 @@ Which role can manage billing?
     <p>If the right chunk is not among the candidates, no reranker can bring it back. Measure the first stage with recall@k for the k you rerank, and the reranker with hit@1 or MRR after reranking.</p></div></div>
 </section>
 
+<section class="sec" id="cross-encoder">
+  <h2><span class="n">4</span>Bi-encoders and cross-encoders</h2>
+  <p>The two stages use two different kinds of model, and the difference explains why reranking is both better and slower:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Bi-encoder (first stage)</div>
+    <p>Encodes the question and each chunk separately into vectors and compares them with a dot product. Chunk vectors are computed once at ingestion, so searching millions is fast. But the question and the chunk never "see" each other inside the model.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Cross-encoder (reranker)</div>
+    <p>Reads the question and one chunk together as a single input and outputs a relevance score. Attention can compare every question word with every chunk word, so it judges relevance much better, but it must run once per candidate, at query time.</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>The first stage is an indexed lookup that narrows millions of rows to a hundred candidates; the reranker is an expensive calculated column that you can afford to compute only on those hundred, never on the whole table.</p></div></div>
+</section>
+
+<section class="sec" id="rerank-cost">
+  <h2><span class="n">5</span>A worked example: what reranking costs</h2>
+  <ul>
+    <li>Rerank the top 50 candidates, each about 300 tokens plus a 20-token question: 50 × 320 = 16,000 tokens through the cross-encoder per query.</li>
+    <li>A small cross-encoder on a GPU processing about 100,000 tokens per second: 16,000 ÷ 100,000 = <strong>0.16 s</strong> added latency.</li>
+    <li>Reranking only the top 20: 6,400 tokens, about 0.06 s.</li>
+    <li>With an LLM as the reranker at 1,000 tokens per second of prefill per request, 16,000 tokens would take 16 s: why dedicated cross-encoders are used for this step.</li>
+  </ul>
+  <p>The size of the candidate list is the main knob: enough candidates that the right chunk is usually among them (measure recall at 50 of the first stage), few enough to fit the latency budget.</p>
+</section>
+
+<section class="sec" id="ndcg">
+  <h2><span class="n">6</span>Measuring ranking: NDCG by hand</h2>
+  <p>Recall and MRR (lesson 4.3) consider one correct chunk. When several results have graded relevance (2 = answers the question, 1 = related, 0 = unrelated), <strong>NDCG</strong> rewards putting the best ones first. For a top 3 of relevance (1, 2, 0):</p>
+  <ul>
+    <li>DCG = Σ rel / log₂(rank + 1) = 1/log₂2 + 2/log₂3 + 0/log₂4 = 1/1 + 2/1.585 + 0 = 1 + 1.262 = <strong>2.262</strong>.</li>
+    <li>The ideal order (2, 1, 0): 2/1 + 1/1.585 + 0 = 2 + 0.631 = <strong>2.631</strong>.</li>
+    <li>NDCG = 2.262 / 2.631 = <strong>0.86</strong>. A reranker that swaps the first two results raises it to 1.0.</li>
+  </ul>
+</section>
+
+<section class="sec" id="llm-rerank">
+  <h2><span class="n">7</span>Using an LLM to rerank</h2>
+  <p>A general LLM can also rerank: give it the question and a numbered list of candidates and ask for the most relevant ones in order, or ask for a relevance score per candidate. It handles subtle relevance well and needs no training, but costs more and adds latency, and its output must be validated (numbers that exist, no duplicates). It suits low-volume, high-value searches; dedicated rerankers suit everything else.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Why rerank, and why not use the reranker for the whole search?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The first stage (bi-encoder or BM25) is fast because document vectors are precomputed, but it judges relevance coarsely. A cross-encoder reads question and chunk together and judges much better, but runs once per candidate at query time, so it is only affordable on a short candidate list.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you choose how many candidates to rerank?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Measure recall at N of the first stage on a labelled set to see how many candidates are needed to include the right chunk most of the time, then pick the largest N that fits the latency budget, often 20 to 100.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What is NDCG?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Normalised discounted cumulative gain: sum of graded relevance divided by log₂(rank + 1), so good results lower down count less, divided by the same sum for the ideal order. 1.0 means perfect ordering.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A reranker can fix a bad first stage."</div><div class="d">It can only reorder what it receives; if the right chunk is not among the candidates, reranking cannot find it.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Rerankers are too slow for production."</div><div class="d">Small cross-encoders on 20 to 50 candidates add tens to a few hundred milliseconds.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"An LLM is always the best reranker."</div><div class="d">It can be excellent but is slow and costly at volume; dedicated rerankers are the usual choice.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Pick a question and compare the first-stage order with the reranked order.</p>

@@ -234,6 +234,63 @@ correct = the answer gives the same facts as the reference."""</span>
   </ul>
 </section>
 
+<section class="sec" id="formulas">
+  <h2><span class="n">5</span>The metrics, with formulas</h2>
+  <p>A RAG evaluation measures the two halves separately, because a wrong answer can come from either:</p>
+  <ul>
+    <li><strong>Retrieval recall at k</strong> = questions whose correct chunk is in the top k ÷ questions.</li>
+    <li><strong>Precision at k</strong> = relevant chunks in the top k ÷ k: how much of the context is useful.</li>
+    <li><strong>MRR</strong> = mean of 1 / rank of the first correct chunk (0 if missed).</li>
+    <li><strong>Answer correctness</strong> = answers that contain the expected fact ÷ answerable questions.</li>
+    <li><strong>Faithfulness</strong> = answer sentences supported by their cited sources ÷ answer sentences.</li>
+    <li><strong>Refusal accuracy</strong> = unanswerable questions correctly answered with "I don't know" ÷ unanswerable questions.</li>
+  </ul>
+  <h3>A worked example, by hand</h3>
+  <p>Ten answerable questions and two unanswerable ones. Retrieval found the right chunk in the top 3 for 8 of the 10: recall@3 = <strong>80%</strong>. Of the 8, the answer was correct for 7; of the 2 with failed retrieval, 0 were correct: correctness = 7 / 10 = <strong>70%</strong>. One of the two unanswerable questions got "I don't know": refusal accuracy = <strong>50%</strong>.</p>
+  <p>Reading it: 2 of the 3 wrong answers are retrieval failures (fix search first); 1 is a generation failure with the right chunk available (fix the prompt or model); and the system answers questions it should refuse (add a threshold).</p>
+</section>
+
+<section class="sec" id="judge-validation">
+  <h2><span class="n">6</span>Validating the judge</h2>
+  <p>An LLM judge (section 3) is itself a model that can be wrong. Before trusting its scores, compare it with human labels on a sample of 50 to 100 answers:</p>
+  <ul>
+    <li><strong>Agreement</strong> = answers where judge and human agree ÷ answers.</li>
+    <li><strong>Cohen's kappa</strong> corrects agreement for chance: <code>κ = (p_observed − p_chance) / (1 − p_chance)</code>.</li>
+  </ul>
+  <p>Example: on 100 answers the judge and a person agree on 90. The person marked 70 as good and the judge 72. Chance agreement = 0.70 × 0.72 + 0.30 × 0.28 = 0.504 + 0.084 = 0.588. Kappa = (0.90 − 0.588) / (1 − 0.588) = 0.312 / 0.412 = <strong>0.76</strong>, usually read as substantial agreement. A kappa below about 0.6 means the judge needs a better rubric, examples, or a stronger model before its scores are used in a release gate.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Validating the judge is like reconciling a new report against the finance system before anyone uses it: run both on the same period and check they agree. A measure nobody has reconciled is not a measure you can manage by.</p></div></div>
+</section>
+
+<section class="sec" id="size">
+  <h2><span class="n">7</span>How many questions, and which ones</h2>
+  <ul>
+    <li><strong>Size:</strong> about 50 questions show whether something is badly broken; a few hundred are needed to tell two good versions apart (lesson 10.4: 90% on 100 questions is about ±6 points).</li>
+    <li><strong>Coverage:</strong> every document type, every major topic, easy and hard questions, follow-ups, questions with numbers and codes, and unanswerable questions.</li>
+    <li><strong>Source:</strong> real user questions from logs or support tickets beat invented ones; write invented ones only to fill gaps.</li>
+    <li><strong>Maintenance:</strong> add every production failure as a new case (lesson 6.8), and version the set so scores are only compared on the same version (lesson 6.1).</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you evaluate a RAG system?</span><span class="chev"></span></summary>
+    <div class="ans"><p>With a labelled set of real questions (answerable and unanswerable), measure retrieval (recall at k, MRR) and generation (correctness, faithfulness to citations, refusal accuracy) separately, so failures can be attributed. Use automatic checks where possible and an LLM judge validated against human labels for the rest, and track the scores per version.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Retrieval recall is 95% but answers are often wrong. Where do you look?</span><span class="chev"></span></summary>
+    <div class="ans"><p>At generation: the right chunk reaches the model but the answer is wrong. Check whether the answer is actually inside the retrieved text (chunking, lesson 9.2), the prompt and citation rules, conflicting sources in the context, and the model; read the failing cases.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you know an LLM judge is reliable?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Compare it with human labels on a sample and compute agreement and Cohen's kappa; improve the rubric and examples until agreement is high; re-check after changing the judge model or prompt.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"One overall accuracy number is enough."</div><div class="d">Separate retrieval and generation metrics show where to fix; one number hides it.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"An LLM judge is objective."</div><div class="d">It has biases (length, style, its own answers). Validate it against people.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A test set is built once."</div><div class="d">It grows with every production failure and is versioned.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Switch between the five pipelines and watch all four numbers at once.</p>

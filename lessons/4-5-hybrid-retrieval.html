@@ -217,6 +217,74 @@ where the two disagree (top article of each):
   </ul>
 </section>
 
+<section class="sec" id="bm25-by-hand">
+  <h2><span class="n">4</span>A worked example: BM25 by hand</h2>
+  <p>BM25 scores a chunk for a query by adding, for each query word, an IDF weight times a saturated term frequency:</p>
+  <p style="text-align:center"><code>score = Σ idf(w) × tf × (k1 + 1) / (tf + k1 × (1 − b + b × len / avglen))</code></p>
+  <p>with the usual <code>k1 = 1.5</code> and <code>b = 0.75</code>. Take one query word with <code>idf = 1.2</code> in a chunk of average length (<code>len / avglen = 1</code>), so the length part is 1:</p>
+  <ul>
+    <li>tf = 1: 1.2 × 1 × 2.5 / (1 + 1.5) = 1.2 × 2.5 / 2.5 = <strong>1.20</strong>.</li>
+    <li>tf = 2: 1.2 × 2 × 2.5 / (2 + 1.5) = 6 / 3.5 = <strong>1.71</strong>.</li>
+    <li>tf = 10: 1.2 × 10 × 2.5 / 11.5 = 30 / 11.5 = <strong>2.61</strong>.</li>
+  </ul>
+  <p>Ten occurrences score only about twice as much as one: repetition is rewarded, but with diminishing returns (saturation), so a chunk cannot win by repeating a word. If the chunk is twice the average length, the denominator for tf = 1 becomes 1 + 1.5 × (0.25 + 1.5) = 3.625 and the score drops to 0.83: long chunks are penalised slightly, because they contain many words by chance.</p>
+</section>
+
+<section class="sec" id="rrf-by-hand">
+  <h2><span class="n">5</span>A worked example: reciprocal rank fusion by hand</h2>
+  <p>RRF combines rankings by giving each item <code>1 / (k + rank)</code> from every list, with <code>k = 60</code>, and adding them up:</p>
+  <ul>
+    <li>Chunk A: rank 1 in keyword search, rank 4 in dense search: 1/61 + 1/64 = 0.01639 + 0.01563 = <strong>0.03202</strong>.</li>
+    <li>Chunk B: rank 3 in keyword, rank 1 in dense: 1/63 + 1/61 = 0.01587 + 0.01639 = <strong>0.03226</strong>.</li>
+    <li>Chunk C: rank 2 in keyword, not found by dense: 1/62 = <strong>0.01613</strong>.</li>
+  </ul>
+  <p>B wins narrowly over A, and C, found by only one method, falls behind both. RRF uses only ranks, never raw scores, which is why it can combine BM25 scores (unbounded) and cosine similarities (between −1 and 1) without any rescaling.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>RRF is like combining two league tables by rank: <code>RANKX</code> over each measure, then a sum of <code>1 / (60 + rank)</code>. Ranking first avoids comparing measures that are on different scales, exactly as you would not add revenue in euros to a satisfaction score.</p></div></div>
+</section>
+
+<section class="sec" id="expansion">
+  <h2><span class="n">6</span>Query expansion and synonyms</h2>
+  <p>Keyword search misses when users and documents use different words: "money back" against "refund", "sign-on" against "SSO". Two cheap fixes before reaching for a model:</p>
+  <ul>
+    <li><strong>A synonym list</strong> for the domain: when a query contains "money back", also search "refund". Built from search logs of queries that found nothing.</li>
+    <li><strong>Expanding acronyms and codes:</strong> "SSO" to "single sign-on", product codes to product names.</li>
+  </ul>
+  <p>Model-based expansion (lesson 9.1) does the same with an LLM call. Dense search covers many paraphrases on its own, which is one reason hybrid search is the default.</p>
+</section>
+
+<section class="sec" id="which-wins">
+  <h2><span class="n">7</span>When each method wins</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Keyword wins</div>
+    <p>Exact identifiers (error codes like E-3007, invoice numbers, product SKUs), names, rare technical terms, and quoted phrases.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Dense wins</div>
+    <p>Paraphrases, vague descriptions ("my stuff disappeared"), questions phrased very differently from the documents, and other languages with multilingual models.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Hybrid</div>
+    <p>Real query logs mix both kinds, so fusing the two rankings is rarely worse than the better of the two alone and often better than both.</p></div></div>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Explain BM25.</span><span class="chev"></span></summary>
+    <div class="ans"><p>A keyword ranking function: for each query word it adds IDF (rarer words count more) times a term-frequency factor that grows with repetitions but saturates (k1), normalised for chunk length (b). It is the default in search engines and a strong baseline for retrieval.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What is reciprocal rank fusion and why use it?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A way to merge rankings: each item scores the sum of 1/(k + rank) over the lists it appears in, with k around 60. It needs no score normalisation, is robust, and rewards items ranked well by several methods.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">When would you use hybrid search?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Almost always for user-facing search over company documents: keyword search for identifiers and exact terms, dense search for paraphrases, fused by RRF, then optionally reranked. Measure each alone and fused on a labelled set.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Dense retrieval has replaced keyword search."</div><div class="d">Keyword search still wins on codes, names and rare terms; most strong systems are hybrid.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"You can add BM25 and cosine scores."</div><div class="d">They are on different scales; fuse by rank (RRF) or normalise carefully.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"More repetitions of a word mean more relevance."</div><div class="d">BM25 saturates on purpose; ten mentions score only about twice as much as one.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Pick a question and compare the keyword, dense and fused top 4.</p>

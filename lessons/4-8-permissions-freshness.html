@@ -165,6 +165,66 @@ after deleting 'export': ['plans#1', 'backups#2', 'regions#1']
   </ul>
 </section>
 
+<section class="sec" id="acl-models">
+  <h2><span class="n">3</span>How permissions are represented</h2>
+  <p>Document systems describe access in different ways, and the index must copy them faithfully:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Groups on documents</div>
+    <p>Each document lists the groups that may read it ("everyone", "staff", "sales"). The user's groups come from the identity provider at query time. This is the model used in this lesson.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Inherited permissions</div>
+    <p>File shares and wikis grant access by folder or space, inherited by everything inside. The ingestion must resolve inheritance into explicit groups per document, and redo it when a folder's permissions change.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Per-record rules</div>
+    <p>Customer data, tickets and CRM records are visible by owner, region or account. These are better queried live through tools with the user's identity (lesson 5.3) than copied into an index.</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>This is row-level security. In Power BI a role filters the table with a DAX rule such as <code>[OwnerEmail] = USERPRINCIPALNAME()</code> before any visual sees the rows. Retrieval must do the same: filter the chunks by the user's groups before ranking, never hide rows after the fact.</p></div></div>
+</section>
+
+<section class="sec" id="pre-post">
+  <h2><span class="n">4</span>A worked example: why filtering after ranking fails</h2>
+  <p>A sales user asks "What discount can I offer?". The index has 100 chunks; 10 are staff-only, and 3 of those are the most similar to the question.</p>
+  <ul>
+    <li><strong>Filter after ranking, top 3:</strong> the top 3 are all staff-only; after filtering, the user gets 0 chunks, and the system answers "I don't know" even though a sales document exists at rank 4.</li>
+    <li><strong>Worse, if the filter is skipped by a bug</strong> or applied in the prompt ("do not use staff documents"), the staff-only text reaches the model and can appear in the answer.</li>
+    <li><strong>Filter before ranking:</strong> the search runs over the 90 allowed chunks; the sales document comes first, and restricted text never leaves the index.</li>
+  </ul>
+</section>
+
+<section class="sec" id="sync">
+  <h2><span class="n">5</span>Keeping the index in sync</h2>
+  <ul>
+    <li><strong>Updates:</strong> a changed document replaces all its old chunks in one operation (upsert by document id), so no mix of old and new chunks remains.</li>
+    <li><strong>Deletions:</strong> a deleted or unpublished document is removed from the index promptly. A deletion that is not propagated is a data leak waiting to happen, and may break legal obligations such as the right to erasure.</li>
+    <li><strong>Permission changes:</strong> when someone leaves a group or a folder is restricted, the stored groups must change too. Re-sync permissions on a schedule and on change events.</li>
+    <li><strong>Lag:</strong> state the maximum delay between a change in the source and the index (for example 15 minutes), and monitor it.</li>
+  </ul>
+</section>
+
+<section class="sec" id="versions">
+  <h2><span class="n">6</span>Versions, effective dates and audits</h2>
+  <p>Policies have dates. A price list valid from 1 March must not be used for a question about February, and an old version must not be retrieved after the new one is live. Store <code>valid_from</code> and <code>valid_to</code> where documents have them, filter by the date the question is about, and keep superseded versions out of the default index. Log which chunks were used for every answer, with their versions and the user's groups, so any answer can be audited later.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you enforce document permissions in RAG?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Store access groups (resolved from the source's permissions) with every chunk, get the user's groups from the identity system at query time, and filter inside or before the vector and keyword search, so restricted chunks are never candidates. Never rely on the prompt to hide content.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you keep the index fresh?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Ingest changes incrementally by document id, replacing all old chunks of an updated document, propagate deletions and permission changes quickly, keep only current versions by default, record update dates, and monitor the lag between source and index.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Why not filter permissions after retrieval?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Because restricted chunks can take all top-k slots, leaving users with nothing, and any bug in the post-filter exposes restricted content. Filtering first is both safer and better for relevance.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Telling the model not to reveal restricted documents is enough."</div><div class="d">If restricted text reaches the prompt, it can leak. Enforce permissions in retrieval.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Re-indexing everything nightly keeps it fresh."</div><div class="d">It leaves up to a day of stale or deleted content; incremental updates and fast deletions are needed.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Permissions are copied once at ingestion."</div><div class="d">They change; re-sync them on events and on a schedule.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Switch the user and watch what retrieval is allowed to return.</p>

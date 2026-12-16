@@ -284,6 +284,68 @@ sys.exit(pytest.main([<span class="tk-s">"-q"</span>, <span class="tk-s">"-p"</s
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">Extending it yourself</div><p>Swap in <code>answer_with_llm</code> with a real or local model (lessons 3.1, 3.8) and rerun lesson 4.9's harness to see correctness rise. Add lesson 4.6's reranker between retrieval and answering. Ingest real files through lesson 4.1's readers. Put the service behind a small web API and stream answers (lesson 3.4). Add test cases from every wrong answer you find.</p></div></div>
 </section>
 
+<section class="sec" id="tradeoffs">
+  <h2><span class="n">5</span>The trade-offs behind the design</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Chunk by heading, with titles</div>
+    <p>The help articles have clear sections, so headings are natural boundaries, and the "Article > Section" title line gives each chunk its context (lessons 4.2, 9.2).</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Hybrid search with a minimum keyword score</div>
+    <p>BM25 and embeddings fused by RRF (lesson 4.5); if the best keyword score is below a threshold, the service refuses before calling a model. Cheap, and it turns "nothing relevant" into a clear "I don't know".</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Permissions inside retrieval</div>
+    <p>Each chunk inherits its document's groups and is filtered with the user's groups before ranking (lesson 4.8).</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Check every answer</div>
+    <p>An unsupported answer is replaced by a refusal (lesson 4.7). A wrong refusal is cheaper than a wrong answer.</p></div></div>
+  <div class="point"><div class="point-n">5</div><div>
+    <div class="point-t">Log every request</div>
+    <p>User, question, sources, answer, problems and time are logged, which Stage 6 turns into traces and monitoring.</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>The service is a small data product: ingestion (ETL), an index (the model), security roles (row-level security), a query path (the report), validation (data quality rules) and usage logs (the audit table). Each layer can be tested on its own, which is what the tests of section 4 do.</p></div></div>
+</section>
+
+<section class="sec" id="failure-modes">
+  <h2><span class="n">6</span>How this service can still fail</h2>
+  <ul>
+    <li><strong>Vocabulary gaps:</strong> users who write "money back" for "refund" may miss the keyword threshold and get refused (lesson 9.1 fixes this).</li>
+    <li><strong>Multi-hop questions:</strong> answers that need two sections from different articles (lessons 9.3, 9.4).</li>
+    <li><strong>Over-strict checking:</strong> a correct paraphrase can fail a word-overlap check and become a refusal.</li>
+    <li><strong>Stale content:</strong> correct retrieval of an outdated article; freshness depends on the ingestion keeping up.</li>
+    <li><strong>No quality measurement over time:</strong> the tests guard the rules, not answer quality on new questions (Stage 6).</li>
+  </ul>
+</section>
+
+<section class="sec" id="to-production">
+  <h2><span class="n">7</span>From milestone to production</h2>
+  <ol>
+    <li>An evaluation set from real questions and a release gate (lessons 4.9, 6.1).</li>
+    <li>A real model for answers behind the same checks, with retries and a fallback (lesson 3.6).</li>
+    <li>An API with authentication that passes the user's identity to retrieval (lesson 6.7).</li>
+    <li>Incremental ingestion from the help-centre system, with deletions and permission sync (lesson 4.8).</li>
+    <li>Traces, cost tracking and monitoring (lessons 6.5, 6.6, 6.8), and injection defences (lesson 6.4).</li>
+  </ol>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Design a document Q&A system for a company help centre.</span><span class="chev"></span></summary>
+    <div class="ans"><p>Ingest and clean the articles with metadata; chunk by section with contextual headers; index with BM25 and embeddings; at query time filter by the user's permissions, run hybrid search with a relevance threshold, optionally rerank, build a grounded prompt with numbered sources, generate with citations, check support and refuse when unsure; log everything; evaluate on real questions; and keep the index in sync with updates and deletions.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What tests would you write for a RAG service?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Unit tests for parsing, chunking and the checker; rule tests for permissions (restricted content never returned), refusals on unanswerable questions and replacement of old versions; and a separate evaluation suite measuring retrieval and answer quality on labelled questions.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Why refuse when the keyword score is low?</span><span class="chev"></span></summary>
+    <div class="ans"><p>It catches questions the documents do not cover before paying for a model call, and avoids answers built from weakly related chunks. The threshold is tuned on labelled data so that answerable questions are rarely refused.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"RAG is just search plus a prompt."</div><div class="d">Production RAG also needs permissions, freshness, checks, refusals, logging and evaluation.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The refusal threshold can be set once."</div><div class="d">It depends on the documents and the embedding model; re-tune it when either changes.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Passing tests means good answers."</div><div class="d">Tests guard rules; quality needs an evaluation set with real questions.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Follow one question through every stage of the service.</p>

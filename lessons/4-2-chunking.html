@@ -405,6 +405,62 @@ headings                   28 chunks  median   39 tok  ends mid-sentence   0%  a
     <p>Chunk size interacts with the embedding model, the questions and the documents. Decide with retrieval evaluation (lesson 4.9), as with prompts and models (lessons 3.2 and 3.7).</p></div></div>
 </section>
 
+<section class="sec" id="size-by-hand">
+  <h2><span class="n">5</span>A worked example: sizes, overlap and counts</h2>
+  <p>A 12,000-token manual is cut into fixed chunks of 400 tokens with 50 tokens of overlap. Each new chunk starts 400 − 50 = 350 tokens after the previous one.</p>
+  <ul>
+    <li>Number of chunks ≈ 12,000 ÷ 350 ≈ 34.3, so <strong>35 chunks</strong> (the last one shorter).</li>
+    <li>Stored tokens ≈ 35 × 400 = 14,000, about 17% more than the document, because of the overlap.</li>
+    <li>Retrieving the top 5 chunks sends about 5 × 400 = 2,000 tokens to the model per question.</li>
+    <li>With 200-token chunks and the same overlap: 12,000 ÷ 150 = 80 chunks, 16,000 stored tokens, and top 5 sends only 1,000 tokens, but each chunk carries less context.</li>
+  </ul>
+  <p>Smaller chunks match more precisely and cost less per question; larger chunks carry more context per hit. Section 3 measures the trade-off instead of guessing it.</p>
+</section>
+
+<section class="sec" id="quality-filters">
+  <h2><span class="n">6</span>Chunk-quality filters</h2>
+  <p>Some chunks should never reach the index, because they can only be retrieved by accident:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Too short</div>
+    <p>A chunk of five words ("See the table below.") has no content of its own. Drop or merge chunks under a minimum length, for example 20 tokens.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Mostly symbols or numbers</div>
+    <p>Tables of contents, page-number lists and broken extractions. A simple rule (share of letters below, say, 50%) catches most of them.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Duplicates</div>
+    <p>The same disclaimer on 300 pages becomes 300 identical chunks that crowd out real results. Hash the normalised text and keep one copy.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Cut mid-sentence</div>
+    <p>Chunks that start or end in the middle of a sentence are harder to understand. Prefer boundaries at sentences and headings (section 2).</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>The same as data quality rules before a load: remove rows that are empty, malformed or duplicated before they reach the fact table, instead of filtering them in every report afterwards.</p></div></div>
+</section>
+
+<section class="sec" id="overlap">
+  <h2><span class="n">7</span>When overlap helps, and semantic chunking</h2>
+  <p>Overlap repeats the end of one chunk at the start of the next, so a sentence cut by a fixed boundary appears whole in at least one chunk. It helps fixed-size chunking and is mostly unnecessary when chunks already follow sentences or headings. It costs storage and can return near-duplicate chunks together.</p>
+  <p><strong>Semantic chunking</strong> goes further: it embeds each sentence and starts a new chunk where the meaning shifts, measured by a drop in similarity between neighbouring sentences. It helps for long unstructured text without headings; for well-structured documents, headings are a cheaper and usually equally good boundary.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you choose a chunk size?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Start from the document structure (sections, paragraphs) and the questions users ask, try two or three sizes, and measure retrieval on a labelled set: whether the right chunk is found and whether the answer is inside the retrieved text, together with tokens sent per question. Typical results land between 200 and 800 tokens, but the measurement decides.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What is the trade-off between small and large chunks?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Small chunks match precisely and are cheap to send, but may lack the context needed to answer; large chunks carry context but dilute the match and cost more tokens. Contextual headers and parent-child retrieval (lesson 9.2) reduce the trade-off.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you handle duplicate or junk chunks?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Filter at ingestion: drop chunks below a minimum length or with few letters, remove repeated boilerplate, and deduplicate by hashing normalised text, so search results are not crowded by junk.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"There is one best chunk size."</div><div class="d">It depends on documents and questions; measure two or three options.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"More overlap is always safer."</div><div class="d">Overlap adds storage and near-duplicate results; with sentence or heading boundaries it is rarely needed.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Chunking only affects retrieval."</div><div class="d">It also decides what text the model reads, and so whether the answer is complete.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Drag the chunk size and watch the article split, answers break, and the chunk count change.</p>
