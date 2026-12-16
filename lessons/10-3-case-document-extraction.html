@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>10.3 · Case study: document extraction at scale</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l10-3" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 10 · System design</span></div>
+  <h1>10.3 Case study: document extraction at scale</h1>
+  <p>Lesson 7.7 built a pipeline for 60 invoices. This case study designs the same idea for a company that receives 50,000 pages a day: claims, invoices and forms, some digital and some scanned. At this size the interesting questions change. The model is no longer the hard part or the expensive part; capacity limits, queues, batch processing, the people who review exceptions and the errors that slip through decide whether the system works. The lesson follows the design method of lesson 10.1 and works out every number before anything is built.</p>
+  <div class="chips"><span class="chip">~55 min</span><span class="chip">Stage 10</span><span class="chip">1 real run</span><span class="chip">Case study</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="problem">
+  <h2><span class="n">1</span>The problem and the users</h2>
+  <p>An insurance operations team receives claim forms, repair invoices and medical receipts by upload and email. Today 40 clerks type the key fields (policy number, dates, amounts, provider) into the claims system. The work is slow, backlogs build up after holidays, and typing errors cause payment mistakes. The goal is to have the system fill the fields automatically and let people handle only the exceptions.</p>
+  <p>Three groups use the system, and each needs something different:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">The claims system downstream</div>
+    <p>It needs correct, typed fields in a fixed schema, with a reference to the source page. It does not care how they were produced, only that wrong data never arrives silently.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">The reviewers</div>
+    <p>The clerks become reviewers. They need a queue of exceptions, each with the page image, the extracted fields, the failing check and the reason, so a decision takes a couple of minutes instead of typing everything.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Operations and compliance</div>
+    <p>They need to know the backlog, the error rate and where every document went, and to prove later who or what entered each value.</p></div></div>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Throughput</strong> here is pages processed per day; <strong>turnaround time</strong> is the time from arrival to fields in the claims system; the <strong>straight-through rate</strong> is the share of documents processed with no human touch. These three, plus the accepted-but-wrong rate, are the headline metrics of any document pipeline.</p></div></div>
+</section>
+
+<section class="sec" id="bar">
+  <h2><span class="n">2</span>Requirements and the quality bar</h2>
+  <p>Before any architecture, write down what "good enough" means, because it decides how much checking and review the design needs.</p>
+  <ul>
+    <li><strong>Accuracy:</strong> accepted-but-wrong at most 0.2% of documents, measured field by field on a labelled set of real documents (lesson 7.2). Wrong amounts are the costly kind; a wrong date format that is normalised is not an error.</li>
+    <li><strong>Turnaround:</strong> claims must be in the system by the next working morning. Nothing needs an answer within seconds. This single requirement opens the door to batch processing (section 4).</li>
+    <li><strong>Coverage:</strong> every document either produces checked fields or appears in the review queue with a reason. "Lost" is not an allowed state.</li>
+    <li><strong>Traceability:</strong> every stored value records its source page, the model and prompt version that produced it, and the checks it passed, or the person who corrected it.</li>
+    <li><strong>Data handling:</strong> medical receipts contain health data, so processing must stay in an approved region with a provider contract that excludes training on the data.</li>
+  </ul>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>This is the same thinking as designing a data warehouse load. You decide the grain (one row per document), the required columns, the data quality rules (not null, valid ranges, totals that reconcile), what happens to rows that fail the rules (a quarantine table, not a silent drop), and the load window (nightly). The model replaces the "extract" in ETL; the "transform" and the data quality checks are the same discipline you already know.</p></div></div>
+</section>
+
+<section class="sec" id="numbers">
+  <h2><span class="n">3</span>Volume, capacity and cost</h2>
+  <p>The numbers come first. Every value at the top of the script is an assumption to replace with a measurement as soon as one exists.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">extraction_case.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 42 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""Case study: extracting fields from 50,000 pages a day. Capacity, cost, people and errors, worked out up front."""</span>
+<span class="tk-k">import</span> math
+
+PAGES_PER_DAY = <span class="tk-n">50_000</span>
+DIGITAL_SHARE = <span class="tk-n">0.4</span>               <span class="tk-c"># pages with a text layer: parsed for free (lesson 7.7)</span>
+READS_PER_SCAN = <span class="tk-n">1.3</span>              <span class="tk-c"># first read plus re-reads after failed checks</span>
+TOKENS_IN, TOKENS_OUT = <span class="tk-n">485</span>, <span class="tk-n">250</span>  <span class="tk-c"># image tokens + prompt, and the JSON answer, per read</span>
+PRICE_IN, PRICE_OUT = <span class="tk-n">2.50</span>, <span class="tk-n">10.0</span>  <span class="tk-c"># stand-in USD per million tokens</span>
+BATCH_DISCOUNT = <span class="tk-n">0.5</span>              <span class="tk-c"># batch APIs: about half price, results within 24 hours</span>
+ARRIVAL_HOURS = <span class="tk-n">10</span>                <span class="tk-c"># documents arrive during the business day</span>
+TPM_LIMIT = <span class="tk-n">2_000_000</span>             <span class="tk-c"># the provider's tokens-per-minute limit for our account</span>
+REVIEW_SHARE, REVIEW_MIN = <span class="tk-n">0.06</span>, <span class="tk-n">2.5</span>   <span class="tk-c"># share of documents a person checks, and minutes per check</span>
+WRONG_ACCEPTED = <span class="tk-n">0.002</span>            <span class="tk-c"># accepted-but-wrong rate measured on the labelled set (lesson 7.2)</span>
+REVIEWER_MONTH = <span class="tk-n">4_500</span>            <span class="tk-c"># stand-in monthly cost of one reviewer</span>
+
+scans = PAGES_PER_DAY * (<span class="tk-n">1</span> - DIGITAL_SHARE)
+reads = scans * READS_PER_SCAN
+tokens = reads * (TOKENS_IN + TOKENS_OUT)
+cost_day = reads * (TOKENS_IN * PRICE_IN + TOKENS_OUT * PRICE_OUT) / <span class="tk-n">1e6</span>
+peak_tpm = tokens / (ARRIVAL_HOURS * <span class="tk-n">60</span>)
+
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">scanned pages per day   </span>{scans:<span class="tk-s">10,.0f</span>}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">model reads per day     </span>{reads:<span class="tk-s">10,.0f</span>}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">tokens per day          </span>{tokens:<span class="tk-s">10,.0f</span>}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\nreal time: $</span>{cost_day:<span class="tk-s">,.0f</span>}<span class="tk-s"> a day, $</span>{cost_day * <span class="tk-n">22</span>:<span class="tk-s">,.0f</span>}<span class="tk-s"> a month (22 working days)</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">           peak </span>{peak_tpm:<span class="tk-s">,.0f</span>}<span class="tk-s"> tokens per minute, </span>{peak_tpm / TPM_LIMIT:<span class="tk-s">.0%</span>}<span class="tk-s"> of our limit</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">batch:     $</span>{cost_day * BATCH_DISCOUNT:<span class="tk-s">,.0f</span>}<span class="tk-s"> a day, $</span>{cost_day * BATCH_DISCOUNT * <span class="tk-n">22</span>:<span class="tk-s">,.0f</span>}<span class="tk-s"> a month, results by the next morning</span><span class="tk-s">"</span>)
+
+review_hours = PAGES_PER_DAY * REVIEW_SHARE * REVIEW_MIN / <span class="tk-n">60</span>
+reviewers = math.ceil(review_hours / <span class="tk-n">6.5</span>)              <span class="tk-c"># 6.5 productive hours per person per day</span>
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\nhuman review: </span>{PAGES_PER_DAY * REVIEW_SHARE:<span class="tk-s">,.0f</span>}<span class="tk-s"> documents, </span>{review_hours:<span class="tk-s">,.0f</span>}<span class="tk-s"> hours a day -&gt; </span>{reviewers}<span class="tk-s"> reviewers</span><span class="tk-s">"</span>)
+people = reviewers * REVIEWER_MONTH
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">people cost $</span>{people:<span class="tk-s">,.0f</span>}<span class="tk-s"> a month against $</span>{cost_day * <span class="tk-n">22</span>:<span class="tk-s">,.0f</span>}<span class="tk-s"> for the model: </span>{people / (people + cost_day * <span class="tk-n">22</span>):<span class="tk-s">.0%</span>}<span class="tk-s"> of the total</span><span class="tk-s">"</span>)
+<span class="tk-k">for</span> share <span class="tk-k">in</span> (<span class="tk-n">0.03</span>, <span class="tk-n">0.015</span>):
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  with </span>{share:<span class="tk-s">.1%</span>}<span class="tk-s"> sent to review: </span>{math.ceil(PAGES_PER_DAY * share * REVIEW_MIN / <span class="tk-n">60</span> / <span class="tk-n">6.5</span>)}<span class="tk-s"> reviewers</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">accepted but wrong: about </span>{PAGES_PER_DAY * (<span class="tk-n">1</span> - REVIEW_SHARE) * WRONG_ACCEPTED:<span class="tk-s">,.0f</span>}<span class="tk-s"> documents a day reach downstream systems</span><span class="tk-s">"</span>)
+
+<span class="tk-f">print</span>(<span class="tk-s">"\nwhat if volume grows?"</span>)
+<span class="tk-k">for</span> growth <span class="tk-k">in</span> (<span class="tk-n">1</span>, <span class="tk-n">2</span>, <span class="tk-n">5</span>):
+    tpm = peak_tpm * growth
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  x</span>{growth}<span class="tk-s">: peak </span>{tpm:<span class="tk-s">,.0f</span>}<span class="tk-s"> tokens/min (</span>{tpm / TPM_LIMIT:<span class="tk-s">.0%</span>}<span class="tk-s"> of the limit), </span>{math.ceil(reviewers * growth)}<span class="tk-s"> reviewers,</span><span class="tk-s">"</span>
+          <span class="tk-s">f"</span><span class="tk-s"> $</span>{cost_day * growth * <span class="tk-n">22</span>:<span class="tk-s">,.0f</span>}<span class="tk-s"> a month real time</span><span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>scanned pages per day       30,000
+model reads per day         39,000
+tokens per day          28,665,000
+
+real time: $145 a day, $3,185 a month (22 working days)
+           peak 47,775 tokens per minute, 2% of our limit
+batch:     $72 a day, $1,593 a month, results by the next morning
+
+human review: 3,000 documents, 125 hours a day -&gt; 20 reviewers
+people cost $90,000 a month against $3,185 for the model: 97% of the total
+  with 3.0% sent to review: 10 reviewers
+  with 1.5% sent to review: 5 reviewers
+accepted but wrong: about 94 documents a day reach downstream systems
+
+what if volume grows?
+  x1: peak 47,775 tokens/min (2% of the limit), 20 reviewers, $3,185 a month real time
+  x2: peak 95,550 tokens/min (5% of the limit), 40 reviewers, $6,371 a month real time
+  x5: peak 238,875 tokens/min (12% of the limit), 100 reviewers, $15,927 a month real time</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>The constants</strong> describe the workload: pages per day, the share with a text layer (parsed for free, lesson 7.7), how many model reads a scanned page takes on average including re-reads, tokens per read (the image tokens of lesson 7.1 plus the prompt, and the JSON answer), stand-in prices, the batch discount, the hours documents arrive in, the account's tokens-per-minute limit, the review share and time per review, the measured accepted-but-wrong rate, and the cost of one reviewer.</li>
+    <li><strong><code>scans</code>, <code>reads</code>, <code>tokens</code></strong> follow directly: 60% of pages are scans, each read about 1.3 times.</li>
+    <li><strong><code>cost_day</code></strong> multiplies reads by tokens and prices; a month is taken as 22 working days.</li>
+    <li><strong><code>peak_tpm</code></strong> spreads the day's tokens over the 10 arrival hours to get tokens per minute, the unit providers use for rate limits.</li>
+    <li><strong>Review</strong> converts the review share into hours of work and then into people at 6.5 productive hours per day, rounded up with <code>math.ceil</code>.</li>
+    <li><strong>The growth loop</strong> scales everything by 2 and 5 to show which limit is reached first.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>30,000 scanned pages become 39,000 model reads and about 28.7 million tokens a day.</strong></li>
+    <li><strong>The model costs about $145 a day, $3,185 a month in real time,</strong> and half that with the batch API.</li>
+    <li><strong>Rate limits are not a problem today:</strong> the peak is about 48,000 tokens per minute, 2% of the limit, and still only 12% at five times the volume.</li>
+    <li><strong>People are the cost:</strong> 3,000 documents a day for review is 125 hours of work, 20 reviewers, about $90,000 a month, 97% of the total. Halving the review share to 3% halves the team to 10; 1.5% needs 5.</li>
+    <li><strong>About 94 wrong documents a day still get through</strong> at a 0.2% error rate. That is small as a percentage and large as a daily count, so section 7 designs for it.</li>
+  </ul>
+</section>
+
+<section class="sec" id="batch">
+  <h2><span class="n">4</span>Real time or batch</h2>
+  <p>Because turnaround is "next morning", nothing forces each page to be processed the moment it arrives. That gives a choice:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Real time</div>
+    <p>Each page is sent to the model as soon as it arrives. Results within seconds, which helps when a person is waiting (for example a customer uploading a claim on a website). Full price, and capacity must cover the peak hour.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Batch</div>
+    <p>Pages are collected and submitted as one job to a provider's batch API, which processes them when it has spare capacity, usually within 24 hours, at about half price. No peak-hour capacity to plan, and rate limits apply separately to batches.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Both</div>
+    <p>Real time for the few documents where someone is waiting or a deadline is close, batch for the bulk. The router is a simple rule on the document's source and priority.</p></div></div>
+  <p>Here batch saves about $1,600 a month, which is small next to the people cost. The stronger reasons to prefer it are operational: no peak to plan for, and a natural daily rhythm in which the review queue fills overnight and is worked through the next day.</p>
+</section>
+
+<section class="sec" id="queues">
+  <h2><span class="n">5</span>Queues, limits and failures</h2>
+  <p>At 50,000 pages a day, something fails every day: a provider has an outage, a file is corrupt, a request times out. The design must make failures boring.</p>
+  <ul>
+    <li><strong>A queue between arrival and processing.</strong> Uploads only write the document to storage and put a message on a queue (a list of pending jobs that survives restarts). Workers take jobs from the queue at their own pace. Arrival bursts and provider slowdowns then become a longer queue, not lost documents.</li>
+    <li><strong>Back-pressure.</strong> Workers respect the provider's rate limit with a token budget per minute and the retry rules of lesson 3.6; when the limit is near, they slow down instead of failing.</li>
+    <li><strong>Idempotency.</strong> A job that is retried must not create two claims. Each document gets an id at arrival, and writes downstream use it as an idempotency key (lesson 5.3).</li>
+    <li><strong>A failed-jobs queue.</strong> After a few retries, a job moves to a separate queue (often called a dead-letter queue) with its error, where it is retried later or inspected, so it never blocks the rest.</li>
+  </ul>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 222" role="img" aria-label="Queue-based extraction pipeline with batch model calls, checks and a review queue">
+      <defs><marker id="m103" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="64" width="90" height="46" rx="9" class="box "/><text x="45.0" y="83.5" class="mid v">upload</text><text x="45.0" y="98.5" class="mid v">or email</text>
+      <rect x="120" y="64" width="90" height="46" rx="9" class="box o"/><text x="165.0" y="91.0" class="mid w">queue</text>
+      <rect x="240" y="10" width="120" height="40" rx="9" class="box t"/><text x="300.0" y="34.0" class="mid w">text parser</text>
+      <rect x="240" y="110" width="120" height="46" rx="9" class="box t"/><text x="300.0" y="129.5" class="mid w">vision model</text><text x="300.0" y="144.5" class="mid w">(batch API)</text>
+      <rect x="390" y="64" width="90" height="46" rx="9" class="box p"/><text x="435.0" y="91.0" class="mid w">checks</text>
+      <rect x="510" y="10" width="120" height="46" rx="9" class="box g"/><text x="570.0" y="29.5" class="mid w">downstream</text><text x="570.0" y="44.5" class="mid w">system</text>
+      <rect x="510" y="110" width="120" height="46" rx="9" class="box r"/><text x="570.0" y="129.5" class="mid w">review</text><text x="570.0" y="144.5" class="mid w">queue</text>
+      <rect x="240" y="176" width="120" height="36" rx="9" class="box "/><text x="300.0" y="190.5" class="mid v">failed jobs</text><text x="300.0" y="205.5" class="mid v">(retry later)</text>
+      <path d="M92 87 L118 87" class="arr " marker-end="url(#m103)"/>
+      <path d="M212 80 L238 32" class="arr " marker-end="url(#m103)"/>
+      <path d="M212 94 L238 130" class="arr " marker-end="url(#m103)"/>
+      <path d="M362 32 L388 80" class="arr " marker-end="url(#m103)"/>
+      <path d="M362 130 L388 96" class="arr " marker-end="url(#m103)"/>
+      <path d="M482 80 L508 34" class="arr " marker-end="url(#m103)"/>
+      <path d="M482 96 L508 130" class="arr " marker-end="url(#m103)"/>
+      <path d="M300 158 L300 174" class="arr " marker-end="url(#m103)"/>
+    </svg></div>
+    <figcaption>Extraction at scale. A queue decouples arrival from processing, digital pages skip the model, scans go through the batch API, and every result passes the checks before going downstream or to the review queue. Jobs that fail technically are retried, not lost.</figcaption>
+  </figure>
+  <div class="callout c-extra"><div class="ci">+</div><div><div class="ct">Extra · how many workers?</div><p>Workers needed ≈ jobs per second × seconds per job. In real time at peak: 39,000 reads over 10 hours is about 1.1 reads per second; at about 8 seconds per vision call that is 9 calls in flight at any moment, so 12 to 15 concurrent workers with headroom. With the batch API the provider does this for you, and your workers only submit batches and collect results. The same formula (Little's law: items in the system = arrival rate × time in the system) sizes review teams and support queues too.</p></div></div>
+</section>
+
+<section class="sec" id="review">
+  <h2><span class="n">6</span>People in the loop</h2>
+  <p>The numbers in section 3 say where the money is: every percentage point of documents sent to review costs about three more reviewers, about $15,000 a month. So the design effort goes into the review share, not into the model price.</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Fewer unnecessary reviews</div>
+    <p>Normalise formats in validators instead of failing them (lesson 7.2), re-read once before sending to review (lesson 7.7), and split checks by severity: a missing optional field can be accepted with a note, a total that does not reconcile cannot.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Faster reviews</div>
+    <p>Show the page with the failing field highlighted (ask the model for the field's position), pre-fill everything that passed, and let the reviewer fix one field instead of retyping the document. Two and a half minutes per review is a design target, measured from the first week.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Reviews that teach</div>
+    <p>Every correction is a labelled example. Collect them, add the hard ones to the evaluation set (lesson 6.1), and look for patterns: one provider's layout, one handwriting style, one field. Fix those with prompt changes, extra checks or a document-type-specific route.</p></div></div>
+</section>
+
+<section class="sec" id="errors">
+  <h2><span class="n">7</span>The errors that get through</h2>
+  <p>A 0.2% accepted-but-wrong rate is about 94 documents a day. Pretending they do not exist is the most common design mistake; planning for them is cheap:</p>
+  <ul>
+    <li><strong>Downstream checks.</strong> The claims system already validates some things (does the policy exist, is the amount within the policy limit). Use them as a second net, and route their rejections back to the review queue.</li>
+    <li><strong>Sampling audits.</strong> Every day, a person reviews a small random sample of accepted documents, for example 100. That measures the real accepted-but-wrong rate continuously instead of trusting the number from the launch evaluation, and it catches drift (lesson 6.8) when a new form layout appears.</li>
+    <li><strong>Risk-based routing.</strong> High-value claims (say above $10,000) always get a human look, whatever the checks say. The cost is small, because they are few, and the risk they carry is most of the total.</li>
+    <li><strong>Easy correction.</strong> Because every value records its source and version, a wrong value found later can be traced, corrected and, if a pattern emerges, fixed for all affected documents.</li>
+  </ul>
+  <div class="callout c-warn"><div class="ci">!</div><div><div class="ct">Accuracy on the launch set is not accuracy in production</div><p>The labelled set was collected before launch. New providers, new forms and seasonal documents arrive later. Without a daily sample audit, the error rate can double without anyone noticing, because accepted documents are by definition the ones nobody looks at.</p></div></div>
+</section>
+
+<section class="sec" id="rollout">
+  <h2><span class="n">8</span>Rollout and monitoring</h2>
+  <ol>
+    <li><strong>Shadow mode:</strong> the pipeline runs on real documents while clerks keep typing as before; the two are compared field by field. This produces a large labelled set for free and measures accuracy on real traffic.</li>
+    <li><strong>Assist mode:</strong> clerks see the extracted fields pre-filled and confirm or correct them. Review time per document is measured.</li>
+    <li><strong>Straight-through for one document type,</strong> the easiest and most standard one, with daily audits. Then the next type.</li>
+  </ol>
+  <p>The dashboard shows pages received and processed, queue length and age of the oldest job, straight-through rate, review backlog, audit error rate by document type, model cost per day, and failed jobs. Alerts fire on queue age (the next-morning promise is at risk) and on the audit error rate (lesson 6.8).</p>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Most of this system is ordinary data engineering: object storage, a queue, workers, a database, a review application. Teams that treat the model call as one step in a well-built pipeline succeed; teams that build around the model and add the pipeline later spend their first months on lost documents and duplicates.</p></div></div>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A better model is the main lever."</div><div class="d">Here the model is 3% of the cost. A one-point drop in the review share saves more than the whole model bill.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"99.8% accurate means we are done."</div><div class="d">At 50,000 pages a day that is about 94 wrong documents daily. Downstream checks, audits and risk-based review are part of the design.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Real time is always better."</div><div class="d">Only when someone is waiting. With a next-morning requirement, batch is cheaper and easier to operate.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Failures are rare, so we can handle them by hand."</div><div class="d">At this volume something fails every day. Queues, retries, idempotency keys and a failed-jobs queue make failures routine.</div></div></div>
+  </div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Change the share of documents that need a person and compare the two costs.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Review share against monthly cost">
+      <text x="110" y="130" style="font-size:11px">1 px = $250 a month</text>
+      <text data-k="l0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,34px);text-anchor:start;font-size:12px">people</text>
+      <rect data-k="b0" rx="5" class="box r" style="opacity:1;x:110px;y:16px;width:360.0px;height:26px"/>
+      <text data-k="t0" x="0" y="0" style="opacity:1;transform:translate(476.0px,34px);text-anchor:start;font-size:12px">$90,000</text>
+      <text data-k="l1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,84px);text-anchor:start;font-size:12px">model</text>
+      <rect data-k="b1" rx="5" class="box t" style="opacity:1;x:110px;y:66px;width:12.7px;height:26px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(128.7px,84px);text-anchor:start;font-size:12px">$3,185</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Computed with the numbers of extraction_case.py.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["1.0%","2.0%","3.0%","4.5%","6.0%","8.0%","10.0%"],"interval":1300,"start":4,"notes":["<b>1.0%<\/b> of documents to review: 4 reviewers, $18,000 a month in people against $3,185 for the model.","<b>2.0%<\/b> of documents to review: 7 reviewers, $31,500 a month in people against $3,185 for the model.","<b>3.0%<\/b> of documents to review: 10 reviewers, $45,000 a month in people against $3,185 for the model.","<b>4.5%<\/b> of documents to review: 15 reviewers, $67,500 a month in people against $3,185 for the model.","<b>6.0%<\/b> of documents to review: 20 reviewers, $90,000 a month in people against $3,185 for the model.","<b>8.0%<\/b> of documents to review: 26 reviewers, $117,000 a month in people against $3,185 for the model.","<b>10.0%<\/b> of documents to review: 33 reviewers, $148,500 a month in people against $3,185 for the model."],"frames":[{"l0":{"tx":0,"ty":34,"t":"people","o":1,"c":"v"},"b0":{"x":110,"y":16,"w":72.0,"h":26,"o":1,"c":"box r"},"t0":{"tx":188.0,"ty":34,"t":"$18,000","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"model","o":1,"c":"v"},"b1":{"x":110,"y":66,"w":12.7,"h":26,"o":1,"c":"box t"},"t1":{"tx":128.7,"ty":84,"t":"$3,185","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"people","o":1,"c":"v"},"b0":{"x":110,"y":16,"w":126.0,"h":26,"o":1,"c":"box r"},"t0":{"tx":242.0,"ty":34,"t":"$31,500","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"model","o":1,"c":"v"},"b1":{"x":110,"y":66,"w":12.7,"h":26,"o":1,"c":"box t"},"t1":{"tx":128.7,"ty":84,"t":"$3,185","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"people","o":1,"c":"v"},"b0":{"x":110,"y":16,"w":180.0,"h":26,"o":1,"c":"box r"},"t0":{"tx":296.0,"ty":34,"t":"$45,000","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"model","o":1,"c":"v"},"b1":{"x":110,"y":66,"w":12.7,"h":26,"o":1,"c":"box t"},"t1":{"tx":128.7,"ty":84,"t":"$3,185","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"people","o":1,"c":"v"},"b0":{"x":110,"y":16,"w":270.0,"h":26,"o":1,"c":"box r"},"t0":{"tx":386.0,"ty":34,"t":"$67,500","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"model","o":1,"c":"v"},"b1":{"x":110,"y":66,"w":12.7,"h":26,"o":1,"c":"box t"},"t1":{"tx":128.7,"ty":84,"t":"$3,185","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"people","o":1,"c":"v"},"b0":{"x":110,"y":16,"w":360.0,"h":26,"o":1,"c":"box r"},"t0":{"tx":476.0,"ty":34,"t":"$90,000","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"model","o":1,"c":"v"},"b1":{"x":110,"y":66,"w":12.7,"h":26,"o":1,"c":"box t"},"t1":{"tx":128.7,"ty":84,"t":"$3,185","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"people","o":1,"c":"v"},"b0":{"x":110,"y":16,"w":468.0,"h":26,"o":1,"c":"box r"},"t0":{"tx":584.0,"ty":34,"t":"$117,000","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"model","o":1,"c":"v"},"b1":{"x":110,"y":66,"w":12.7,"h":26,"o":1,"c":"box t"},"t1":{"tx":128.7,"ty":84,"t":"$3,185","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"people","o":1,"c":"v"},"b0":{"x":110,"y":16,"w":594.0,"h":26,"o":1,"c":"box r"},"t0":{"tx":710.0,"ty":34,"t":"$148,500","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"model","o":1,"c":"v"},"b1":{"x":110,"y":66,"w":12.7,"h":26,"o":1,"c":"box t"},"t1":{"tx":128.7,"ty":84,"t":"$3,185","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Even at 1% review, people cost more than the model.</li>
+    <li>Every point of review share saved is worth far more than any model price cut, which is why better checks and re-reads (lesson 7.7) are the main lever.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why does the next-morning requirement change the architecture?</span><span class="chev"></span></summary>
+    <div class="ans"><p>It removes the need to process each page immediately, so the bulk can go through a batch API at about half price, with no peak-hour capacity to plan and a daily rhythm for the review team.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">The budget must drop by a third. Where do you look first?</span><span class="chev"></span></summary>
+    <div class="ans"><p>At the review share, because people are 97% of the cost: normalise instead of failing, re-read before reviewing, split checks by severity, and fix the document types that produce most reviews. Moving the bulk to batch saves a little more.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "Design a system that extracts data from 50,000 documents a day."</span><span class="chev"></span></summary>
+    <div class="ans"><p>Clarify volume, document types, turnaround, accuracy target and data rules. Ingest to storage and a queue; parse digital documents, send scans to a vision model, in batch if turnaround allows; validate and cross-check into a schema; route exceptions to a review application with highlighted fields; write downstream with idempotency keys; retry failures through a failed-jobs queue. Size cost, rate limits and the review team up front, roll out through shadow and assist modes, and monitor queue age, straight-through rate and a daily audit sample.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>At scale, a document pipeline is data engineering with a model inside, and people are the largest cost.</p>
+  <ul>
+    <li>Work out reads, tokens, cost, rate limits and review hours before building.</li>
+    <li>Here: about $3,185 a month for the model against $90,000 for 20 reviewers.</li>
+    <li>Batch when nobody is waiting; queues, retries and idempotency for failures.</li>
+    <li>Design for the errors that get through: downstream checks, daily audits, risk-based review.</li>
+    <li>Roll out through shadow mode, assist mode, then one document type at a time.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>case study three</strong>, an analytics assistant over company data.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

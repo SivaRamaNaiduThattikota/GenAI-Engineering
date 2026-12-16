@@ -78,6 +78,13 @@ Live site: https://sivaramanaiduthattikota.github.io/GenAI-Engineering/
 - 9.5 Long context or RAG
 - 9.6 Text-to-SQL
 - 9.7 Milestone: beyond the baseline
+- 10.1 A design method
+- 10.2 Case study: a support assistant
+- 10.3 Case study: document extraction at scale
+- 10.4 Case study: an analytics assistant
+- 10.5 Design reviews and failure modes
+- 10.6 Interview preparation
+- 10.7 Capstone: plan your own system
 
 ## Running locally
 

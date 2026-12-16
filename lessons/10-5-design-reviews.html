@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>10.5 · Design reviews and failure modes</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l10-5" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 10 · System design</span></div>
+  <h1>10.5 Design reviews and failure modes</h1>
+  <p>A design that looks complete on paper still hides weak points, and LLM systems add new ways to fail: confident wrong answers, injected instructions, outdated sources, silent cost growth. Experienced teams find these before launch with a structured review. This lesson covers how to run one: a pre-mortem to collect failure modes, a scoring method borrowed from engineering (FMEA) to rank them, a checklist of LLM-specific failures, and a way to record decisions so they can be revisited.</p>
+  <div class="chips"><span class="chip">~50 min</span><span class="chip">Stage 10</span><span class="chip">1 real run</span><span class="chip">Design</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="why">
+  <h2><span class="n">1</span>Why review before building</h2>
+  <p>A change made on paper costs minutes; the same change after launch costs a migration, a re-evaluation and sometimes an incident. Reviews also spread knowledge: the security engineer sees the tool design, the data owner sees which documents are indexed, operations sees the on-call plan. Most serious LLM incidents in public reports were foreseeable in a design review: a tool with too much permission, an untrusted document type nobody considered, an answer path with no check.</p>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> A <strong>design review</strong> is a meeting in which people outside the building team examine a design document for gaps. A <strong>pre-mortem</strong> asks the group to imagine the system has failed badly six months after launch and to write down why. <strong>FMEA</strong> (failure mode and effects analysis) lists failure modes and scores each by severity, likelihood and detectability to decide which to address first.</p></div></div>
+</section>
+
+<section class="sec" id="premortem">
+  <h2><span class="n">2</span>The pre-mortem</h2>
+  <p>Asking "what could go wrong?" produces polite, vague answers. Asking "it is six months from now and this project failed; what happened?" produces specific stories, because people are imagining an outcome instead of defending a plan. A pre-mortem takes 30 minutes:</p>
+  <ol>
+    <li>The builder presents the design for ten minutes.</li>
+    <li>Everyone writes failure stories alone for five minutes: "a customer got another customer's invoice", "finance used a wrong number in the quarterly report".</li>
+    <li>The stories are collected, merged and turned into failure modes with a cause: "account tool called without the customer's identity".</li>
+    <li>The list goes into the scoring of section 4.</li>
+  </ol>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>It is the same habit as asking, before publishing a report, "if this number were wrong in the board meeting, why would it be?": a filter that excludes a region, a relationship that double counts, a refresh that failed silently. Data people already do failure-mode thinking; an LLM system just has more and newer failure modes.</p></div></div>
+</section>
+
+<section class="sec" id="checklist">
+  <h2><span class="n">3</span>An LLM failure checklist</h2>
+  <p>Use these categories to make sure the pre-mortem did not miss a whole class. Each points to the lesson where the control was built.</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Wrong content</div>
+    <p>Invented facts, outdated sources, a wrong document version, missing retrieval, plausible wrong numbers (lessons 4.7, 4.8, 9.5, 9.6).</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Manipulation</div>
+    <p>Direct and indirect prompt injection, poisoned documents, tool output that carries instructions (lessons 3.2, 6.4).</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Exposure</div>
+    <p>Data from other users or groups, secrets in prompts, personal data in logs (lessons 4.8, 6.4, 6.5).</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Actions</div>
+    <p>Tools that write, repeated side effects on retry, actions without approval, agents that loop (lessons 5.3, 5.5, 5.6).</p></div></div>
+  <div class="point"><div class="point-n">5</div><div>
+    <div class="point-t">Operations</div>
+    <p>Provider outages and model deprecation, latency at peak, rate limits, cost growth after a change, silent quality drift (lessons 3.6, 6.6, 6.8, 8.4).</p></div></div>
+</section>
+
+<section class="sec" id="score">
+  <h2><span class="n">4</span>Scoring and ranking</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">fmea.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-s">"""A design review in numbers: failure modes of the support assistant (lesson 10.2), scored and ranked (FMEA)."""</span>
+<span class="tk-c"># each failure: how bad (severity), how often (likelihood), how hard to notice (detection), all 1 to 10</span>
+FAILURES = [
+    (<span class="tk-s">"answer invents a refund policy"</span>, <span class="tk-n">9</span>, <span class="tk-n">4</span>, <span class="tk-n">7</span>, <span class="tk-s">"checker against sources; refunds always to a person"</span>),
+    (<span class="tk-s">"injected text in a pasted email changes the reply"</span>, <span class="tk-n">8</span>, <span class="tk-n">3</span>, <span class="tk-n">6</span>, <span class="tk-s">"mark untrusted text; no write tools; output link allowlist"</span>),
+    (<span class="tk-s">"another customer's invoice in a reply"</span>, <span class="tk-n">10</span>, <span class="tk-n">2</span>, <span class="tk-n">5</span>, <span class="tk-s">"account tools use the caller's identity only"</span>),
+    (<span class="tk-s">"retrieval misses the right article"</span>, <span class="tk-n">5</span>, <span class="tk-n">6</span>, <span class="tk-n">4</span>, <span class="tk-s">"query rewriting; labelled misses added to the test set"</span>),
+    (<span class="tk-s">"provider outage"</span>, <span class="tk-n">6</span>, <span class="tk-n">3</span>, <span class="tk-n">1</span>, <span class="tk-s">"fallback model; hand everything to people with a banner"</span>),
+    (<span class="tk-s">"slow answers at peak"</span>, <span class="tk-n">4</span>, <span class="tk-n">5</span>, <span class="tk-n">2</span>, <span class="tk-s">"streaming; capacity test; alert on p95"</span>),
+    (<span class="tk-s">"help article outdated after a price change"</span>, <span class="tk-n">7</span>, <span class="tk-n">5</span>, <span class="tk-n">8</span>, <span class="tk-s">"freshness check; owners review articles on release"</span>),
+    (<span class="tk-s">"costs double after a prompt change"</span>, <span class="tk-n">4</span>, <span class="tk-n">3</span>, <span class="tk-n">3</span>, <span class="tk-s">"cost per request in the release gate"</span>),
+]
+
+
+<span class="tk-k">def</span> <span class="tk-f">rpn</span>(sev, like, det):
+    <span class="tk-s">"""Risk priority number: severity x likelihood x detection (higher detection score = harder to notice)."""</span>
+    <span class="tk-k">return</span> sev * like * det
+
+
+ranked = <span class="tk-f">sorted</span>(FAILURES, key=<span class="tk-k">lambda</span> f: -rpn(*f[<span class="tk-n">1</span>:<span class="tk-n">4</span>]))
+<span class="tk-f">print</span>(<span class="tk-s">"RPN  sev like det  failure"</span>)
+<span class="tk-k">for</span> name, s, l, d, fix <span class="tk-k">in</span> ranked:
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{rpn(s, l, d):<span class="tk-s">4d</span>}<span class="tk-s">   </span>{s:<span class="tk-s">2d</span>}<span class="tk-s">  </span>{l:<span class="tk-s">2d</span>}<span class="tk-s">  </span>{d:<span class="tk-s">2d</span>}<span class="tk-s">   </span>{name}<span class="tk-s">"</span>)
+
+<span class="tk-f">print</span>(<span class="tk-s">"\ntop three, with the planned mitigation:"</span>)
+<span class="tk-k">for</span> name, s, l, d, fix <span class="tk-k">in</span> ranked[:<span class="tk-n">3</span>]:
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  - </span>{name}<span class="tk-s">: </span>{fix}<span class="tk-s">"</span>)
+
+severe = [f[<span class="tk-n">0</span>] <span class="tk-k">for</span> f <span class="tk-k">in</span> FAILURES <span class="tk-k">if</span> f[<span class="tk-n">1</span>] &gt;= <span class="tk-n">9</span>]
+<span class="tk-f">print</span>(<span class="tk-s">"\nseverity 9 or 10, mitigated whatever the RPN:"</span>, severe)
+
+<span class="tk-c"># after mitigation the team re-scores: mitigations mostly cut likelihood or make failures easier to notice</span>
+AFTER = {<span class="tk-s">"help article outdated after a price change"</span>: (<span class="tk-n">7</span>, <span class="tk-n">2</span>, <span class="tk-n">3</span>), <span class="tk-s">"answer invents a refund policy"</span>: (<span class="tk-n">9</span>, <span class="tk-n">2</span>, <span class="tk-n">3</span>),
+         <span class="tk-s">"injected text in a pasted email changes the reply"</span>: (<span class="tk-n">8</span>, <span class="tk-n">2</span>, <span class="tk-n">3</span>)}
+before = <span class="tk-f">sum</span>(rpn(*f[<span class="tk-n">1</span>:<span class="tk-n">4</span>]) <span class="tk-k">for</span> f <span class="tk-k">in</span> FAILURES)
+after = <span class="tk-f">sum</span>(rpn(*AFTER.get(f[<span class="tk-n">0</span>], f[<span class="tk-n">1</span>:<span class="tk-n">4</span>])) <span class="tk-k">for</span> f <span class="tk-k">in</span> FAILURES)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\ntotal RPN </span>{before}<span class="tk-s"> -&gt; </span>{after}<span class="tk-s"> after the top three mitigations (</span>{<span class="tk-n">1</span> - after / before:<span class="tk-s">.0%</span>}<span class="tk-s"> lower)</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">"severity never changes: a mitigation makes a failure rarer or more visible, not less bad"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>RPN  sev like det  failure
+ 280    7   5   8   help article outdated after a price change
+ 252    9   4   7   answer invents a refund policy
+ 144    8   3   6   injected text in a pasted email changes the reply
+ 120    5   6   4   retrieval misses the right article
+ 100   10   2   5   another customer's invoice in a reply
+  40    4   5   2   slow answers at peak
+  36    4   3   3   costs double after a prompt change
+  18    6   3   1   provider outage
+
+top three, with the planned mitigation:
+  - help article outdated after a price change: freshness check; owners review articles on release
+  - answer invents a refund policy: checker against sources; refunds always to a person
+  - injected text in a pasted email changes the reply: mark untrusted text; no write tools; output link allowlist
+
+severity 9 or 10, mitigated whatever the RPN: ['answer invents a refund policy', "another customer's invoice in a reply"]
+
+total RPN 990 -&gt; 458 after the top three mitigations (54% lower)
+severity never changes: a mitigation makes a failure rarer or more visible, not less bad</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>FAILURES</code></strong> lists eight failure modes from a pre-mortem of the support assistant of lesson 10.2. Each has three scores from 1 to 10 set by the review team, and the planned mitigation.</li>
+    <li><strong>Severity</strong> is how bad one occurrence is. <strong>Likelihood</strong> is how often it is expected. <strong>Detection</strong> is how hard it is to notice: 1 means it is obvious at once, 10 means it would go unnoticed.</li>
+    <li><strong><code>rpn</code></strong> multiplies the three into a risk priority number, and <code>sorted(..., key=lambda f: -rpn(...))</code> ranks the list from highest to lowest.</li>
+    <li><strong><code>severe</code></strong> applies a second rule: anything with severity 9 or 10 is mitigated whatever its rank.</li>
+    <li><strong><code>AFTER</code></strong> holds the team's new scores for the top three once their mitigations are in place, and the total risk is recomputed.</li>
+  </ul>
+  <h3>Reading the output</h3>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 232" role="img" aria-label="Failure modes of the support assistant ranked by risk priority number">
+      <text x="0" y="14" class="v" style="font-size:12px">risk priority number (severity × likelihood × detection)</text>
+      <text x="242" y="39.0" style="text-anchor:end">help article outdated after a pric</text>
+      <rect x="250" y="26" width="322.0" height="18" rx="5" class="box o"/>
+      <text x="578.0" y="39.0" class="v">280</text>
+      <text x="242" y="63.0" style="text-anchor:end">answer invents a refund policy</text>
+      <rect x="250" y="50" width="289.8" height="18" rx="5" class="box r"/>
+      <text x="545.8" y="63.0" class="v">252</text>
+      <text x="242" y="87.0" style="text-anchor:end">injected text in a pasted email ch</text>
+      <rect x="250" y="74" width="165.6" height="18" rx="5" class="box o"/>
+      <text x="421.6" y="87.0" class="v">144</text>
+      <text x="242" y="111.0" style="text-anchor:end">retrieval misses the right article</text>
+      <rect x="250" y="98" width="138.0" height="18" rx="5" class="box o"/>
+      <text x="394.0" y="111.0" class="v">120</text>
+      <text x="242" y="135.0" style="text-anchor:end">another customer's invoice in a re</text>
+      <rect x="250" y="122" width="115.0" height="18" rx="5" class="box r"/>
+      <text x="371.0" y="135.0" class="v">100</text>
+      <text x="242" y="159.0" style="text-anchor:end">slow answers at peak</text>
+      <rect x="250" y="146" width="46.0" height="18" rx="5" class="box o"/>
+      <text x="302.0" y="159.0" class="v">40</text>
+      <text x="242" y="183.0" style="text-anchor:end">costs double after a prompt change</text>
+      <rect x="250" y="170" width="41.4" height="18" rx="5" class="box o"/>
+      <text x="297.4" y="183.0" class="v">36</text>
+      <text x="242" y="207.0" style="text-anchor:end">provider outage</text>
+      <rect x="250" y="194" width="20.7" height="18" rx="5" class="box o"/>
+      <text x="276.7" y="207.0" class="v">18</text>
+    </svg></div>
+    <figcaption>The eight failure modes ranked. Red bars have severity 9 or 10: the cross-customer leak ranks fifth by RPN but is mitigated first anyway, because one occurrence is unacceptable.</figcaption>
+  </figure>
+  <ul>
+    <li><strong>The highest risk is the least dramatic one:</strong> an outdated help article after a price change (280). It is likely, and nearly invisible, because the answer is grounded and cited; it just cites a page that is no longer true.</li>
+    <li><strong>Invented refund policies (252) and injected instructions (144)</strong> follow. Their mitigations are controls from earlier stages.</li>
+    <li><strong>The cross-customer leak ranks only fifth (100),</strong> because it is rare and fairly visible, yet it has severity 10. RPN alone would postpone it, which is why the severity rule exists. Multiplication hides that a rare catastrophe is different from a frequent nuisance.</li>
+    <li><strong>The top three mitigations cut the total by 54%,</strong> and none of them changes a severity: mitigations make failures rarer or easier to notice, never less bad.</li>
+  </ul>
+</section>
+
+<section class="sec" id="mitigate">
+  <h2><span class="n">5</span>Choosing mitigations</h2>
+  <p>For each high-ranked failure, look for a control in this order, from strongest to weakest:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Remove the possibility</div>
+    <p>No write tools, so a manipulated answer cannot act; account tools that only accept the caller's identity, so another customer's data cannot be requested. Design changes beat checks.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Catch it automatically</div>
+    <p>Checkers, schema validation, cross-checks, allowlists, freshness rules, cost gates. These run on every request and do not depend on attention.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Make it visible</div>
+    <p>Citations, trust labels, monitoring and alerts, sample audits. They do not stop a failure but shorten how long it lasts.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Ask a person</div>
+    <p>Approvals and review queues. Effective for rare, high-stakes cases; ineffective as a blanket control, because people approve hundreds of requests without reading them.</p></div></div>
+  <div class="callout c-warn"><div class="ci">!</div><div><div class="ct">"Tell the model not to" is not a mitigation</div><p>"The system prompt says never discuss other customers" lowers likelihood a little and can be bypassed. In a review, any mitigation that exists only in the prompt is scored as if it were absent, and a control in code is required for anything severe.</p></div></div>
+</section>
+
+<section class="sec" id="adr">
+  <h2><span class="n">6</span>Recording decisions</h2>
+  <p>Reviews produce decisions: "no write tools in version 1", "batch API for bulk extraction", "certified measures before SQL". Write each one down in a short <strong>architecture decision record</strong> (ADR): the context, the decision, the alternatives considered, and the consequences. Six months later, when someone asks "why can't the assistant issue refunds?", the answer and its conditions for revisiting are on one page.</p>
+  <div class="callout c-extra"><div class="ci">+</div><div><div class="ct">Extra · a decision record in five lines</div><p><strong>Title:</strong> Refunds stay with people. <strong>Context:</strong> the assistant can read invoices; a refund tool was proposed. <strong>Decision:</strong> no write tools in version 1; the assistant drafts a refund request for an agent. <strong>Alternatives:</strong> refund tool with approval; refund tool under $20 without approval. <strong>Revisit when:</strong> the accepted-but-wrong rate on refund questions is below 0.5% for three months.</p></div></div>
+</section>
+
+<section class="sec" id="cadence">
+  <h2><span class="n">7</span>When to review again</h2>
+  <ul>
+    <li><strong>Before launch,</strong> and before each major change: a new tool, a new data source, a new user group, a new model.</li>
+    <li><strong>After every incident,</strong> as a blameless post-incident review: what happened, why the controls did not stop it, what changes. The failure mode is added to the FMEA with honest scores, and a test is added to the evaluation set.</li>
+    <li><strong>Quarterly,</strong> re-score the list with production data: likelihoods from monitoring replace guesses.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Keep the failure-mode list next to the design document and the evaluation set: each high-ranked failure should have at least one test case and one dashboard signal. In interviews, naming specific failure modes with their controls ("the cross-customer leak is prevented by identity-scoped tools, not by the prompt") is one of the clearest signs of real experience.</p></div></div>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The highest RPN is the most important risk."</div><div class="d">Not always. A rare, catastrophic failure can rank low. Treat high severity separately.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Our tests pass, so the design is safe."</div><div class="d">Tests cover the failures you thought of. A review exists to find the ones nobody thought of yet.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A human approval step makes anything safe."</div><div class="d">Approvals done hundreds of times a day become automatic. Use them for rare, high-stakes actions only.</div></div></div>
+  </div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Pick a failure mode and see what drives its score.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 200" role="img" aria-label="Scoring one failure mode">
+      <text data-k="l0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,34px);text-anchor:start;font-size:12px">severity</text>
+      <rect data-k="b0" rx="5" class="box r" style="opacity:1;x:130px;y:16px;width:280px;height:28px"/>
+      <text data-k="t0" x="0" y="0" style="opacity:1;transform:translate(416px,35px);text-anchor:start;font-size:12px">7</text>
+      <text data-k="l1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,84px);text-anchor:start;font-size:12px">likelihood</text>
+      <rect data-k="b1" rx="5" class="box o" style="opacity:1;x:130px;y:66px;width:200px;height:28px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(336px,85px);text-anchor:start;font-size:12px">5</text>
+      <text data-k="l2" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,134px);text-anchor:start;font-size:12px">hard to detect</text>
+      <rect data-k="b2" rx="5" class="box p" style="opacity:1;x:130px;y:116px;width:320px;height:28px"/>
+      <text data-k="t2" x="0" y="0" style="opacity:1;transform:translate(456px,135px);text-anchor:start;font-size:12px">8</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The scores in fmea.py, as a review team would set them.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["F1","F2","F3","F4","F5","F6","F7","F8"],"interval":1300,"start":0,"notes":["<b>help article outdated after a price change<\/b>: RPN 7 × 5 × 8 = 280. Mitigation: freshness check; owners review articles on release.","<b>answer invents a refund policy<\/b>: RPN 9 × 4 × 7 = 252. Mitigation: checker against sources; refunds always to a person.","<b>injected text in a pasted email changes the reply<\/b>: RPN 8 × 3 × 6 = 144. Mitigation: mark untrusted text; no write tools; output link allowlist.","<b>retrieval misses the right article<\/b>: RPN 5 × 6 × 4 = 120. Mitigation: query rewriting; labelled misses added to the test set.","<b>another customer's invoice in a reply<\/b>: RPN 10 × 2 × 5 = 100. Mitigation: account tools use the caller's identity only.","<b>slow answers at peak<\/b>: RPN 4 × 5 × 2 = 40. Mitigation: streaming; capacity test; alert on p95.","<b>costs double after a prompt change<\/b>: RPN 4 × 3 × 3 = 36. Mitigation: cost per request in the release gate.","<b>provider outage<\/b>: RPN 6 × 3 × 1 = 18. Mitigation: fallback model; hand everything to people with a banner."],"frames":[{"l0":{"tx":0,"ty":34,"t":"severity","o":1,"c":"v"},"b0":{"x":130,"y":16,"w":280,"h":28,"o":1,"c":"box r"},"t0":{"tx":416,"ty":35,"t":"7","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"likelihood","o":1,"c":"v"},"b1":{"x":130,"y":66,"w":200,"h":28,"o":1,"c":"box o"},"t1":{"tx":336,"ty":85,"t":"5","o":1,"c":""},"l2":{"tx":0,"ty":134,"t":"hard to detect","o":1,"c":"v"},"b2":{"x":130,"y":116,"w":320,"h":28,"o":1,"c":"box p"},"t2":{"tx":456,"ty":135,"t":"8","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"severity","o":1,"c":"v"},"b0":{"x":130,"y":16,"w":360,"h":28,"o":1,"c":"box r"},"t0":{"tx":496,"ty":35,"t":"9","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"likelihood","o":1,"c":"v"},"b1":{"x":130,"y":66,"w":160,"h":28,"o":1,"c":"box o"},"t1":{"tx":296,"ty":85,"t":"4","o":1,"c":""},"l2":{"tx":0,"ty":134,"t":"hard to detect","o":1,"c":"v"},"b2":{"x":130,"y":116,"w":280,"h":28,"o":1,"c":"box p"},"t2":{"tx":416,"ty":135,"t":"7","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"severity","o":1,"c":"v"},"b0":{"x":130,"y":16,"w":320,"h":28,"o":1,"c":"box r"},"t0":{"tx":456,"ty":35,"t":"8","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"likelihood","o":1,"c":"v"},"b1":{"x":130,"y":66,"w":120,"h":28,"o":1,"c":"box o"},"t1":{"tx":256,"ty":85,"t":"3","o":1,"c":""},"l2":{"tx":0,"ty":134,"t":"hard to detect","o":1,"c":"v"},"b2":{"x":130,"y":116,"w":240,"h":28,"o":1,"c":"box p"},"t2":{"tx":376,"ty":135,"t":"6","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"severity","o":1,"c":"v"},"b0":{"x":130,"y":16,"w":200,"h":28,"o":1,"c":"box r"},"t0":{"tx":336,"ty":35,"t":"5","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"likelihood","o":1,"c":"v"},"b1":{"x":130,"y":66,"w":240,"h":28,"o":1,"c":"box o"},"t1":{"tx":376,"ty":85,"t":"6","o":1,"c":""},"l2":{"tx":0,"ty":134,"t":"hard to detect","o":1,"c":"v"},"b2":{"x":130,"y":116,"w":160,"h":28,"o":1,"c":"box p"},"t2":{"tx":296,"ty":135,"t":"4","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"severity","o":1,"c":"v"},"b0":{"x":130,"y":16,"w":400,"h":28,"o":1,"c":"box r"},"t0":{"tx":536,"ty":35,"t":"10","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"likelihood","o":1,"c":"v"},"b1":{"x":130,"y":66,"w":80,"h":28,"o":1,"c":"box o"},"t1":{"tx":216,"ty":85,"t":"2","o":1,"c":""},"l2":{"tx":0,"ty":134,"t":"hard to detect","o":1,"c":"v"},"b2":{"x":130,"y":116,"w":200,"h":28,"o":1,"c":"box p"},"t2":{"tx":336,"ty":135,"t":"5","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"severity","o":1,"c":"v"},"b0":{"x":130,"y":16,"w":160,"h":28,"o":1,"c":"box r"},"t0":{"tx":296,"ty":35,"t":"4","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"likelihood","o":1,"c":"v"},"b1":{"x":130,"y":66,"w":200,"h":28,"o":1,"c":"box o"},"t1":{"tx":336,"ty":85,"t":"5","o":1,"c":""},"l2":{"tx":0,"ty":134,"t":"hard to detect","o":1,"c":"v"},"b2":{"x":130,"y":116,"w":80,"h":28,"o":1,"c":"box p"},"t2":{"tx":216,"ty":135,"t":"2","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"severity","o":1,"c":"v"},"b0":{"x":130,"y":16,"w":160,"h":28,"o":1,"c":"box r"},"t0":{"tx":296,"ty":35,"t":"4","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"likelihood","o":1,"c":"v"},"b1":{"x":130,"y":66,"w":120,"h":28,"o":1,"c":"box o"},"t1":{"tx":256,"ty":85,"t":"3","o":1,"c":""},"l2":{"tx":0,"ty":134,"t":"hard to detect","o":1,"c":"v"},"b2":{"x":130,"y":116,"w":120,"h":28,"o":1,"c":"box p"},"t2":{"tx":256,"ty":135,"t":"3","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"severity","o":1,"c":"v"},"b0":{"x":130,"y":16,"w":240,"h":28,"o":1,"c":"box r"},"t0":{"tx":376,"ty":35,"t":"6","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"likelihood","o":1,"c":"v"},"b1":{"x":130,"y":66,"w":120,"h":28,"o":1,"c":"box o"},"t1":{"tx":256,"ty":85,"t":"3","o":1,"c":""},"l2":{"tx":0,"ty":134,"t":"hard to detect","o":1,"c":"v"},"b2":{"x":130,"y":116,"w":40,"h":28,"o":1,"c":"box p"},"t2":{"tx":176,"ty":135,"t":"1","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>The outdated article scores highest because it is likely and hard to notice: the answer looks right and cites a real page.</li>
+    <li>A provider outage is bad but obvious the moment it happens, so its detection score is 1.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why does the outdated help article score higher than the provider outage?</span><span class="chev"></span></summary>
+    <div class="ans"><p>An outage is obvious at once (detection 1) and fairly rare. An outdated article is likely after every price change and nearly invisible (detection 8), because the answer is grounded and cited. Likelihood times hard-to-detect outweighs the outage's higher severity.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why can a mitigation never lower severity?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Severity is the harm of one occurrence, a property of the failure itself. Controls make it happen less often or get noticed sooner. Only a design change that removes the possibility, such as removing a tool, changes the list itself.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "What are the main risks of your design, and how do you handle them?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Name three specific failure modes with cause, effect and control, for example outdated sources (freshness rules and article owners), injected instructions (untrusted-text marking, no write tools, output allowlists) and cross-user data (identity-scoped tools and permission filters in code), and say how each is tested and monitored.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Find the weak points on paper, rank them, and fix the worst with controls in code.</p>
+  <ul>
+    <li>Pre-mortem: imagine the failure, then explain it.</li>
+    <li>FMEA: severity × likelihood × detection, plus a separate rule for severe failures.</li>
+    <li>Here: the outdated article ranked first; the top three mitigations cut total risk by 54%.</li>
+    <li>Controls in order: remove, catch automatically, make visible, ask a person.</li>
+    <li>Record decisions; review again after incidents and every quarter.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>interview preparation</strong>.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

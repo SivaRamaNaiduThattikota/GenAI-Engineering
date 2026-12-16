@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>10.1 · A design method</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l10-1" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 10 · System design</span></div>
+  <h1>10.1 A design method</h1>
+  <p>The previous stages taught the parts. Designing a system means choosing among them for a specific problem, under budgets, and being able to explain why. Most failed LLM projects fail before the first line of code: the problem was vague, nobody defined "good enough", or the cost per user was never worked out. This lesson gives a seven-step method, the questions to ask at each step, the formulas for the numbers part with a worked example by hand, a calculator that runs them, and the ladder of architectures to choose from.</p>
+  <div class="chips"><span class="chip">~50 min</span><span class="chip">Stage 10</span><span class="chip">1 real run</span><span class="chip">Design</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="method">
+  <h2><span class="n">1</span>Seven steps</h2>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Seven design steps from problem to rollout">
+      <defs><marker id="m101" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="10" width="130" height="48" rx="9" class="box b"/><text x="65.0" y="30.5" class="mid w">1 problem</text><text x="65.0" y="45.5" class="mid w">and users</text>
+      <rect x="160" y="10" width="130" height="48" rx="9" class="box g"/><text x="225.0" y="30.5" class="mid w">2 quality</text><text x="225.0" y="45.5" class="mid w">bar</text>
+      <path d="M132 34 L158 34" class="arr " marker-end="url(#m101)"/>
+      <rect x="320" y="10" width="130" height="48" rx="9" class="box o"/><text x="385.0" y="38.0" class="mid w">3 budgets</text>
+      <path d="M292 34 L318 34" class="arr " marker-end="url(#m101)"/>
+      <rect x="480" y="10" width="130" height="48" rx="9" class="box t"/><text x="545.0" y="30.5" class="mid w">4 data and</text><text x="545.0" y="45.5" class="mid w">access</text>
+      <path d="M452 34 L478 34" class="arr " marker-end="url(#m101)"/>
+      <rect x="0" y="90" width="130" height="48" rx="9" class="box r"/><text x="65.0" y="118.0" class="mid w">5 risks</text>
+      <rect x="160" y="90" width="130" height="48" rx="9" class="box p"/><text x="225.0" y="118.0" class="mid w">6 architecture</text>
+      <path d="M132 114 L158 114" class="arr " marker-end="url(#m101)"/>
+      <rect x="320" y="90" width="130" height="48" rx="9" class="box g"/><text x="385.0" y="110.5" class="mid w">7 evaluation</text><text x="385.0" y="125.5" class="mid w">and rollout</text>
+      <path d="M292 114 L318 114" class="arr " marker-end="url(#m101)"/>
+      <path d="M545 60 L545 74 L65 74 L65 88" class="arr " marker-end="url(#m101)"/>
+    </svg></div>
+    <figcaption>A design method for LLM features. The first five steps happen on paper and decide most of the outcome; the architecture comes sixth, and the evaluation plan is written before the build starts.</figcaption>
+  </figure>
+  <ol>
+    <li><strong>Problem and users.</strong> Who uses it, for which task, how often, and what they do today. Write the task as inputs and outputs: "a support agent pastes a customer email, gets a draft reply with cited help articles".</li>
+    <li><strong>Quality bar.</strong> What counts as a good output, how it will be measured (lesson 6.1), and what an error costs.</li>
+    <li><strong>Budgets.</strong> Latency (p95), cost per request and per month, traffic and peak load.</li>
+    <li><strong>Data and access.</strong> Which sources, how fresh, who may see what (lesson 4.8), personal data, where data may be processed.</li>
+    <li><strong>Risks.</strong> Prompt injection, wrong outputs, data leaks, actions with side effects, dependency on one provider (lessons 5.6, 6.4).</li>
+    <li><strong>Architecture.</strong> The simplest design that meets the bar (section 7).</li>
+    <li><strong>Evaluation and rollout.</strong> The test set and gate, observability, canary and monitoring (lessons 6.1, 6.5, 6.7, 6.8).</li>
+  </ol>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> A <strong>design document</strong> records these decisions before the build: goals and non-goals, requirements, budgets, the chosen architecture with the alternatives considered, risks with mitigations, and the evaluation and rollout plan. <strong>Non-goals</strong>, the things the system deliberately will not do, are often the most useful part.</p></div></div>
+</section>
+
+<section class="sec" id="questions">
+  <h2><span class="n">2</span>The questions to ask first</h2>
+  <p>Each step starts with questions to the people who own the problem. Their answers rule designs in or out before any work is done.</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">About the task</div>
+    <p>What does the person do today, and how long does it take? What would they do with the output: read it, edit it, act on it, forward it? Who is accountable when it is wrong?</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">About quality</div>
+    <p>Show me ten examples of good output and three of bad. What does one error cost: a minute of a person's time, a refund, a regulatory problem? Is "I don't know" acceptable?</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">About scale and time</div>
+    <p>How many users and requests, and when is the peak? Is someone waiting for the answer, or is tomorrow morning fine (lesson 10.3)?</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">About data</div>
+    <p>Where is the knowledge, how often does it change, who may see which part, does it contain personal or regulated data, and may it leave the company's cloud?</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>This is the requirements meeting before a dashboard: who reads it, which decisions it supports, the grain, the refresh schedule, row-level security. A dashboard built without that meeting answers questions nobody asked; an LLM feature built without it does the same, at a higher cost per request.</p></div></div>
+</section>
+
+<section class="sec" id="formulas">
+  <h2><span class="n">3</span>The formulas</h2>
+  <p>Five formulas cover most of the numbers in a design discussion:</p>
+  <ul>
+    <li><strong>Requests per day</strong> = daily users × requests per user.</li>
+    <li><strong>Peak requests per second</strong> = requests per day ÷ 86,400 × peak factor.</li>
+    <li><strong>Cost per request</strong> = (uncached input tokens × input price + cached input tokens × cached price + output tokens × output price) ÷ 1,000,000.</li>
+    <li><strong>Monthly cost</strong> = cost per request × requests per day × 30.</li>
+    <li><strong>GPUs for self-hosting</strong> = peak output tokens per second ÷ (tokens per second per GPU at the latency target × utilisation), at least 2.</li>
+  </ul>
+  <h3>A worked example, by hand</h3>
+  <p>20,000 daily users, 3 requests each, peak factor 3, 2,500 prompt tokens with 40% cached, 300 output tokens, stand-in prices $2.50, $0.25 and $10 per million tokens:</p>
+  <ul>
+    <li>Requests per day = 20,000 × 3 = <strong>60,000</strong>.</li>
+    <li>Peak per second = 60,000 ÷ 86,400 × 3 = 0.694 × 3 ≈ <strong>2.1</strong>.</li>
+    <li>Uncached input = 2,500 × 0.6 = 1,500 tokens × $2.50 = 3,750; cached = 1,000 × $0.25 = 250; output = 300 × $10 = 3,000. Sum 7,000 ÷ 1,000,000 = <strong>$0.0070</strong> per request.</li>
+    <li>Monthly = 0.007 × 60,000 × 30 = <strong>$12,600</strong>.</li>
+  </ul>
+</section>
+
+<section class="sec" id="numbers">
+  <h2><span class="n">4</span>The calculator</h2>
+  <p>The same formulas as code, so the scenario can be varied in seconds.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">design_calc.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 43 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""Back-of-the-envelope numbers for an LLM feature, before any code is written."""</span>
+<span class="tk-k">import</span> math
+
+SCENARIO = {
+    <span class="tk-s">"daily_users"</span>: <span class="tk-n">20_000</span>, <span class="tk-s">"requests_per_user"</span>: <span class="tk-n">3</span>, <span class="tk-s">"peak_factor"</span>: <span class="tk-n">3.0</span>,      <span class="tk-c"># peak hour traffic vs the daily average</span>
+    <span class="tk-s">"prompt_tokens"</span>: <span class="tk-n">2_500</span>, <span class="tk-s">"output_tokens"</span>: <span class="tk-n">300</span>,                            <span class="tk-c"># system prompt + retrieved chunks + question</span>
+    <span class="tk-s">"p95_target_s"</span>: <span class="tk-n">4.0</span>,
+}
+HOSTED = {<span class="tk-s">"price_in"</span>: <span class="tk-n">2.50</span>, <span class="tk-s">"price_cached_in"</span>: <span class="tk-n">0.25</span>, <span class="tk-s">"price_out"</span>: <span class="tk-n">10.0</span>, <span class="tk-s">"cached_share"</span>: <span class="tk-n">0.4</span>}   <span class="tk-c"># stand-in USD per million tokens</span>
+GPU = {<span class="tk-s">"cost_per_hour"</span>: <span class="tk-n">2.5</span>, <span class="tk-s">"tokens_per_s_at_target"</span>: <span class="tk-n">2_500</span>,                <span class="tk-c"># one GPU at the latency target (measured as in 8.7)</span>
+       <span class="tk-s">"ops_per_month"</span>: <span class="tk-n">12_000</span>}                                              <span class="tk-c"># share of an engineer's time, on-call, monitoring</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">plan</span>(s, hosted=HOSTED, gpu=GPU):
+    per_day = s[<span class="tk-s">"daily_users"</span>] * s[<span class="tk-s">"requests_per_user"</span>]
+    peak_rps = per_day / <span class="tk-n">86_400</span> * s[<span class="tk-s">"peak_factor"</span>]
+    out_tps_peak = peak_rps * s[<span class="tk-s">"output_tokens"</span>]
+    cached = s[<span class="tk-s">"prompt_tokens"</span>] * hosted[<span class="tk-s">"cached_share"</span>]
+    cost_req = ((s[<span class="tk-s">"prompt_tokens"</span>] - cached) * hosted[<span class="tk-s">"price_in"</span>] + cached * hosted[<span class="tk-s">"price_cached_in"</span>]
+                + s[<span class="tk-s">"output_tokens"</span>] * hosted[<span class="tk-s">"price_out"</span>]) / <span class="tk-n">1e6</span>
+    gpus = <span class="tk-f">max</span>(<span class="tk-n">2</span>, math.ceil(out_tps_peak / gpu[<span class="tk-s">"tokens_per_s_at_target"</span>] / <span class="tk-n">0.7</span>))   <span class="tk-c"># 70% headroom, at least 2 for failover</span>
+    <span class="tk-k">return</span> {<span class="tk-s">"requests per day"</span>: per_day, <span class="tk-s">"peak requests per second"</span>: peak_rps, <span class="tk-s">"peak output tokens per second"</span>: out_tps_peak,
+            <span class="tk-s">"hosted $ per request"</span>: cost_req, <span class="tk-s">"hosted $ per month"</span>: cost_req * per_day * <span class="tk-n">30</span>,
+            <span class="tk-s">"self-hosted GPUs"</span>: gpus, <span class="tk-s">"self-hosted $ per month"</span>: gpus * gpu[<span class="tk-s">"cost_per_hour"</span>] * <span class="tk-n">24</span> * <span class="tk-n">30</span> + gpu[<span class="tk-s">"ops_per_month"</span>]}
+
+
+<span class="tk-k">for</span> k, v <span class="tk-k">in</span> plan(SCENARIO).items():
+    fmt = <span class="tk-s">",d"</span> <span class="tk-k">if</span> <span class="tk-f">isinstance</span>(v, int) <span class="tk-k">else</span> <span class="tk-s">",.4f"</span> <span class="tk-k">if</span> v &lt; <span class="tk-n">1</span> <span class="tk-k">else</span> <span class="tk-s">",.1f"</span> <span class="tk-k">if</span> v &lt; <span class="tk-n">10</span> <span class="tk-k">else</span> <span class="tk-s">",.0f"</span>
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span>{k:<span class="tk-s">32s</span>}<span class="tk-s"> </span>{v:<span class="tk-s">12</span>{fmt}<span class="tk-s"></span>}<span class="tk-s">"</span>)
+
+<span class="tk-f">print</span>(<span class="tk-s">"\nwhere the hosted cost goes (per request):"</span>)
+s, h = SCENARIO, HOSTED
+parts = {<span class="tk-s">"uncached input"</span>: s[<span class="tk-s">"prompt_tokens"</span>] * (<span class="tk-n">1</span> - h[<span class="tk-s">"cached_share"</span>]) * h[<span class="tk-s">"price_in"</span>],
+         <span class="tk-s">"cached input"</span>: s[<span class="tk-s">"prompt_tokens"</span>] * h[<span class="tk-s">"cached_share"</span>] * h[<span class="tk-s">"price_cached_in"</span>],
+         <span class="tk-s">"output"</span>: s[<span class="tk-s">"output_tokens"</span>] * h[<span class="tk-s">"price_out"</span>]}
+total = <span class="tk-f">sum</span>(parts.values())
+<span class="tk-k">for</span> k, v <span class="tk-k">in</span> parts.items():
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{k:<span class="tk-s">15s</span>}<span class="tk-s"> </span>{v / total:<span class="tk-s">5.0%</span>}<span class="tk-s">"</span>)
+
+<span class="tk-f">print</span>(<span class="tk-s">"\ndaily users   hosted $/month   self-hosted $/month"</span>)
+<span class="tk-k">for</span> users <span class="tk-k">in</span> (<span class="tk-n">2_000</span>, <span class="tk-n">20_000</span>, <span class="tk-n">100_000</span>, <span class="tk-n">500_000</span>, <span class="tk-n">2_000_000</span>):
+    r = plan({**SCENARIO, <span class="tk-s">"daily_users"</span>: users})
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{users:<span class="tk-s">9,d</span>}<span class="tk-s">   </span>{r[<span class="tk-s">'hosted $ per month'</span>]:<span class="tk-s">12,.0f</span>}<span class="tk-s">     </span>{r[<span class="tk-s">'self-hosted $ per month'</span>]:<span class="tk-s">12,.0f</span>}<span class="tk-s">   (</span>{r[<span class="tk-s">'self-hosted GPUs'</span>]}<span class="tk-s"> GPUs)</span><span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>requests per day                       60,000
+peak requests per second                  2.1
+peak output tokens per second             625
+hosted $ per request                   0.0070
+hosted $ per month                     12,600
+self-hosted GPUs                            2
+self-hosted $ per month                15,600
+
+where the hosted cost goes (per request):
+  uncached input    54%
+  cached input       4%
+  output            43%
+
+daily users   hosted $/month   self-hosted $/month
+      2,000          1,260           15,600   (2 GPUs)
+     20,000         12,600           15,600   (2 GPUs)
+    100,000         63,000           15,600   (2 GPUs)
+    500,000        315,000           28,200   (9 GPUs)
+  2,000,000      1,260,000           76,800   (36 GPUs)</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>SCENARIO</code></strong> describes the traffic and the request; the peak factor says the busiest hour runs at 3 times the daily average rate.</li>
+    <li><strong><code>HOSTED</code></strong> and <strong><code>GPU</code></strong> hold stand-in prices: per million tokens for the API with 40% of the prompt cached (lesson 6.6); per hour for a GPU, its throughput at the latency target (measured as in lesson 8.7), and a monthly operations cost for running it yourself.</li>
+    <li><strong><code>plan</code></strong> applies the five formulas. GPUs are rounded up with <code>math.ceil</code>, divided by 0.7 to keep 30% headroom, and never fewer than two so one can fail.</li>
+    <li><strong>The cost split</strong> shows which part of a request drives the bill; the last table repeats the plan at five traffic levels.</li>
+    <li><strong>The print format</strong> chooses decimals by size, so small costs show four decimals and large ones none.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The calculator matches the hand calculation:</strong> 60,000 requests, 2.1 per second at peak, $0.0070 per request, $12,600 a month.</li>
+    <li><strong>Uncached input is 54% of the cost,</strong> output 43%: shorter retrieved context and better caching are the first levers, then shorter answers.</li>
+    <li><strong>Self-hosting has a floor of about $15,600 a month</strong> (two GPUs plus operations), so below roughly 25,000 daily users the API is cheaper here; at 500,000 users the API would cost about $315,000 a month against about $28,000.</li>
+    <li><strong>Two hidden assumptions</strong> must be checked before acting on that: that an open model you can host meets the same quality bar, and that GPU capacity depends only on output tokens (long prompts also cost prefill time).</li>
+  </ul>
+</section>
+
+<section class="sec" id="latency">
+  <h2><span class="n">5</span>A latency budget</h2>
+  <p>A p95 target such as 4 seconds is split across the steps, so each owner knows their share:</p>
+  <ul>
+    <li><strong>Network and authentication:</strong> about 0.1 s.</li>
+    <li><strong>Query rewriting</strong> (a small model call, lesson 9.1): 0.3 to 0.5 s.</li>
+    <li><strong>Retrieval and reranking</strong> (lessons 4.4 to 4.6): 0.1 to 0.3 s.</li>
+    <li><strong>Prefill and first token</strong> of the answer: 0.5 to 1 s, growing with prompt length (lesson 8.2).</li>
+    <li><strong>Generation</strong>: output tokens ÷ tokens per second, 300 ÷ 80 ≈ 3.8 s, which alone breaks a 4-second budget unless the answer streams (lesson 3.4).</li>
+  </ul>
+  <p>With streaming, what users feel is time to first token, here about 1.5 s; the budget for the full answer can then be relaxed. Write both numbers into the design.</p>
+  <div class="callout c-warn"><div class="ci">!</div><div><div class="ct">Every added step spends the same budget</div><p>Rewriting, reranking, a checker and a retry each look cheap alone. Added together they can double latency. Keep the budget table in the design document and update it with measured numbers from traces (lesson 6.5).</p></div></div>
+</section>
+
+<section class="sec" id="data">
+  <h2><span class="n">6</span>Data and risk, before architecture</h2>
+  <p>Two findings from steps 4 and 5 change architectures more than anything else:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Permissions</div>
+    <p>If different users may see different documents, permission filters must be applied in retrieval with the user's identity (lesson 4.8). That rules out designs that paste a shared knowledge base into every prompt (lesson 9.5).</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Actions</div>
+    <p>If the system may change things (refunds, emails, records), each action needs limits, idempotency and often approval (lessons 5.3, 5.6). Many designs become much simpler, and safer, once a first version is restricted to reading and drafting.</p></div></div>
+</section>
+
+<section class="sec" id="ladder">
+  <h2><span class="n">7</span>The architecture ladder</h2>
+  <p>Climb only as far as the quality bar requires; each rung adds cost, latency and ways to fail.</p>
+  <ol>
+    <li><strong>A single prompt</strong> with structured output (lessons 3.2, 3.3): classification, extraction, rewriting.</li>
+    <li><strong>Retrieval-augmented generation</strong> (Stage 4): answers grounded in documents, with citations.</li>
+    <li><strong>A workflow:</strong> fixed steps with checks between them (lesson 5.1), for repeatable processes.</li>
+    <li><strong>An agent</strong> with tools and limits (Stage 5), when the steps depend on what is found.</li>
+    <li><strong>Adaptation</strong> by fine-tuning or LoRA (lessons 6.2, 6.3), when format, style or a narrow skill cannot be reached by prompting and retrieval.</li>
+  </ol>
+  <div class="callout c-extra"><div class="ci">+</div><div><div class="ct">Extra · the buy, configure or build question</div><p>Before the ladder, ask whether the feature should be built at all: an existing product feature (search in the help centre, a vendor's assistant) may meet the bar. Building is justified by data the vendor cannot see, workflows unique to the company, or control over cost, quality and data handling. Write the answer into the design's "alternatives considered".</p></div></div>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Put the numbers and the latency budget on the first page of the design document with their assumptions, and update them after the first measurements. Interviewers ask for exactly this: requests per second, tokens per request, cost per month, and what you would change if the budget were cut in half.</p></div></div>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Start with the most capable architecture, then simplify."</div><div class="d">Start with the simplest that might meet the bar, measure, and climb the ladder only when the evaluation shows why.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Self-hosting is always cheaper at scale."</div><div class="d">Only if a model you can host passes the quality bar, and only above the fixed cost of GPUs and operations.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Cost is mostly output tokens."</div><div class="d">In RAG designs, retrieved context often makes input the largest share; here uncached input was 54%.</div></div></div>
+  </div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Change the traffic and watch where hosted and self-hosted costs cross.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Hosted against self-hosted cost by traffic">
+      <text x="120" y="140" style="font-size:11px">bar length on a log scale: each 110 px is ten times more</text>
+      <text data-k="l0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,34px);text-anchor:start;font-size:12px">hosted API</text>
+      <rect data-k="b0" rx="5" class="box o" style="opacity:1;x:120px;y:16px;width:176.0px;height:28px"/>
+      <text data-k="t0" x="0" y="0" style="opacity:1;transform:translate(302.0px,35px);text-anchor:start;font-size:12px">$12,600</text>
+      <text data-k="l1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,84px);text-anchor:start;font-size:12px">self-hosted</text>
+      <rect data-k="b1" rx="5" class="box t" style="opacity:1;x:120px;y:66px;width:186.2px;height:28px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(312.2px,85px);text-anchor:start;font-size:12px">$15,600</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Computed with plan() from design_calc.py, stand-in prices.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["2,000","10,000","20,000","50,000","100,000","500,000","2,000,000"],"interval":1300,"start":2,"notes":["<b>2,000 daily users<\/b>: hosted about $1,260 a month, self-hosted about $15,600 with 2 GPUs. Hosted is cheaper.","<b>10,000 daily users<\/b>: hosted about $6,300 a month, self-hosted about $15,600 with 2 GPUs. Hosted is cheaper.","<b>20,000 daily users<\/b>: hosted about $12,600 a month, self-hosted about $15,600 with 2 GPUs. Hosted is cheaper.","<b>50,000 daily users<\/b>: hosted about $31,500 a month, self-hosted about $15,600 with 2 GPUs. Self-hosting is cheaper, if a model it can run passes the evaluation.","<b>100,000 daily users<\/b>: hosted about $63,000 a month, self-hosted about $15,600 with 2 GPUs. Self-hosting is cheaper, if a model it can run passes the evaluation.","<b>500,000 daily users<\/b>: hosted about $315,000 a month, self-hosted about $28,200 with 9 GPUs. Self-hosting is cheaper, if a model it can run passes the evaluation.","<b>2,000,000 daily users<\/b>: hosted about $1,260,000 a month, self-hosted about $76,800 with 36 GPUs. Self-hosting is cheaper, if a model it can run passes the evaluation."],"frames":[{"l0":{"tx":0,"ty":34,"t":"hosted API","o":1,"c":"v"},"b0":{"x":120,"y":16,"w":66.0,"h":28,"o":1,"c":"box o"},"t0":{"tx":192.0,"ty":35,"t":"$1,260","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"self-hosted","o":1,"c":"v"},"b1":{"x":120,"y":66,"w":186.2,"h":28,"o":1,"c":"box t"},"t1":{"tx":312.2,"ty":85,"t":"$15,600","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"hosted API","o":1,"c":"v"},"b0":{"x":120,"y":16,"w":142.9,"h":28,"o":1,"c":"box o"},"t0":{"tx":268.9,"ty":35,"t":"$6,300","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"self-hosted","o":1,"c":"v"},"b1":{"x":120,"y":66,"w":186.2,"h":28,"o":1,"c":"box t"},"t1":{"tx":312.2,"ty":85,"t":"$15,600","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"hosted API","o":1,"c":"v"},"b0":{"x":120,"y":16,"w":176.0,"h":28,"o":1,"c":"box o"},"t0":{"tx":302.0,"ty":35,"t":"$12,600","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"self-hosted","o":1,"c":"v"},"b1":{"x":120,"y":66,"w":186.2,"h":28,"o":1,"c":"box t"},"t1":{"tx":312.2,"ty":85,"t":"$15,600","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"hosted API","o":1,"c":"v"},"b0":{"x":120,"y":16,"w":219.8,"h":28,"o":1,"c":"box o"},"t0":{"tx":345.8,"ty":35,"t":"$31,500","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"self-hosted","o":1,"c":"v"},"b1":{"x":120,"y":66,"w":186.2,"h":28,"o":1,"c":"box t"},"t1":{"tx":312.2,"ty":85,"t":"$15,600","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"hosted API","o":1,"c":"v"},"b0":{"x":120,"y":16,"w":252.9,"h":28,"o":1,"c":"box o"},"t0":{"tx":378.9,"ty":35,"t":"$63,000","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"self-hosted","o":1,"c":"v"},"b1":{"x":120,"y":66,"w":186.2,"h":28,"o":1,"c":"box t"},"t1":{"tx":312.2,"ty":85,"t":"$15,600","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"hosted API","o":1,"c":"v"},"b0":{"x":120,"y":16,"w":329.8,"h":28,"o":1,"c":"box o"},"t0":{"tx":455.8,"ty":35,"t":"$315,000","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"self-hosted","o":1,"c":"v"},"b1":{"x":120,"y":66,"w":214.5,"h":28,"o":1,"c":"box t"},"t1":{"tx":340.5,"ty":85,"t":"$28,200","o":1,"c":""}},{"l0":{"tx":0,"ty":34,"t":"hosted API","o":1,"c":"v"},"b0":{"x":120,"y":16,"w":396.0,"h":28,"o":1,"c":"box o"},"t0":{"tx":522.0,"ty":35,"t":"$1,260,000","o":1,"c":""},"l1":{"tx":0,"ty":84,"t":"self-hosted","o":1,"c":"v"},"b1":{"x":120,"y":66,"w":262.4,"h":28,"o":1,"c":"box t"},"t1":{"tx":388.4,"ty":85,"t":"$76,800","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Hosted cost grows in proportion to traffic; self-hosting starts with a fixed cost (two GPUs and operations work) and grows in steps.</li>
+    <li>The cross-over is a business decision only if a model you can host meets the quality bar of step 2.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Compute the cost of a request with 4,000 prompt tokens (none cached) and 200 output tokens at $2.50 / $10 per million.</span><span class="chev"></span></summary>
+    <div class="ans"><p>(4,000 × 2.50 + 200 × 10) ÷ 1,000,000 = (10,000 + 2,000) ÷ 1,000,000 = $0.012.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why define the quality bar before choosing the architecture?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The bar decides what is acceptable: whether a single prompt or RAG is enough, whether outputs need review, whether fine-tuning is justified. Without it, designs cannot be compared and the project has no finish line.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "Estimate the monthly cost of an assistant for 20,000 daily users."</span><span class="chev"></span></summary>
+    <div class="ans"><p>State assumptions (3 requests per user, 2,500 prompt tokens with 40% cached, 300 output tokens, prices), compute 60,000 requests a day at about $0.007 each, about $12,600 a month, peak about 2 requests per second; then name the levers (context size, caching, output length, routing) and the self-hosting break-even with its quality condition.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Decide the problem, the bar and the budgets before the architecture.</p>
+  <ul>
+    <li>Seven steps: problem, quality bar, budgets, data, risks, architecture, evaluation and rollout.</li>
+    <li>Five formulas for requests, peak load, cost per request, monthly cost and GPUs.</li>
+    <li>Here: 60,000 requests a day, $0.007 each, about $12,600 a month; self-hosting pays only above about 25,000 daily users, if quality allows.</li>
+    <li>Split the latency budget across steps; stream long answers.</li>
+    <li>Climb the architecture ladder only as far as the evaluation requires.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>case study one</strong>, a customer support assistant.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

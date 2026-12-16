@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>10.4 · Case study: an analytics assistant</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l10-4" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 10 · System design</span></div>
+  <h1>10.4 Case study: an analytics assistant</h1>
+  <p>Every company with a data warehouse is asked for the same thing: "let people ask questions of our data in plain English". Lesson 9.6 built the core, model-written SQL with guard rails. This case study designs the full product for a finance and sales team, and focuses on the question that decides whether anyone will trust it: how do we know the numbers are right, how sure are we of that, and what design makes wrong numbers rare?</p>
+  <div class="chips"><span class="chip">~55 min</span><span class="chip">Stage 10</span><span class="chip">1 real run</span><span class="chip">Case study</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="problem">
+  <h2><span class="n">1</span>The problem and the users</h2>
+  <p>Managers and analysts ask the data team about 400 ad-hoc questions a month: "revenue by region last quarter", "how many Enterprise customers churned", "which products grew fastest". Each takes an analyst between ten minutes and an afternoon. The dashboards answer some questions, but people do not find them or need a slightly different cut.</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Managers</div>
+    <p>Want a number fast and will put it in a presentation. They cannot read SQL, so they must be told how much to trust each answer.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Analysts</div>
+    <p>Want a faster start: a draft query they can check and adjust. They can read SQL and will spot mistakes if the query is shown.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">The data team</div>
+    <p>Owns the definitions ("what counts as an active customer") and is accountable when a wrong number reaches the board. They need control over what the assistant may query and how.</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>This is the problem Power BI's semantic model already solves for dashboards: measures such as <code>[Revenue]</code> are defined once in DAX, tested, and reused everywhere, so two reports never disagree. A good analytics assistant reuses the same idea. Its most reliable answers are lookups of certified measures, sliced by the user's filters, not fresh SQL written from scratch each time.</p></div></div>
+</section>
+
+<section class="sec" id="bar">
+  <h2><span class="n">2</span>The quality bar</h2>
+  <ul>
+    <li><strong>Numbers that match the official definitions,</strong> checked against reference results (execution accuracy, lesson 9.6) on a labelled question set.</li>
+    <li><strong>Honest labelling:</strong> every answer says whether it comes from a certified measure or from a new query, and shows the query for the latter.</li>
+    <li><strong>Refusal when unsure:</strong> an ambiguous question ("sales last year": fiscal or calendar year?) gets a clarifying question, not a guess.</li>
+    <li><strong>Access:</strong> people see only data they are allowed to see in the warehouse already.</li>
+    <li><strong>Latency:</strong> answers within about 10 seconds; heavy queries are cancelled after a time limit.</li>
+  </ul>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> A <strong>semantic layer</strong> is a set of curated business definitions (measures, dimensions, relationships, filters) on top of raw tables, maintained by the data team, used by dashboards and assistants alike. A <strong>certified measure</strong> is one that has been reviewed and tested and is the official source for a metric.</p></div></div>
+</section>
+
+<section class="sec" id="arch">
+  <h2><span class="n">3</span>The architecture: a trust ladder</h2>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 206" role="img" aria-label="Router choosing between certified measures, model-written SQL and refusal">
+      <defs><marker id="m104" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="80" width="90" height="40" rx="9" class="box "/><text x="45.0" y="104.0" class="mid v">question</text>
+      <rect x="120" y="80" width="100" height="40" rx="9" class="box o"/><text x="170.0" y="104.0" class="mid w">router</text>
+      <rect x="260" y="10" width="170" height="46" rx="9" class="box g"/><text x="345.0" y="29.5" class="mid w">certified measure</text><text x="345.0" y="44.5" class="mid w">(semantic layer)</text>
+      <rect x="260" y="80" width="170" height="46" rx="9" class="box t"/><text x="345.0" y="99.5" class="mid w">model-written SQL</text><text x="345.0" y="114.5" class="mid w">on curated views</text>
+      <rect x="260" y="150" width="170" height="46" rx="9" class="box r"/><text x="345.0" y="169.5" class="mid w">not allowed</text><text x="345.0" y="184.5" class="mid w">or unclear</text>
+      <rect x="470" y="10" width="160" height="40" rx="9" class="box g"/><text x="550.0" y="34.0" class="mid w">answer, "certified"</text>
+      <rect x="470" y="80" width="160" height="46" rx="9" class="box t"/><text x="550.0" y="99.5" class="mid w">answer + SQL shown,</text><text x="550.0" y="114.5" class="mid w">"check this"</text>
+      <rect x="470" y="150" width="160" height="40" rx="9" class="box r"/><text x="550.0" y="174.0" class="mid w">refuse or ask</text>
+      <path d="M92 100 L118 100" class="arr " marker-end="url(#m104)"/>
+      <path d="M222 92 L258 34" class="arr " marker-end="url(#m104)"/>
+      <path d="M222 100 L258 103" class="arr " marker-end="url(#m104)"/>
+      <path d="M222 108 L258 172" class="arr " marker-end="url(#m104)"/>
+      <path d="M432 33 L468 30" class="arr " marker-end="url(#m104)"/>
+      <path d="M432 103 L468 103" class="arr " marker-end="url(#m104)"/>
+      <path d="M432 173 L468 170" class="arr " marker-end="url(#m104)"/>
+    </svg></div>
+    <figcaption>A trust ladder for analytics answers. Questions that match a certified measure are answered from it and labelled as certified; other questions get model-written SQL on curated views, shown with the answer and labelled for checking; anything outside the allowed data is refused.</figcaption>
+  </figure>
+  <ul>
+    <li><strong>The router</strong> first tries to map the question to a certified measure and dimensions ("revenue" × "region" × "last quarter"). This is a structured-output call (lesson 3.3) that picks from a list of existing names; it cannot invent a measure.</li>
+    <li><strong>Certified path:</strong> the system builds the query itself from the measure definition and the chosen filters. The model never writes this SQL, so the number is as reliable as the dashboard.</li>
+    <li><strong>Model-written SQL path:</strong> for questions no measure covers, the model writes SQL on curated views (not raw tables), with all of lesson 9.6's checks. The answer shows the query and a plain-English description of it, and is labelled "check this".</li>
+    <li><strong>Refuse or ask:</strong> questions about data outside the allowed views, or too ambiguous to map, get a refusal or a clarifying question.</li>
+  </ul>
+</section>
+
+<section class="sec" id="sure">
+  <h2><span class="n">4</span>How sure are we?</h2>
+  <p>Before launch, the team measures accuracy on a set of real past questions with reference answers. The first question is how big that set must be.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">analytics_case.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-s">"""Case study: an analytics assistant over company data. How sure are we, and what makes it more reliable?"""</span>
+<span class="tk-k">import</span> math
+
+
+<span class="tk-k">def</span> <span class="tk-f">wilson</span>(correct, n, z=<span class="tk-n">1.96</span>):
+    <span class="tk-s">"""95% confidence interval for an accuracy measured on n test questions (Wilson score interval)."""</span>
+    p = correct / n
+    centre = (p + z * z / (<span class="tk-n">2</span> * n)) / (<span class="tk-n">1</span> + z * z / n)
+    half = z * math.sqrt(p * (<span class="tk-n">1</span> - p) / n + z * z / (<span class="tk-n">4</span> * n * n)) / (<span class="tk-n">1</span> + z * z / n)
+    <span class="tk-k">return</span> centre - half, centre + half
+
+
+<span class="tk-f">print</span>(<span class="tk-s">"test questions   measured   95% interval"</span>)
+<span class="tk-k">for</span> n <span class="tk-k">in</span> (<span class="tk-n">20</span>, <span class="tk-n">50</span>, <span class="tk-n">100</span>, <span class="tk-n">300</span>, <span class="tk-n">1000</span>):
+    lo, hi = wilson(<span class="tk-f">round</span>(<span class="tk-n">0.9</span> * n), n)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{n:<span class="tk-s">5d</span>}<span class="tk-s">          90%       </span>{lo:<span class="tk-s">5.1%</span>}<span class="tk-s"> to </span>{hi:<span class="tk-s">5.1%</span>}<span class="tk-s">"</span>)
+
+<span class="tk-c"># two versions measured on the same 300 questions: is the new one really better?</span>
+old, new, n = <span class="tk-n">262</span>, <span class="tk-n">271</span>, <span class="tk-n">300</span>
+lo_o, hi_o = wilson(old, n)
+lo_n, hi_n = wilson(new, n)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\nold </span>{old / n:<span class="tk-s">.1%</span>}<span class="tk-s"> (</span>{lo_o:<span class="tk-s">.1%</span>}<span class="tk-s"> to </span>{hi_o:<span class="tk-s">.1%</span>}<span class="tk-s">)   new </span>{new / n:<span class="tk-s">.1%</span>}<span class="tk-s"> (</span>{lo_n:<span class="tk-s">.1%</span>}<span class="tk-s"> to </span>{hi_n:<span class="tk-s">.1%</span>}<span class="tk-s">)</span><span class="tk-s">"</span>
+      <span class="tk-s">f"</span><span class="tk-s">  -&gt; </span>{<span class="tk-s">'intervals overlap: not proven'</span> <span class="tk-k">if</span> lo_n &lt;= hi_o <span class="tk-k">else</span> <span class="tk-s">'better'</span>}<span class="tk-s">"</span>)
+
+<span class="tk-c"># a sharper test for the same questions: look only at the questions where the two versions disagree (McNemar)</span>
+only_old, only_new = <span class="tk-n">6</span>, <span class="tk-n">15</span>            <span class="tk-c"># old right and new wrong; new right and old wrong (the other 279 agree)</span>
+k, m = <span class="tk-f">min</span>(only_old, only_new), only_old + only_new
+p_value = <span class="tk-f">min</span>(<span class="tk-n">1</span>, <span class="tk-n">2</span> * <span class="tk-f">sum</span>(math.comb(m, i) <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(k + <span class="tk-n">1</span>)) / <span class="tk-n">2</span> ** m)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">disagreements: </span>{only_old}<span class="tk-s"> favour old, </span>{only_new}<span class="tk-s"> favour new -&gt; p = </span>{p_value:<span class="tk-s">.3f</span>}<span class="tk-s">"</span>
+      <span class="tk-s">f"</span><span class="tk-s"> (</span>{<span class="tk-s">'a real improvement'</span> <span class="tk-k">if</span> p_value &lt; <span class="tk-n">0.05</span> <span class="tk-k">else</span> <span class="tk-s">'could be chance'</span>}<span class="tk-s">)</span><span class="tk-s">"</span>)
+
+<span class="tk-c"># where answers come from: certified measures in the semantic layer, or SQL the model writes itself</span>
+ACC = {<span class="tk-s">"certified measure"</span>: <span class="tk-n">0.99</span>, <span class="tk-s">"model-written SQL"</span>: <span class="tk-n">0.80</span>}
+<span class="tk-f">print</span>(<span class="tk-s">"\nshare answered from certified measures   wrong answers per 1,000 questions"</span>)
+<span class="tk-k">for</span> certified <span class="tk-k">in</span> (<span class="tk-n">0.3</span>, <span class="tk-n">0.5</span>, <span class="tk-n">0.7</span>, <span class="tk-n">0.9</span>):
+    wrong = <span class="tk-n">1000</span> * (certified * (<span class="tk-n">1</span> - ACC[<span class="tk-s">"certified measure"</span>]) + (<span class="tk-n">1</span> - certified) * (<span class="tk-n">1</span> - ACC[<span class="tk-s">"model-written SQL"</span>]))
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{certified:<span class="tk-s">5.0%</span>}<span class="tk-s">                                    </span>{wrong:<span class="tk-s">5.0f</span>}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>test questions   measured   95% interval
+     20          90%       69.9% to 97.2%
+     50          90%       78.6% to 95.7%
+    100          90%       82.6% to 94.5%
+    300          90%       86.1% to 92.9%
+   1000          90%       88.0% to 91.7%
+
+old 87.3% (83.1% to 90.6%)   new 90.3% (86.5% to 93.2%)  -&gt; intervals overlap: not proven
+disagreements: 6 favour old, 15 favour new -&gt; p = 0.078 (could be chance)
+
+share answered from certified measures   wrong answers per 1,000 questions
+    30%                                      143
+    50%                                      105
+    70%                                       67
+    90%                                       29</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>wilson(correct, n)</code></strong> computes the Wilson score interval: the range in which the true accuracy lies with 95% confidence, given <code>correct</code> right answers out of <code>n</code>. <code>z = 1.96</code> is the number of standard deviations that covers 95% of a normal distribution.</li>
+    <li><strong>The first table</strong> measures 90% on test sets of different sizes and prints the interval for each.</li>
+    <li><strong>The second part</strong> compares an old and a new version on the same 300 questions, first by checking whether their intervals overlap, then with a paired test.</li>
+    <li><strong>The paired test (McNemar)</strong> looks only at the questions where the versions disagree: 6 that only the old version got right and 15 that only the new one did. If the versions were equally good, each disagreement would be a coin flip; <code>math.comb</code> sums the probability of a split at least this uneven, doubled for both directions.</li>
+    <li><strong>The last table</strong> mixes the two answer paths: certified measures right 99% of the time, model-written SQL 80%, and computes wrong answers per 1,000 questions for different shares of certified answers.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>With 20 questions, a measured 90% means anything from 70% to 97%.</strong> With 100 it is 83% to 95%, with 300 it is 86% to 93%. A test set of a few dozen questions can show that something is broken, but cannot tell two good versions apart.</li>
+    <li><strong>The new version looks 3 points better,</strong> but the intervals overlap, and the paired test gives p = 0.078: a split of 15 to 6 happens by chance about 8% of the time. Not proven; collect more questions or more disagreements before claiming the gain.</li>
+  </ul>
+</section>
+
+<section class="sec" id="compare">
+  <h2><span class="n">5</span>Comparing versions properly</h2>
+  <p>Teams change prompts and models every few weeks, and each change claims an improvement. Three habits keep those claims honest:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Same questions, paired comparison</div>
+    <p>Run both versions on the same set and look at the questions where they disagree. Agreement tells you nothing about which is better; the disagreements carry all the information.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Decide the bar before looking</div>
+    <p>"Ship if it is at least as good overall and not worse on the safety cases" (lesson 6.1), written down before the run, avoids moving the goalposts after seeing the numbers.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Read the disagreements</div>
+    <p>Fifteen improvements might all be one easy pattern, and six losses might all be one important metric. Looking at the actual questions is part of the evaluation, not an extra.</p></div></div>
+  <div class="callout c-extra"><div class="ci">+</div><div><div class="ct">Extra · why the Wilson interval</div><p>The simple interval p ± 1.96 × √(p(1 − p)/n) misbehaves near 0% and 100% and for small n: with 20 out of 20 right, it says the interval is exactly 100% to 100%. The Wilson interval shifts the centre slightly towards 50% and stays inside 0 to 1, which is why it is the usual choice for accuracy on small test sets. With 20 of 20, Wilson gives about 84% to 100%: perfect on 20 questions is good, not proof of perfection.</p></div></div>
+</section>
+
+<section class="sec" id="reliable">
+  <h2><span class="n">6</span>What makes it reliable</h2>
+  <p>The last table of the output is the design argument: at 30% certified answers, 143 of every 1,000 answers are wrong; at 90%, 29. Prompt tuning on the SQL path might move its 80% to 85%; growing the semantic layer moves the whole system far more. So the plan is:</p>
+  <ul>
+    <li><strong>Mine the question log.</strong> Every question answered on the SQL path is a candidate measure. The ten most frequent ones become certified measures each month.</li>
+    <li><strong>Curated views, not raw tables,</strong> for the SQL path: business rules such as "revenue counts paid invoices only" live in the views (lesson 9.6).</li>
+    <li><strong>Examples in the prompt:</strong> a few verified question-query pairs similar to the new question (retrieved by embedding similarity, lesson 4.3) raise the SQL path's accuracy noticeably.</li>
+    <li><strong>Clarify instead of guess:</strong> if the router finds two plausible measures or periods, ask.</li>
+  </ul>
+</section>
+
+<section class="sec" id="risks">
+  <h2><span class="n">7</span>Risks</h2>
+  <ul>
+    <li><strong>A wrong number in a board deck.</strong> Mitigated by the trust labels, the query shown with every uncertified answer, and a rule that uncertified numbers carry a visible "check this" when copied.</li>
+    <li><strong>Data leaks.</strong> The assistant connects with the user's own identity, so the warehouse's row-level security applies (lesson 4.8); there is no shared super-user account.</li>
+    <li><strong>Expensive queries.</strong> Statement timeouts, row limits and a cost check (<code>EXPLAIN</code> estimates) protect the warehouse.</li>
+    <li><strong>Prompt injection through data.</strong> Text fields in tables (customer notes) can contain instructions; results are passed to the answer step as data, and the assistant has no tools that write (lesson 6.4).</li>
+  </ul>
+  <div class="callout c-warn"><div class="ci">!</div><div><div class="ct">The plausible wrong number</div><p>A query that fails is harmless; a query that runs and returns a plausible but wrong number is the real risk, because nobody checks numbers that look right. Lesson 9.6's revenue query that counted failed invoices is exactly this. Every design decision in this case study exists to make such answers rarer or visible.</p></div></div>
+</section>
+
+<section class="sec" id="rollout">
+  <h2><span class="n">8</span>Rollout and monitoring</h2>
+  <ol>
+    <li><strong>Analysts first.</strong> They can read the SQL and their corrections become labelled examples.</li>
+    <li><strong>Managers on certified measures only,</strong> then gradually on the SQL path for topics with high measured accuracy.</li>
+    <li><strong>Weekly review</strong> of a sample of SQL-path answers by the data team, plus every answer users flagged.</li>
+  </ol>
+  <p>Monitor the share of certified answers (the main reliability lever), the measured accuracy of the SQL path from the weekly sample with its interval, clarifying-question rate, query cost and time, and refusals by reason.</p>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>The teams that succeed treat the assistant as a front end to the semantic layer and invest in the layer. Treating it as "the model knows SQL" leads to impressive demos and slowly eroding trust. Budget time for the data team: they own the definitions the assistant depends on.</p></div></div>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"It scored 90% on our 30 test questions."</div><div class="d">On 30 questions, 90% could be anything from about 74% to 97%. Size the test set for the decision you need to make.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The new prompt is 3 points better."</div><div class="d">Check with a paired comparison on the disagreements. Here 15 to 6 was not enough to rule out chance.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A better model will fix wrong numbers."</div><div class="d">Most wrong numbers come from definitions, not SQL syntax. Certified measures and curated views fix them; a better model only writes the wrong definition more fluently.</div></div></div>
+  </div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Grow the test set and watch the uncertainty around the same 90% shrink.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 130" role="img" aria-label="How sure is a measured accuracy of 90%?">
+      <line x1="40.0" y1="80" x2="40.0" y2="86" class="ax"/>
+      <text x="40.0" y="102" style="text-anchor:middle;font-size:11px">60%</text>
+      <line x1="179.99999999999997" y1="80" x2="179.99999999999997" y2="86" class="ax"/>
+      <text x="179.99999999999997" y="102" style="text-anchor:middle;font-size:11px">70%</text>
+      <line x1="320.0000000000001" y1="80" x2="320.0000000000001" y2="86" class="ax"/>
+      <text x="320.0000000000001" y="102" style="text-anchor:middle;font-size:11px">80%</text>
+      <line x1="460.00000000000006" y1="80" x2="460.00000000000006" y2="86" class="ax"/>
+      <text x="460.00000000000006" y="102" style="text-anchor:middle;font-size:11px">90%</text>
+      <line x1="600.0" y1="80" x2="600.0" y2="86" class="ax"/>
+      <text x="600.0" y="102" style="text-anchor:middle;font-size:11px">100%</text>
+      <line x1="40.0" y1="83" x2="600.0" y2="83" class="ax"/>
+      <rect data-k="ci" rx="5" class="box t" style="opacity:1;x:355.9px;y:40px;width:166.8px;height:26px"/>
+      <rect data-k="pt" rx="5" class="box o" style="opacity:1;x:458.0px;y:34px;width:4px;height:38px"/>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Wilson intervals computed with wilson() from analytics_case.py.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["20","50","100","200","300","500","1000"],"interval":1300,"start":2,"notes":["<b>20 test questions<\/b>, 90% right: the true accuracy is between 69.9% and 97.2% (95% interval).","<b>50 test questions<\/b>, 90% right: the true accuracy is between 78.6% and 95.7% (95% interval).","<b>100 test questions<\/b>, 90% right: the true accuracy is between 82.6% and 94.5% (95% interval).","<b>200 test questions<\/b>, 90% right: the true accuracy is between 85.1% and 93.4% (95% interval).","<b>300 test questions<\/b>, 90% right: the true accuracy is between 86.1% and 92.9% (95% interval).","<b>500 test questions<\/b>, 90% right: the true accuracy is between 87.1% and 92.3% (95% interval).","<b>1000 test questions<\/b>, 90% right: the true accuracy is between 88.0% and 91.7% (95% interval)."],"frames":[{"ci":{"x":178.5,"y":40,"w":382.4,"h":26,"o":1,"c":"box t"},"pt":{"x":458.0,"y":34,"w":4,"h":38,"o":1,"c":"box o"}},{"ci":{"x":301.0,"y":40,"w":238.2,"h":26,"o":1,"c":"box t"},"pt":{"x":458.0,"y":34,"w":4,"h":38,"o":1,"c":"box o"}},{"ci":{"x":355.9,"y":40,"w":166.8,"h":26,"o":1,"c":"box t"},"pt":{"x":458.0,"y":34,"w":4,"h":38,"o":1,"c":"box o"}},{"ci":{"x":390.8,"y":40,"w":117.2,"h":26,"o":1,"c":"box t"},"pt":{"x":458.0,"y":34,"w":4,"h":38,"o":1,"c":"box o"}},{"ci":{"x":405.2,"y":40,"w":95.5,"h":26,"o":1,"c":"box t"},"pt":{"x":458.0,"y":34,"w":4,"h":38,"o":1,"c":"box o"}},{"ci":{"x":418.8,"y":40,"w":73.8,"h":26,"o":1,"c":"box t"},"pt":{"x":458.0,"y":34,"w":4,"h":38,"o":1,"c":"box o"}},{"ci":{"x":431.8,"y":40,"w":52.1,"h":26,"o":1,"c":"box t"},"pt":{"x":458.0,"y":34,"w":4,"h":38,"o":1,"c":"box o"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>With 20 questions, "90%" could mean 70% or 97%: too vague to decide anything.</li>
+    <li>The interval shrinks with the square root of the size: four times the questions for half the width.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why does growing the semantic layer reduce errors more than prompt tuning?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Answers from certified measures are right about 99% of the time against about 80% for model-written SQL. Moving questions from the second path to the first changes the error rate of every moved question, while prompt tuning improves the SQL path by a few points at best.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why compare versions only on the questions where they disagree?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Questions both get right or both get wrong say nothing about which version is better. The disagreements are the evidence, and a paired test on them is more sensitive than comparing two overall percentages.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "Design a natural-language analytics assistant for executives."</span><span class="chev"></span></summary>
+    <div class="ans"><p>Clarify users, questions, data and the cost of a wrong number. Route questions to certified measures first, then to guarded model-written SQL over curated views, otherwise ask or refuse; label answers by trust level and show the query for uncertified ones; enforce access with the user's identity; evaluate execution accuracy on a large enough set with intervals and paired comparisons; mine the question log to grow the certified layer; roll out to analysts first.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Trust in an analytics assistant comes from certified definitions and honest measurement, not from the model.</p>
+  <ul>
+    <li>A trust ladder: certified measure, model-written SQL with the query shown, or refuse.</li>
+    <li>Test-set size decides how sure you can be: 90% on 20 questions means 70% to 97%.</li>
+    <li>Compare versions on their disagreements; here 15 to 6 was p = 0.078, not proven.</li>
+    <li>Here: 143 wrong answers per 1,000 at 30% certified, 29 at 90%.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>design reviews and failure modes</strong>. Finding the weak points of a design before users do.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

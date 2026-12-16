@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>10.6 · Interview preparation</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l10-6" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 10 · System design</span></div>
+  <h1>10.6 Interview preparation</h1>
+  <p>GenAI engineering interviews test the same things this course built: how models work, how to build reliable systems around them, and how to prove they work. This lesson turns the course into interview material: the kinds of rounds and what each tests, a shape for concept answers, the numbers to estimate on a whiteboard, a time plan for system design, the coding exercises that come up, how to tell your project story, and a question bank mapped to the lessons that answer it.</p>
+  <div class="chips"><span class="chip">~50 min</span><span class="chip">Stage 10</span><span class="chip">1 real run</span><span class="chip">Career</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="rounds">
+  <h2><span class="n">1</span>What the rounds test</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Concepts</div>
+    <p>Tokenisation, embeddings, attention, decoding, RAG, fine-tuning, evaluation. The test is whether you understand mechanisms and trade-offs, not whether you can recite definitions.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">System design</div>
+    <p>"Design a support assistant / document pipeline / analytics assistant." The test is structured thinking under budgets: clarify, estimate, design, go deep, cover risks (lessons 10.1 to 10.5).</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Coding</div>
+    <p>Usually practical: a retrieval function, a retry wrapper, an evaluation loop, a streaming parser, sometimes attention in NumPy. Clean Python and tests matter more than tricks.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Project deep dive</div>
+    <p>One project you built, discussed for 30 to 45 minutes: why each decision, what you measured, what failed. This round decides many offers.</p></div></div>
+  <div class="point"><div class="point-n">5</div><div>
+    <div class="point-t">Behaviour and judgement</div>
+    <p>Working with product and data owners, handling an incident, saying no to a risky feature. Stories from real work count most.</p></div></div>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> A <strong>GenAI engineer</strong> (also "AI engineer" or "LLM engineer") builds applications on top of foundation models: retrieval, tools, agents, evaluation and production operations. The role sits between ML engineering (training models) and software engineering (building products), and interviews mix both.</p></div></div>
+</section>
+
+<section class="sec" id="concepts">
+  <h2><span class="n">2</span>Answering concept questions</h2>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 100" role="img" aria-label="Five-part structure for answering concept questions">
+      <defs><marker id="m106" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="20" width="110" height="40" rx="9" class="box b"/><text x="55.0" y="44.0" class="mid w">definition</text>
+      <rect x="128" y="20" width="110" height="40" rx="9" class="box t"/><text x="183.0" y="44.0" class="mid w">mechanism</text>
+      <path d="M112 40 L126 40" class="arr " marker-end="url(#m106)"/>
+      <rect x="256" y="20" width="110" height="40" rx="9" class="box o"/><text x="311.0" y="44.0" class="mid w">trade-off</text>
+      <path d="M240 40 L254 40" class="arr " marker-end="url(#m106)"/>
+      <rect x="384" y="20" width="110" height="40" rx="9" class="box p"/><text x="439.0" y="44.0" class="mid w">example</text>
+      <path d="M368 40 L382 40" class="arr " marker-end="url(#m106)"/>
+      <rect x="512" y="20" width="110" height="40" rx="9" class="box g"/><text x="567.0" y="44.0" class="mid w">how to verify</text>
+      <path d="M496 40 L510 40" class="arr " marker-end="url(#m106)"/>
+      <text x="0" y="86" style="font-size:11px">one sentence</text>
+      <text x="128" y="86" style="font-size:11px">how it works</text>
+      <text x="256" y="86" style="font-size:11px">when not to use it</text>
+      <text x="384" y="86" style="font-size:11px">from your project</text>
+      <text x="512" y="86" style="font-size:11px">the metric or test</text>
+    </svg></div>
+    <figcaption>A shape for concept answers. Most candidates stop after the definition; the trade-off, an example from your own work and how you would verify it are what interviewers listen for.</figcaption>
+  </figure>
+  <p>Take "What is the KV cache?". A definition-only answer: "a cache of keys and values". A strong answer in five parts: "During generation every layer computes keys and values for each token; the KV cache stores them so each new step only computes the newest token (definition, mechanism). It turns quadratic work into linear but costs memory per token per user, which is what limits users per GPU with long contexts (trade-off). In my serving benchmark, batching shared steps across users, and the cache size set the maximum batch (example). I would check it by comparing time per token with and without it and by watching GPU memory under load (verify)." That takes about a minute and covers what an interviewer would otherwise have to dig for.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>A good answer is built like a good report page: a headline number first (the definition), then the breakdown (mechanism), then the caveats (trade-off), then a drill-through to a real example. Interviewers, like report readers, decide in the first ten seconds whether to keep listening.</p></div></div>
+</section>
+
+<section class="sec" id="numbers">
+  <h2><span class="n">3</span>Numbers to estimate</h2>
+  <p>Interviewers often ask for an estimate to see whether you can reason from first principles. Remember the formulas, not the results.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">numbers.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-s">"""Numbers a GenAI engineer should be able to estimate in an interview, each from a formula, not from memory."""</span>
+WORDS_PER_TOKEN = <span class="tk-n">0.75</span>            <span class="tk-c"># English text, typical tokenizer (lesson 2.1)</span>
+WORDS_PER_PAGE = <span class="tk-n">500</span>
+
+<span class="tk-f">print</span>(<span class="tk-s">"tokens"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  a 10-page report          ~</span>{<span class="tk-n">10</span> * WORDS_PER_PAGE / WORDS_PER_TOKEN:<span class="tk-s">,.0f</span>}<span class="tk-s"> tokens</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  a 128k-token window holds ~</span>{<span class="tk-n">128_000</span> * WORDS_PER_TOKEN / WORDS_PER_PAGE:<span class="tk-s">,.0f</span>}<span class="tk-s"> pages</span><span class="tk-s">"</span>)
+
+<span class="tk-f">print</span>(<span class="tk-s">"\nmoney (stand-in $2.50 in / $10 out per million tokens)"</span>)
+req = (<span class="tk-n">3_000</span> * <span class="tk-n">2.50</span> + <span class="tk-n">400</span> * <span class="tk-n">10</span>) / <span class="tk-n">1e6</span>
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  one RAG answer, 3k in + 400 out   $</span>{req:<span class="tk-s">.4f</span>}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  a million of them                 $</span>{req * <span class="tk-n">1e6</span>:<span class="tk-s">,.0f</span>}<span class="tk-s">"</span>)
+
+<span class="tk-f">print</span>(<span class="tk-s">"\nmemory (lesson 8.1)"</span>)
+params = <span class="tk-n">8e9</span>
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  8B model in fp16                  </span>{params * <span class="tk-n">2</span> / <span class="tk-n">1e9</span>:<span class="tk-s">.0f</span>}<span class="tk-s"> GB, in int4 </span>{params * <span class="tk-n">0.5</span> / <span class="tk-n">1e9</span>:<span class="tk-s">.0f</span>}<span class="tk-s"> GB</span><span class="tk-s">"</span>)
+kv = <span class="tk-n">2</span> * <span class="tk-n">32</span> * <span class="tk-n">8</span> * <span class="tk-n">128</span> * <span class="tk-n">2</span>
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  its KV cache per token            </span>{kv / <span class="tk-n">1024</span>:<span class="tk-s">.0f</span>}<span class="tk-s"> KB -&gt; </span>{kv * <span class="tk-n">8192</span> / <span class="tk-n">1e9</span>:<span class="tk-s">.2f</span>}<span class="tk-s"> GB for one 8k conversation</span><span class="tk-s">"</span>)
+
+<span class="tk-f">print</span>(<span class="tk-s">"\nspeed (lesson 8.2)"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  decode upper bound, 3 TB/s GPU, 16 GB of weights   ~</span>{<span class="tk-n">3e12</span> / <span class="tk-n">16e9</span>:<span class="tk-s">.0f</span>}<span class="tk-s"> tokens/s for one sequence</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  a 400-token answer at 60 tokens/s                  ~</span>{<span class="tk-n">400</span> / <span class="tk-n">60</span>:<span class="tk-s">.1f</span>}<span class="tk-s"> s, so stream it</span><span class="tk-s">"</span>)
+
+<span class="tk-f">print</span>(<span class="tk-s">"\nretrieval (lessons 4.3, 4.4)"</span>)
+chunks, dim = <span class="tk-n">1_000_000</span>, <span class="tk-n">1024</span>
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  1M chunks x </span>{dim}<span class="tk-s">-dim float32 vectors    </span>{chunks * dim * <span class="tk-n">4</span> / <span class="tk-n">1e9</span>:<span class="tk-s">.1f</span>}<span class="tk-s"> GB (</span>{chunks * dim / <span class="tk-n">1e9</span>:<span class="tk-s">.1f</span>}<span class="tk-s"> GB in int8)</span><span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  brute-force search: </span>{chunks * dim / <span class="tk-n">1e9</span>:<span class="tk-s">.1f</span>}<span class="tk-s"> billion multiply-adds per query, why ANN indexes exist</span><span class="tk-s">"</span>)
+
+<span class="tk-f">print</span>(<span class="tk-s">"\nevaluation (lesson 10.4)"</span>)
+<span class="tk-k">for</span> n <span class="tk-k">in</span> (<span class="tk-n">50</span>, <span class="tk-n">200</span>, <span class="tk-n">800</span>):
+    half = <span class="tk-n">1.96</span> * (<span class="tk-n">0.9</span> * <span class="tk-n">0.1</span> / n) ** <span class="tk-n">0.5</span>
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  90% on </span>{n:<span class="tk-s">3d</span>}<span class="tk-s"> questions is roughly +/-</span>{half:<span class="tk-s">.1%</span>}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>tokens
+  a 10-page report          ~6,667 tokens
+  a 128k-token window holds ~192 pages
+
+money (stand-in $2.50 in / $10 out per million tokens)
+  one RAG answer, 3k in + 400 out   $0.0115
+  a million of them                 $11,500
+
+memory (lesson 8.1)
+  8B model in fp16                  16 GB, in int4 4 GB
+  its KV cache per token            128 KB -&gt; 1.07 GB for one 8k conversation
+
+speed (lesson 8.2)
+  decode upper bound, 3 TB/s GPU, 16 GB of weights   ~188 tokens/s for one sequence
+  a 400-token answer at 60 tokens/s                  ~6.7 s, so stream it
+
+retrieval (lessons 4.3, 4.4)
+  1M chunks x 1024-dim float32 vectors    4.1 GB (1.0 GB in int8)
+  brute-force search: 1.0 billion multiply-adds per query, why ANN indexes exist
+
+evaluation (lesson 10.4)
+  90% on  50 questions is roughly +/-8.3%
+  90% on 200 questions is roughly +/-4.2%
+  90% on 800 questions is roughly +/-2.1%</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>Tokens:</strong> about 0.75 English words per token and about 500 words per page turn pages into tokens and back.</li>
+    <li><strong>Money:</strong> tokens in × input price + tokens out × output price, per request, times volume.</li>
+    <li><strong>Memory:</strong> parameters × bytes per parameter for weights; 2 × layers × KV heads × head size × bytes for the cache per token (lesson 8.1's Llama 3 8B numbers).</li>
+    <li><strong>Speed:</strong> memory bandwidth ÷ bytes read per step bounds decode speed for one sequence; answer length ÷ tokens per second gives total time.</li>
+    <li><strong>Retrieval:</strong> vectors × dimensions × 4 bytes for float32 storage; the same product gives the multiply-adds of a brute-force search.</li>
+    <li><strong>Evaluation:</strong> the simple 95% interval ±1.96 × √(p(1 − p)/n) is close enough for a whiteboard (lesson 10.4 used the more accurate Wilson interval).</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>A 10-page report is about 6,700 tokens;</strong> a 128k window holds about 190 pages.</li>
+    <li><strong>One RAG answer costs about one cent;</strong> a million cost about $11,500.</li>
+    <li><strong>An 8B model is 16 GB in fp16, 4 GB in int4,</strong> and one 8k-token conversation needs about 1 GB of cache.</li>
+    <li><strong>About 190 tokens per second is the upper bound</strong> for one sequence on a 3 TB/s GPU; a 400-token answer at a realistic 60 tokens per second takes almost 7 seconds, so it must stream.</li>
+    <li><strong>A million 1,024-dimension vectors take 4 GB,</strong> and searching them by brute force is a billion multiply-adds per query.</li>
+    <li><strong>90% measured on 50 questions is ±8 points;</strong> on 800 questions ±2.</li>
+  </ul>
+</section>
+
+<section class="sec" id="design">
+  <h2><span class="n">4</span>The system design round</h2>
+  <p>Use the method of lesson 10.1 and keep to a time plan, like the one in the "Try it yourself" section below. The common failure is starting to draw boxes in minute two. Spend the first five minutes on questions: who uses it, how many, what a good answer is, what an error costs, what data exists and who may see it. Then put the numbers on the board. Then the diagram, in layers: data and ingestion, retrieval, the model call, tools, the answer step, evaluation and operations.</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Say the trade-off out loud</div>
+    <p>"I would start with hybrid retrieval and add a reranker only if the evaluation shows ranking misses, because it adds about 100 ms." Interviewers grade the reasoning more than the choice.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Go deep where they point</div>
+    <p>When the interviewer asks about one box, that is the deep dive. Have two prepared: retrieval quality (lessons 4.4 to 4.9, Stage 9) and evaluation (lessons 6.1, 10.4).</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">End with risks and rollout</div>
+    <p>Three specific failure modes with controls (lesson 10.5), the canary plan (lesson 6.7) and the metrics on the dashboard (lesson 6.8).</p></div></div>
+</section>
+
+<section class="sec" id="coding">
+  <h2><span class="n">5</span>Coding exercises</h2>
+  <p>These come up often, and each was built in this course. Rebuild them from memory with tests as practice:</p>
+  <ul>
+    <li><strong>BM25 or TF-IDF search and reciprocal rank fusion</strong> (lessons 4.5, 9.1).</li>
+    <li><strong>A chunker by headings with overlap</strong> (lesson 4.2).</li>
+    <li><strong>Retries with exponential backoff and jitter</strong> (lesson 3.6).</li>
+    <li><strong>A streaming parser for server-sent events</strong> (lessons 3.4, 8.6).</li>
+    <li><strong>A tool-calling loop with a step limit</strong> (lessons 3.5, 5.1).</li>
+    <li><strong>An evaluation harness with a regression report</strong> (lesson 6.1).</li>
+    <li><strong>Scaled dot-product attention with a causal mask in NumPy</strong> (lesson 2.3).</li>
+  </ul>
+  <div class="callout c-warn"><div class="ci">!</div><div><div class="ct">Talk while you code</div><p>Silence for ten minutes followed by working code scores lower than a clear plan, a first simple version, a test, and then improvements, each explained. Say what you would add with more time: types, edge cases, logging.</p></div></div>
+</section>
+
+<section class="sec" id="story">
+  <h2><span class="n">6</span>Your project story</h2>
+  <p>Prepare one project to discuss in depth, ideally your own end-to-end build (lesson 10.7). Tell it in this order:</p>
+  <ol>
+    <li><strong>Problem and users,</strong> in two sentences.</li>
+    <li><strong>The baseline and how you measured it:</strong> the test set, its size, the metric.</li>
+    <li><strong>Iterations:</strong> two or three changes, each with the number before and after, including one that did not help.</li>
+    <li><strong>Production concerns:</strong> cost per request, latency, failure modes and their controls.</li>
+    <li><strong>What you would do next,</strong> and why.</li>
+  </ol>
+  <p>Numbers make the story credible: "recall went from 70% to 90% with contextual headers on 30 questions; I would want 200 to be sure" says more than any adjective.</p>
+</section>
+
+<section class="sec" id="bank">
+  <h2><span class="n">7</span>A question bank</h2>
+  <ul>
+    <li>Why do LLMs hallucinate, and what reduces it? (2.6, 2.7, 4.7)</li>
+    <li>How does attention work, and what does it cost? (2.3, 8.2)</li>
+    <li>Temperature, top-p, and when to use each? (2.8)</li>
+    <li>When would you fine-tune instead of using RAG? (6.2, 6.3)</li>
+    <li>How do you choose chunk size? (4.2, 9.2)</li>
+    <li>Keyword, vector or hybrid search? (4.4, 4.5)</li>
+    <li>How do you evaluate a RAG system? (4.9, 6.1)</li>
+    <li>How do you defend against prompt injection? (3.2, 6.4)</li>
+    <li>What is the KV cache and why does it matter for serving? (8.1, 8.2)</li>
+    <li>How do you make an LLM feature cheaper? (6.6, 10.1)</li>
+    <li>Workflow or agent? (5.1)</li>
+    <li>How do you know a new prompt is better? (6.1, 10.4)</li>
+    <li>Long context or RAG? (9.5)</li>
+    <li>How would you serve an open model for 100 users? (8.1, 8.4, 8.7)</li>
+    <li>What would you monitor after launch? (6.5, 6.8)</li>
+  </ul>
+  <div class="callout c-extra"><div class="ci">+</div><div><div class="ct">Extra · questions to ask them</div><p>"How do you evaluate changes to prompts and models today?", "What does the team own: models, retrieval, the product, operations?", "What was the last incident with an AI feature, and what changed after it?" The answers tell you how mature the team is, and asking them shows you know what matters.</p></div></div>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Knowing the latest framework is what they test."</div><div class="d">Frameworks change every few months. Mechanisms, measurement and design judgement are what carries across.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The best design uses the most components."</div><div class="d">The best design is the simplest one that meets the bar, with a plan for adding pieces when measurements demand them.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"I should hide what did not work in my project."</div><div class="d">A failed attempt with a measured result and a lesson learned is one of the strongest things to discuss.</div></div></div>
+  </div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Play the interview and see where the time goes.</p>
+  <figure class="fig viz" data-mode="steps">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="A 45-minute system design interview">
+      <text x="24.0" y="128" style="text-anchor:middle;font-size:10.5px">0 min</text>
+      <text x="156.0" y="128" style="text-anchor:middle;font-size:10.5px">10 min</text>
+      <text x="288.0" y="128" style="text-anchor:middle;font-size:10.5px">20 min</text>
+      <text x="420.0" y="128" style="text-anchor:middle;font-size:10.5px">30 min</text>
+      <text x="552.0" y="128" style="text-anchor:middle;font-size:10.5px">40 min</text>
+      <text x="618.0" y="128" style="text-anchor:middle;font-size:10.5px">45 min</text>
+      <rect data-k="p0" rx="6" class="box b" style="opacity:1;x:24.0px;y:30px;width:63.0px;height:40px"/>
+      <text data-k="t0" x="0" y="0" class="w" style="opacity:1;transform:translate(57.0px,55px);text-anchor:middle;font-size:11px">clarify</text>
+      <rect data-k="p1" rx="6" class="box" style="opacity:0.5;x:90.0px;y:30px;width:63.0px;height:40px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(123.0px,55px);text-anchor:middle;font-size:11px">numbers</text>
+      <rect data-k="p2" rx="6" class="box" style="opacity:0.5;x:156.0px;y:30px;width:195.0px;height:40px"/>
+      <text data-k="t2" x="0" y="0" style="opacity:1;transform:translate(255.0px,55px);text-anchor:middle;font-size:11px">design</text>
+      <rect data-k="p3" rx="6" class="box" style="opacity:0.5;x:354.0px;y:30px;width:129.0px;height:40px"/>
+      <text data-k="t3" x="0" y="0" style="opacity:1;transform:translate(420.0px,55px);text-anchor:middle;font-size:11px">deep dive</text>
+      <rect data-k="p4" rx="6" class="box" style="opacity:0.5;x:486.0px;y:30px;width:89.4px;height:40px"/>
+      <text data-k="t4" x="0" y="0" style="opacity:1;transform:translate(532.2px,55px);text-anchor:middle;font-size:11px">risks + ops</text>
+      <rect data-k="p5" rx="6" class="box" style="opacity:0.5;x:578.4px;y:30px;width:36.6px;height:40px"/>
+      <text data-k="t5" x="0" y="0" style="opacity:1;transform:translate(598.2px,55px);text-anchor:middle;font-size:11px"></text>
+      <text data-k="now" x="0" y="0" class="v" style="opacity:1;transform:translate(57.0px,98px);text-anchor:middle;font-size:12px">users, scale, what good means</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>A time plan; adjust it to what the interviewer asks for.</figcaption>
+    <script type="application/json">{"mode":"steps","name":"","labels":null,"interval":1500,"start":0,"notes":["<b>minutes 0 to 5: clarify<\/b>. Cover users, scale, what good means.","<b>minutes 5 to 10: numbers<\/b>. Cover requests/s, tokens, cost, latency.","<b>minutes 10 to 25: design<\/b>. Cover diagram: data, retrieval, model, tools.","<b>minutes 25 to 35: deep dive<\/b>. Cover the part they pick: retrieval or evaluation.","<b>minutes 35 to 42: risks + ops<\/b>. Cover failure modes, rollout, monitoring.","<b>minutes 42 to 45: wrap up<\/b>. Cover summary, trade-offs, next steps."],"frames":[{"p0":{"x":24.0,"y":30,"w":63.0,"h":40,"o":1,"c":"box b"},"t0":{"tx":57.0,"ty":55,"t":"clarify","o":1,"c":"w"},"p1":{"x":90.0,"y":30,"w":63.0,"h":40,"o":0.5,"c":"box"},"t1":{"tx":123.0,"ty":55,"t":"numbers","o":1,"c":""},"p2":{"x":156.0,"y":30,"w":195.0,"h":40,"o":0.5,"c":"box"},"t2":{"tx":255.0,"ty":55,"t":"design","o":1,"c":""},"p3":{"x":354.0,"y":30,"w":129.0,"h":40,"o":0.5,"c":"box"},"t3":{"tx":420.0,"ty":55,"t":"deep dive","o":1,"c":""},"p4":{"x":486.0,"y":30,"w":89.4,"h":40,"o":0.5,"c":"box"},"t4":{"tx":532.2,"ty":55,"t":"risks + ops","o":1,"c":""},"p5":{"x":578.4,"y":30,"w":36.6,"h":40,"o":0.5,"c":"box"},"t5":{"tx":598.2,"ty":55,"t":"","o":1,"c":""},"now":{"tx":57.0,"ty":98,"t":"users, scale, what good means","o":1,"c":"v"}},{"p0":{"x":24.0,"y":30,"w":63.0,"h":40,"o":1,"c":"box"},"t0":{"tx":57.0,"ty":55,"t":"clarify","o":1,"c":""},"p1":{"x":90.0,"y":30,"w":63.0,"h":40,"o":1,"c":"box o"},"t1":{"tx":123.0,"ty":55,"t":"numbers","o":1,"c":"w"},"p2":{"x":156.0,"y":30,"w":195.0,"h":40,"o":0.5,"c":"box"},"t2":{"tx":255.0,"ty":55,"t":"design","o":1,"c":""},"p3":{"x":354.0,"y":30,"w":129.0,"h":40,"o":0.5,"c":"box"},"t3":{"tx":420.0,"ty":55,"t":"deep dive","o":1,"c":""},"p4":{"x":486.0,"y":30,"w":89.4,"h":40,"o":0.5,"c":"box"},"t4":{"tx":532.2,"ty":55,"t":"risks + ops","o":1,"c":""},"p5":{"x":578.4,"y":30,"w":36.6,"h":40,"o":0.5,"c":"box"},"t5":{"tx":598.2,"ty":55,"t":"","o":1,"c":""},"now":{"tx":123.0,"ty":98,"t":"requests/s, tokens, cost, latency","o":1,"c":"v"}},{"p0":{"x":24.0,"y":30,"w":63.0,"h":40,"o":1,"c":"box"},"t0":{"tx":57.0,"ty":55,"t":"clarify","o":1,"c":""},"p1":{"x":90.0,"y":30,"w":63.0,"h":40,"o":1,"c":"box"},"t1":{"tx":123.0,"ty":55,"t":"numbers","o":1,"c":""},"p2":{"x":156.0,"y":30,"w":195.0,"h":40,"o":1,"c":"box t"},"t2":{"tx":255.0,"ty":55,"t":"design","o":1,"c":"w"},"p3":{"x":354.0,"y":30,"w":129.0,"h":40,"o":0.5,"c":"box"},"t3":{"tx":420.0,"ty":55,"t":"deep dive","o":1,"c":""},"p4":{"x":486.0,"y":30,"w":89.4,"h":40,"o":0.5,"c":"box"},"t4":{"tx":532.2,"ty":55,"t":"risks + ops","o":1,"c":""},"p5":{"x":578.4,"y":30,"w":36.6,"h":40,"o":0.5,"c":"box"},"t5":{"tx":598.2,"ty":55,"t":"","o":1,"c":""},"now":{"tx":255.0,"ty":98,"t":"diagram: data, retrieval, model, tools","o":1,"c":"v"}},{"p0":{"x":24.0,"y":30,"w":63.0,"h":40,"o":1,"c":"box"},"t0":{"tx":57.0,"ty":55,"t":"clarify","o":1,"c":""},"p1":{"x":90.0,"y":30,"w":63.0,"h":40,"o":1,"c":"box"},"t1":{"tx":123.0,"ty":55,"t":"numbers","o":1,"c":""},"p2":{"x":156.0,"y":30,"w":195.0,"h":40,"o":1,"c":"box"},"t2":{"tx":255.0,"ty":55,"t":"design","o":1,"c":""},"p3":{"x":354.0,"y":30,"w":129.0,"h":40,"o":1,"c":"box p"},"t3":{"tx":420.0,"ty":55,"t":"deep dive","o":1,"c":"w"},"p4":{"x":486.0,"y":30,"w":89.4,"h":40,"o":0.5,"c":"box"},"t4":{"tx":532.2,"ty":55,"t":"risks + ops","o":1,"c":""},"p5":{"x":578.4,"y":30,"w":36.6,"h":40,"o":0.5,"c":"box"},"t5":{"tx":598.2,"ty":55,"t":"","o":1,"c":""},"now":{"tx":420.0,"ty":98,"t":"the part they pick: retrieval or evaluation","o":1,"c":"v"}},{"p0":{"x":24.0,"y":30,"w":63.0,"h":40,"o":1,"c":"box"},"t0":{"tx":57.0,"ty":55,"t":"clarify","o":1,"c":""},"p1":{"x":90.0,"y":30,"w":63.0,"h":40,"o":1,"c":"box"},"t1":{"tx":123.0,"ty":55,"t":"numbers","o":1,"c":""},"p2":{"x":156.0,"y":30,"w":195.0,"h":40,"o":1,"c":"box"},"t2":{"tx":255.0,"ty":55,"t":"design","o":1,"c":""},"p3":{"x":354.0,"y":30,"w":129.0,"h":40,"o":1,"c":"box"},"t3":{"tx":420.0,"ty":55,"t":"deep dive","o":1,"c":""},"p4":{"x":486.0,"y":30,"w":89.4,"h":40,"o":1,"c":"box r"},"t4":{"tx":532.2,"ty":55,"t":"risks + ops","o":1,"c":"w"},"p5":{"x":578.4,"y":30,"w":36.6,"h":40,"o":0.5,"c":"box"},"t5":{"tx":598.2,"ty":55,"t":"","o":1,"c":""},"now":{"tx":532.2,"ty":98,"t":"failure modes, rollout, monitoring","o":1,"c":"v"}},{"p0":{"x":24.0,"y":30,"w":63.0,"h":40,"o":1,"c":"box"},"t0":{"tx":57.0,"ty":55,"t":"clarify","o":1,"c":""},"p1":{"x":90.0,"y":30,"w":63.0,"h":40,"o":1,"c":"box"},"t1":{"tx":123.0,"ty":55,"t":"numbers","o":1,"c":""},"p2":{"x":156.0,"y":30,"w":195.0,"h":40,"o":1,"c":"box"},"t2":{"tx":255.0,"ty":55,"t":"design","o":1,"c":""},"p3":{"x":354.0,"y":30,"w":129.0,"h":40,"o":1,"c":"box"},"t3":{"tx":420.0,"ty":55,"t":"deep dive","o":1,"c":""},"p4":{"x":486.0,"y":30,"w":89.4,"h":40,"o":1,"c":"box"},"t4":{"tx":532.2,"ty":55,"t":"risks + ops","o":1,"c":""},"p5":{"x":578.4,"y":30,"w":36.6,"h":40,"o":1,"c":"box g"},"t5":{"tx":598.2,"ty":55,"t":"","o":1,"c":"w"},"now":{"tx":598.2,"ty":98,"t":"summary, trade-offs, next steps","o":1,"c":"v"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Five minutes of clarifying questions save twenty minutes of designing the wrong system.</li>
+    <li>The numbers come before the diagram: they decide which designs are possible at all.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Estimate the vector storage for 5 million chunks with 768-dimension embeddings.</span><span class="chev"></span></summary>
+    <div class="ans"><p>5,000,000 × 768 × 4 bytes ≈ 15.4 GB in float32, about 3.8 GB in int8, before index overhead.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">What should the first five minutes of a design interview contain?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Clarifying questions: users and tasks, scale, what a good output is and what an error costs, available data and access rules, latency and budget constraints. They decide which designs are even possible.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "Tell me about a project where an AI system did not work at first."</span><span class="chev"></span></summary>
+    <div class="ans"><p>Use the story shape: the problem, the baseline and how it was measured, what failed and how you found out (an evaluation set, traces, user feedback), the changes with numbers before and after, and what you would do next. The Stage 6 SSO incident (lessons 6.8, 6.9) is a model: monitoring found it, a test was added first, the fix was measured and shipped as a canary.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Interviews reward mechanisms, numbers, trade-offs and measured stories.</p>
+  <ul>
+    <li>Concept answers: definition, mechanism, trade-off, example, how to verify.</li>
+    <li>Estimate from formulas: tokens, cost, memory, speed, storage, uncertainty.</li>
+    <li>System design: clarify, numbers, design, deep dive, risks and rollout.</li>
+    <li>One project told with baselines, iterations and numbers.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>the capstone</strong>. Planning your own system end to end.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>10.7 · Capstone: plan your own system</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l10-7" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 10 · System design</span></div>
+  <h1>10.7 Capstone: plan your own system</h1>
+  <p>The course ends where real work begins: one system of your own, built end to end, measured, and written up so that someone else can judge it. This capstone lesson shows how to choose the project, how to write its design document as data and check it like code, how big the test set has to be, a six-week build plan that reuses every stage of the course, and how to present the result. The example is a triage assistant for public consumer complaints; the method works for any project.</p>
+  <div class="chips"><span class="chip">~60 min</span><span class="chip">Stage 10</span><span class="chip">1 real run</span><span class="chip">Capstone</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="goal">
+  <h2><span class="n">1</span>What the capstone is for</h2>
+  <p>A portfolio project proves three things that a course certificate cannot: that you can scope a problem, that you can build a working system around a model, and that you can show with numbers how well it works and where it fails. Interviewers spend most of a project discussion on the second half of that list (lesson 10.6). So the capstone is judged less by how clever the model use is and more by the quality of the evaluation, the decisions and the write-up.</p>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> An <strong>end-to-end system</strong> here means: real input data, a pipeline that turns it into useful output, an evaluation set with a gate, a service or batch job that runs it, traces and cost numbers, and documentation of the design and the results. A notebook that calls a model once is a prototype, not a capstone.</p></div></div>
+</section>
+
+<section class="sec" id="choose">
+  <h2><span class="n">2</span>Choosing the project</h2>
+  <p>Good capstone projects share five properties:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Real, public data</div>
+    <p>Data you may publish: public complaint databases, government documents, open research papers, a project's own documentation. Never data from your employer; work material stays at work.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">A clear user and task</div>
+    <p>"An analyst triaging complaints" beats "a chatbot about finance". The task decides the output format and the metric.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">A measurable output</div>
+    <p>Labels, extracted fields, retrieved documents or answers with checkable facts, so accuracy can be measured, not just admired.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">At least one hard part</div>
+    <p>Messy documents, ambiguous categories, multi-hop questions, a strict cost budget. Without one, there is nothing interesting to discuss.</p></div></div>
+  <div class="point"><div class="point-n">5</div><div>
+    <div class="point-t">Small enough to finish</div>
+    <p>Six weeks of evenings. Cut scope with non-goals rather than leaving the evaluation for "later".</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Choose it the way you would choose a showcase dashboard: real data, a named audience, a few metrics that matter, and a story the numbers tell. A portfolio report with fake data and no audience impresses nobody; the same is true of an LLM demo.</p></div></div>
+</section>
+
+<section class="sec" id="doc">
+  <h2><span class="n">3</span>The design document, checked like code</h2>
+  <p>Writing the design document as structured data has a big advantage: rules about a good design can be checked automatically, the same way tests check code.</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">capstone.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 69 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""Capstone: a design document as data, checked like code, then written out as Markdown."""</span>
+<span class="tk-k">import</span> copy
+<span class="tk-k">import</span> math
+
+DESIGN = {
+    <span class="tk-s">"title"</span>: <span class="tk-s">"Complaint triage assistant"</span>,
+    <span class="tk-s">"problem"</span>: <span class="tk-s">"Analysts read thousands of public consumer complaints to find themes and urgent cases; the assistant "</span>
+               <span class="tk-s">"classifies each complaint, extracts the company and product, and drafts a summary with cited sentences."</span>,
+    <span class="tk-s">"users"</span>: [<span class="tk-s">"complaint analysts (daily)"</span>, <span class="tk-s">"team lead (weekly report)"</span>],
+    <span class="tk-s">"non_goals"</span>: [<span class="tk-s">"no replies to consumers"</span>, <span class="tk-s">"no legal judgement"</span>],
+    <span class="tk-s">"quality_bar"</span>: {<span class="tk-s">"metric"</span>: <span class="tk-s">"label accuracy on a labelled sample"</span>, <span class="tk-s">"target"</span>: <span class="tk-n">0.90</span>, <span class="tk-s">"expected"</span>: <span class="tk-n">0.94</span>, <span class="tk-s">"test_set_size"</span>: <span class="tk-n">60</span>},
+    <span class="tk-s">"budgets"</span>: {<span class="tk-s">"p95_seconds"</span>: <span class="tk-n">8</span>, <span class="tk-s">"cost_per_item"</span>: <span class="tk-n">0.004</span>, <span class="tk-s">"items_per_month"</span>: <span class="tk-n">300_000</span>, <span class="tk-s">"monthly_budget"</span>: <span class="tk-n">1_000</span>},
+    <span class="tk-s">"data"</span>: [<span class="tk-s">"public complaint narratives (already de-identified)"</span>, <span class="tk-s">"product and company reference tables"</span>],
+    <span class="tk-s">"risks"</span>: [
+        {<span class="tk-s">"failure"</span>: <span class="tk-s">"wrong urgency label hides an urgent case"</span>, <span class="tk-s">"severity"</span>: <span class="tk-n">9</span>, <span class="tk-s">"control"</span>: <span class="tk-s">"urgent keywords always routed to a person (code rule)"</span>},
+        {<span class="tk-s">"failure"</span>: <span class="tk-s">"summary invents a fact"</span>, <span class="tk-s">"severity"</span>: <span class="tk-n">7</span>, <span class="tk-s">"control"</span>: <span class="tk-s">"every sentence must cite a source sentence (checker)"</span>},
+        {<span class="tk-s">"failure"</span>: <span class="tk-s">"narrative text contains instructions"</span>, <span class="tk-s">"severity"</span>: <span class="tk-n">6</span>, <span class="tk-s">"control"</span>: <span class="tk-s">"prompt says to ignore instructions"</span>},
+    ],
+    <span class="tk-s">"architecture"</span>: <span class="tk-s">"batch job: classify + extract with structured output, summary with citations, checker, review queue"</span>,
+    <span class="tk-s">"rollout"</span>: [<span class="tk-s">"shadow: compare with analysts' labels for two weeks"</span>],
+}
+
+
+<span class="tk-k">def</span> <span class="tk-f">needed_test_size</span>(expected, margin=<span class="tk-n">0.03</span>, z=<span class="tk-n">1.96</span>):
+    <span class="tk-s">"""Questions needed so that the 95% interval is +/- margin around the expected accuracy."""</span>
+    <span class="tk-k">return</span> math.ceil(z * z * expected * (<span class="tk-n">1</span> - expected) / margin ** <span class="tk-n">2</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">check</span>(d):
+    problems = []
+    <span class="tk-k">for</span> key <span class="tk-k">in</span> (<span class="tk-s">"problem"</span>, <span class="tk-s">"users"</span>, <span class="tk-s">"non_goals"</span>, <span class="tk-s">"quality_bar"</span>, <span class="tk-s">"budgets"</span>, <span class="tk-s">"data"</span>, <span class="tk-s">"risks"</span>, <span class="tk-s">"architecture"</span>, <span class="tk-s">"rollout"</span>):
+        <span class="tk-k">if</span> <span class="tk-k">not</span> d.get(key):
+            problems.append(<span class="tk-s">f"</span><span class="tk-s">missing section: </span>{key}<span class="tk-s">"</span>)
+    q, b = d[<span class="tk-s">"quality_bar"</span>], d[<span class="tk-s">"budgets"</span>]
+    need = needed_test_size(q[<span class="tk-s">"expected"</span>], margin=q[<span class="tk-s">"expected"</span>] - q[<span class="tk-s">"target"</span>])   <span class="tk-c"># the interval must not reach the target</span>
+    <span class="tk-k">if</span> q[<span class="tk-s">"test_set_size"</span>] &lt; need:
+        problems.append(<span class="tk-s">f"</span><span class="tk-s">test set of </span>{q[<span class="tk-s">'test_set_size'</span>]}<span class="tk-s"> is too small to tell </span>{q[<span class="tk-s">'expected'</span>]:<span class="tk-s">.0%</span>}<span class="tk-s"> from </span>{q[<span class="tk-s">'target'</span>]:<span class="tk-s">.0%</span>}<span class="tk-s">: needs about </span>{need}<span class="tk-s">"</span>)
+    monthly = b[<span class="tk-s">"cost_per_item"</span>] * b[<span class="tk-s">"items_per_month"</span>]
+    <span class="tk-k">if</span> monthly &gt; b[<span class="tk-s">"monthly_budget"</span>]:
+        problems.append(<span class="tk-s">f"</span><span class="tk-s">cost $</span>{monthly:<span class="tk-s">,.0f</span>}<span class="tk-s"> a month is over the $</span>{b[<span class="tk-s">'monthly_budget'</span>]:<span class="tk-s">,</span>}<span class="tk-s"> budget</span><span class="tk-s">"</span>)
+    <span class="tk-k">for</span> r <span class="tk-k">in</span> d[<span class="tk-s">"risks"</span>]:
+        <span class="tk-k">if</span> <span class="tk-s">"prompt"</span> <span class="tk-k">in</span> r[<span class="tk-s">"control"</span>] <span class="tk-k">and</span> r[<span class="tk-s">"severity"</span>] &gt;= <span class="tk-n">6</span>:
+            problems.append(<span class="tk-s">f"</span><span class="tk-s">'</span>{r[<span class="tk-s">'failure'</span>]}<span class="tk-s">' is controlled only by the prompt</span><span class="tk-s">"</span>)
+    <span class="tk-k">if</span> <span class="tk-f">len</span>(d[<span class="tk-s">"rollout"</span>]) &lt; <span class="tk-n">2</span>:
+        problems.append(<span class="tk-s">"rollout needs at least two phases before full use"</span>)
+    <span class="tk-k">return</span> problems
+
+
+<span class="tk-f">print</span>(<span class="tk-s">"first draft:"</span>)
+<span class="tk-k">for</span> p <span class="tk-k">in</span> check(DESIGN) <span class="tk-k">or</span> [<span class="tk-s">"no problems"</span>]:
+    <span class="tk-f">print</span>(<span class="tk-s">"  -"</span>, p)
+
+fixed = copy.deepcopy(DESIGN)
+fixed[<span class="tk-s">"quality_bar"</span>][<span class="tk-s">"test_set_size"</span>] = <span class="tk-n">320</span>
+fixed[<span class="tk-s">"budgets"</span>][<span class="tk-s">"cost_per_item"</span>] = <span class="tk-n">0.002</span>                     <span class="tk-c"># batch API at half price (lesson 10.3)</span>
+fixed[<span class="tk-s">"risks"</span>][<span class="tk-n">2</span>][<span class="tk-s">"control"</span>] = <span class="tk-s">"narratives passed as marked data; no tools; output checked against the label schema (code)"</span>
+fixed[<span class="tk-s">"rollout"</span>] += [<span class="tk-s">"assist: analysts confirm labels in the review queue"</span>, <span class="tk-s">"automatic for low-risk categories with a daily audit sample"</span>]
+<span class="tk-f">print</span>(<span class="tk-s">"\nafter the review:"</span>)
+<span class="tk-k">for</span> p <span class="tk-k">in</span> check(fixed) <span class="tk-k">or</span> [<span class="tk-s">"no problems"</span>]:
+    <span class="tk-f">print</span>(<span class="tk-s">"  -"</span>, p)
+
+lines = [<span class="tk-s">f"</span><span class="tk-s"># </span>{fixed[<span class="tk-s">'title'</span>]}<span class="tk-s">"</span>, <span class="tk-s">""</span>, <span class="tk-s">"## Problem"</span>, fixed[<span class="tk-s">"problem"</span>], <span class="tk-s">""</span>, <span class="tk-s">"## Users"</span>] + [<span class="tk-s">f"</span><span class="tk-s">- </span>{u}<span class="tk-s">"</span> <span class="tk-k">for</span> u <span class="tk-k">in</span> fixed[<span class="tk-s">"users"</span>]]
+lines += [<span class="tk-s">""</span>, <span class="tk-s">"## Non-goals"</span>] + [<span class="tk-s">f"</span><span class="tk-s">- </span>{n}<span class="tk-s">"</span> <span class="tk-k">for</span> n <span class="tk-k">in</span> fixed[<span class="tk-s">"non_goals"</span>]]
+lines += [<span class="tk-s">""</span>, <span class="tk-s">"## Quality bar"</span>, <span class="tk-s">f"</span>{fixed[<span class="tk-s">'quality_bar'</span>][<span class="tk-s">'metric'</span>]}<span class="tk-s">: target </span>{fixed[<span class="tk-s">'quality_bar'</span>][<span class="tk-s">'target'</span>]:<span class="tk-s">.0%</span>}<span class="tk-s"> on </span>{fixed[<span class="tk-s">'quality_bar'</span>][<span class="tk-s">'test_set_size'</span>]}<span class="tk-s"> items</span><span class="tk-s">"</span>]
+lines += [<span class="tk-s">""</span>, <span class="tk-s">"## Budgets"</span>] + [<span class="tk-s">f"</span><span class="tk-s">- </span>{k}<span class="tk-s">: </span>{v}<span class="tk-s">"</span> <span class="tk-k">for</span> k, v <span class="tk-k">in</span> fixed[<span class="tk-s">"budgets"</span>].items()]
+lines += [<span class="tk-s">""</span>, <span class="tk-s">"## Risks"</span>] + [<span class="tk-s">f"</span><span class="tk-s">- </span>{r[<span class="tk-s">'failure'</span>]}<span class="tk-s"> (severity </span>{r[<span class="tk-s">'severity'</span>]}<span class="tk-s">): </span>{r[<span class="tk-s">'control'</span>]}<span class="tk-s">"</span> <span class="tk-k">for</span> r <span class="tk-k">in</span> fixed[<span class="tk-s">"risks"</span>]]
+lines += [<span class="tk-s">""</span>, <span class="tk-s">"## Architecture"</span>, fixed[<span class="tk-s">"architecture"</span>], <span class="tk-s">""</span>, <span class="tk-s">"## Rollout"</span>] + [<span class="tk-s">f"</span>{i + <span class="tk-n">1</span>}<span class="tk-s">. </span>{s}<span class="tk-s">"</span> <span class="tk-k">for</span> i, s <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(fixed[<span class="tk-s">"rollout"</span>])]
+<span class="tk-f">open</span>(<span class="tk-s">"design_doc.md"</span>, <span class="tk-s">"w"</span>, encoding=<span class="tk-s">"utf-8"</span>).write(<span class="tk-s">"\n"</span>.join(lines) + <span class="tk-s">"\n"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\ndesign_doc.md written: </span>{<span class="tk-f">len</span>(lines)}<span class="tk-s"> lines, </span>{<span class="tk-f">sum</span>(l.startswith(<span class="tk-s">'## '</span>) <span class="tk-k">for</span> l <span class="tk-k">in</span> lines)}<span class="tk-s"> sections</span><span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>first draft:
+  - test set of 60 is too small to tell 94% from 90%: needs about 136
+  - cost $1,200 a month is over the $1,000 budget
+  - 'narrative text contains instructions' is controlled only by the prompt
+  - rollout needs at least two phases before full use
+
+after the review:
+  - no problems
+
+design_doc.md written: 34 lines, 8 sections</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>DESIGN</code></strong> is the first draft: the problem, users, non-goals, the quality bar (metric, target, the accuracy the team expects, and the planned test-set size), budgets, data sources, risks with severity and control, the architecture, and the rollout.</li>
+    <li><strong><code>needed_test_size</code></strong> computes how many labelled items make the 95% interval narrow enough (section 4 explains the formula).</li>
+    <li><strong><code>check</code></strong> applies five rules: every section present; a test set large enough that an accuracy at the expected level cannot be confused with the target; monthly cost within budget; no risk of severity 6 or more controlled only by the prompt (lesson 10.5); a rollout with at least two phases before full use (lessons 6.7, 10.3).</li>
+    <li><strong><code>fixed</code></strong> is a deep copy (<code>copy.deepcopy</code>, so changing it does not change the draft) with the review's changes: a larger test set, the batch API's lower price, a code control for injected text, and a three-phase rollout.</li>
+    <li><strong>The last part</strong> writes the fixed design as Markdown, ready for the repository.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The first draft fails four rules:</strong> 60 labelled items cannot show that 94% is above a 90% target (about 136 are needed); $1,200 a month is over the $1,000 budget; injected instructions are handled only by the prompt; and the rollout goes straight from shadow mode to full use.</li>
+    <li><strong>After the review, no problems remain,</strong> and an eight-section design document is written. Each fix reuses a lesson: batch pricing (10.3), controls in code (6.4, 10.5), staged rollout (6.7).</li>
+  </ul>
+</section>
+
+<section class="sec" id="formula">
+  <h2><span class="n">4</span>How many labelled items?</h2>
+  <p>The interval around a measured accuracy <code>p</code> on <code>n</code> items is about <code>p ± 1.96 × √(p(1 − p)/n)</code> (lesson 10.4). Set the half-width equal to the margin <code>m</code> you need and solve for <code>n</code>:</p>
+  <p style="text-align:center"><code>n = 1.96² × p × (1 − p) / m²</code></p>
+  <h3>A worked example, by hand</h3>
+  <p>The team expects 94% and the target is 90%, so the interval must stay above 90%: <code>m = 0.94 − 0.90 = 0.04</code>.</p>
+  <ul>
+    <li><code>1.96² = 3.8416</code></li>
+    <li><code>p × (1 − p) = 0.94 × 0.06 = 0.0564</code></li>
+    <li><code>m² = 0.04² = 0.0016</code></li>
+    <li><code>n = 3.8416 × 0.0564 / 0.0016 = 0.21667 / 0.0016 ≈ 135.4</code>, rounded up to <strong>136</strong>, the number the check printed.</li>
+  </ul>
+  <p>If the team expected only 92%, the margin would be 0.02, and <code>n = 3.8416 × 0.0736 / 0.0004 ≈ 707</code>. A small expected gain over the target needs a large test set to prove.</p>
+  <div class="callout c-extra"><div class="ci">+</div><div><div class="ct">Extra · where the formula comes from</div><p>Each labelled item is a coin flip that comes up "right" with probability p. The number right out of n has variance n·p(1 − p), so the share right has variance p(1 − p)/n, and its standard deviation is √(p(1 − p)/n). For large n the share is close to normally distributed, and 95% of a normal distribution lies within 1.96 standard deviations of its mean. The formula is that statement solved for n.</p></div></div>
+</section>
+
+<section class="sec" id="plan">
+  <h2><span class="n">5</span>A six-week plan</h2>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 100" role="img" aria-label="Six weeks from design document to write-up">
+      <defs><marker id="m107" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="30" width="96" height="50" rx="9" class="box b"/><text x="48.0" y="51.5" class="mid w">design doc</text><text x="48.0" y="66.5" class="mid w">+ test set</text>
+      <text x="48" y="20" class="v" style="text-anchor:middle;font-size:11px">week 1</text>
+      <rect x="106" y="30" width="96" height="50" rx="9" class="box t"/><text x="154.0" y="51.5" class="mid w">baseline</text><text x="154.0" y="66.5" class="mid w">pipeline</text>
+      <text x="154" y="20" class="v" style="text-anchor:middle;font-size:11px">week 2</text>
+      <path d="M97 55 L105 55" class="arr " marker-end="url(#m107)"/>
+      <rect x="212" y="30" width="96" height="50" rx="9" class="box o"/><text x="260.0" y="51.5" class="mid w">evaluation</text><text x="260.0" y="66.5" class="mid w">+ gate</text>
+      <text x="260" y="20" class="v" style="text-anchor:middle;font-size:11px">week 3</text>
+      <path d="M203 55 L211 55" class="arr " marker-end="url(#m107)"/>
+      <rect x="318" y="30" width="96" height="50" rx="9" class="box p"/><text x="366.0" y="51.5" class="mid w">improve</text><text x="366.0" y="66.5" class="mid w">2-3 changes</text>
+      <text x="366" y="20" class="v" style="text-anchor:middle;font-size:11px">week 4</text>
+      <path d="M309 55 L317 55" class="arr " marker-end="url(#m107)"/>
+      <rect x="424" y="30" width="96" height="50" rx="9" class="box g"/><text x="472.0" y="51.5" class="mid w">service, traces,</text><text x="472.0" y="66.5" class="mid w">cost</text>
+      <text x="472" y="20" class="v" style="text-anchor:middle;font-size:11px">week 5</text>
+      <path d="M415 55 L423 55" class="arr " marker-end="url(#m107)"/>
+      <rect x="530" y="30" width="96" height="50" rx="9" class="box r"/><text x="578.0" y="51.5" class="mid w">write-up</text><text x="578.0" y="66.5" class="mid w">+ demo</text>
+      <text x="578" y="20" class="v" style="text-anchor:middle;font-size:11px">week 6</text>
+      <path d="M521 55 L529 55" class="arr " marker-end="url(#m107)"/>
+    </svg></div>
+    <figcaption>A six-week capstone plan. The design document and the labelled test set come first, so every later week is measured against them.</figcaption>
+  </figure>
+  <ol>
+    <li><strong>Week 1, design and data:</strong> the design document (this lesson), the data download and cleaning (lesson 4.1), and the labelled test set, labelled by you with written rules for each label.</li>
+    <li><strong>Week 2, baseline:</strong> the simplest pipeline that produces output: one prompt with structured output (lessons 3.2, 3.3), or plain RAG (Stage 4). Measure it. This number is the baseline everything else is compared with.</li>
+    <li><strong>Week 3, evaluation:</strong> the evaluation script, the gate with a regression report (lesson 6.1), and safety cases (lesson 6.4).</li>
+    <li><strong>Week 4, improve:</strong> two or three changes from the course, chosen from the failures you see: query rewriting or headers (Stage 9), a checker (4.7), a re-read (7.7). Measure each one separately and keep the ones that pay.</li>
+    <li><strong>Week 5, operate:</strong> wrap it as a service or batch job (lesson 6.7), add traces and cost per item (6.5, 6.6), run a load or volume test (8.7).</li>
+    <li><strong>Week 6, write up:</strong> section 7.</li>
+  </ol>
+</section>
+
+<section class="sec" id="evaluate">
+  <h2><span class="n">6</span>Making the evaluation credible</h2>
+  <ul>
+    <li><strong>Separate the test set from development.</strong> Tune on a development set; touch the test set only to measure, or your numbers will be optimistic.</li>
+    <li><strong>Write labelling rules first,</strong> and label a sample twice a week apart. If you disagree with yourself on 10% of items, no system can be measured above about 90%.</li>
+    <li><strong>Report intervals,</strong> not only percentages (lesson 10.4), and compare versions on their disagreements.</li>
+    <li><strong>Show failures:</strong> a table of the remaining errors grouped by cause is more convincing than any accuracy number.</li>
+  </ul>
+  <div class="callout c-warn"><div class="ci">!</div><div><div class="ct">Do not let the model grade itself alone</div><p>If an LLM judge scores outputs (lesson 6.1), check it against your own labels on a sample first and report that agreement. An unvalidated judge can make any system look good.</p></div></div>
+</section>
+
+<section class="sec" id="writeup">
+  <h2><span class="n">7</span>Writing it up</h2>
+  <p>The write-up is what most people will see. A strong repository has:</p>
+  <ul>
+    <li><strong>A README</strong> that starts with the problem, a screenshot or example output, and the headline result with its interval, followed by how to run it.</li>
+    <li><strong>The design document</strong> from this lesson, including non-goals and risks.</li>
+    <li><strong>A results table:</strong> baseline and each change, with accuracy, cost per item and latency.</li>
+    <li><strong>An error analysis</strong> with examples, and what you would try next.</li>
+    <li><strong>Tests</strong> that run without paid API keys, using stand-ins as this course did, so anyone can verify the code.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Keep secrets out of the repository, use only data you may publish, and state its licence. Record the model names and versions used for every result, since hosted models change. A two-minute recorded demo next to the README is often watched more than the code is read.</p></div></div>
+</section>
+
+<section class="sec" id="course">
+  <h2><span class="n">8</span>The course as a toolkit</h2>
+  <ul>
+    <li><strong>Stages 1 and 2:</strong> what models are and how they work, so you can explain behaviour instead of guessing.</li>
+    <li><strong>Stage 3:</strong> calling models reliably: prompts, structured output, streaming, tools, retries.</li>
+    <li><strong>Stage 4:</strong> grounding answers in your data with retrieval and citations.</li>
+    <li><strong>Stage 5:</strong> workflows and agents with limits, state and approvals.</li>
+    <li><strong>Stage 6:</strong> evaluation, adaptation, security, observability, cost and deployment.</li>
+    <li><strong>Stages 7 to 9:</strong> images and speech, open models and serving, advanced retrieval.</li>
+    <li><strong>Stage 10:</strong> putting it together into designs you can defend.</li>
+  </ul>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A bigger project impresses more."</div><div class="d">A small project with a solid evaluation, honest failures and clear decisions beats a large one with a demo and no numbers.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Fifty test examples are enough."</div><div class="d">They show whether the system works at all. To support a claim like "94%, above our 90% target", you need about 140.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The write-up can wait until the code is finished."</div><div class="d">Start the design document in week 1. It drives the build, and the write-up then mostly fills in measured numbers.</div></div></div>
+  </div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Tighten the margin and watch the labelling work grow.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Test-set size against the precision you need">
+      <text x="0" y="50" class="v" style="font-size:12px">labelled items</text>
+      <text x="120" y="100" style="font-size:12px">n = 1.96² × p × (1 − p) / margin², with p = 0.92</text>
+      <rect data-k="b" rx="5" class="box o" style="opacity:1;x:120px;y:30px;width:119.7px;height:30px"/>
+      <text data-k="t" x="0" y="0" style="opacity:1;transform:translate(245.7px,50px);text-anchor:start;font-size:12px">315 items</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Computed with needed_test_size() from capstone.py.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["±10.0%","±7.0%","±5.0%","±4.0%","±3.0%","±2.0%","±1.5%"],"interval":1300,"start":4,"notes":["To know an accuracy near 92% within <b>±10.0%<\/b> (95% confidence) you need about <b>29<\/b> labelled items.","To know an accuracy near 92% within <b>±7.0%<\/b> (95% confidence) you need about <b>58<\/b> labelled items.","To know an accuracy near 92% within <b>±5.0%<\/b> (95% confidence) you need about <b>114<\/b> labelled items.","To know an accuracy near 92% within <b>±4.0%<\/b> (95% confidence) you need about <b>177<\/b> labelled items.","To know an accuracy near 92% within <b>±3.0%<\/b> (95% confidence) you need about <b>315<\/b> labelled items.","To know an accuracy near 92% within <b>±2.0%<\/b> (95% confidence) you need about <b>707<\/b> labelled items.","To know an accuracy near 92% within <b>±1.5%<\/b> (95% confidence) you need about <b>1257<\/b> labelled items."],"frames":[{"b":{"x":120,"y":30,"w":11.0,"h":30,"o":1,"c":"box o"},"t":{"tx":137.0,"ty":50,"t":"29 items","o":1,"c":""}},{"b":{"x":120,"y":30,"w":22.0,"h":30,"o":1,"c":"box o"},"t":{"tx":148.0,"ty":50,"t":"58 items","o":1,"c":""}},{"b":{"x":120,"y":30,"w":43.3,"h":30,"o":1,"c":"box o"},"t":{"tx":169.3,"ty":50,"t":"114 items","o":1,"c":""}},{"b":{"x":120,"y":30,"w":67.3,"h":30,"o":1,"c":"box o"},"t":{"tx":193.3,"ty":50,"t":"177 items","o":1,"c":""}},{"b":{"x":120,"y":30,"w":119.7,"h":30,"o":1,"c":"box o"},"t":{"tx":245.7,"ty":50,"t":"315 items","o":1,"c":""}},{"b":{"x":120,"y":30,"w":268.7,"h":30,"o":1,"c":"box o"},"t":{"tx":394.7,"ty":50,"t":"707 items","o":1,"c":""}},{"b":{"x":120,"y":30,"w":477.7,"h":30,"o":1,"c":"box o"},"t":{"tx":603.7,"ty":50,"t":"1257 items","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Halving the margin needs four times as many labelled items: precision is expensive.</li>
+    <li>Pick the margin from the decision: to show that 92% is above a 90% target you need ±2 points, about 700 items; showing 94% is above 90% needs ±4, about 140.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">How many labelled items to show 95% is above a 90% target?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Margin 0.05: n = 3.8416 × 0.95 × 0.05 / 0.0025 = 3.8416 × 0.0475 / 0.0025 ≈ 73.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why check the design document automatically?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Rules such as "every severe risk has a control in code" or "the cost fits the budget" are easy to forget under time pressure. Encoding them makes every revision of the design pass the same review, the way tests protect code.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "Walk me through your capstone project."</span><span class="chev"></span></summary>
+    <div class="ans"><p>Problem and user in two sentences; the data and its licence; the test set (size, labelling rules, why that size); the baseline number; two or three changes with before-and-after numbers and intervals, including one that did not help; cost per item and latency; the top failure modes and controls; what you would do next.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>A capstone is a scoped problem, a measured system and a clear write-up.</p>
+  <ul>
+    <li>Pick public data, a clear user, a measurable output, one hard part, a finishable scope.</li>
+    <li>Write the design as data and check it; here the draft failed four rules and the review fixed them.</li>
+    <li>Size the test set with n = 1.96² × p(1 − p) / m²: 136 items to show 94% is above 90%.</li>
+    <li>Baseline first, then measured changes, then service, traces and cost, then the write-up.</li>
+  </ul>
+  <p style="margin-bottom:0">This completes the course. Build your capstone, measure it honestly, and write it up.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>
