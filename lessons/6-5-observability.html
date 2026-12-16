@@ -193,6 +193,33 @@ slowest request, trace 56ff7bc2 (124.39 ms): 'How long are backups kept on all p
   </ul>
   <p>That is why dashboards show p50 and p95 instead of the mean: the mean describes nobody, and the slow tail is where complaints come from.</p>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p><code>PERCENTILE.INC</code> in DAX or <code>PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY ms)</code> in SQL. Traces are a fact table with one row per span; latency and cost dashboards are ordinary measures over it, sliced by model, prompt version or route.</p></div></div>
+  <p class="try-note" data-fig="percentiles"><strong>Try it:</strong> switch between the statistics and see which one describes the users.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 160" role="img" aria-label="Mean against percentiles">
+      <circle cx="55.0" cy="70" r="5" class="box t"/>
+      <circle cx="62.4" cy="78" r="5" class="box t"/>
+      <circle cx="69.3" cy="86" r="5" class="box t"/>
+      <circle cx="75.9" cy="70" r="5" class="box t"/>
+      <circle cx="82.1" cy="78" r="5" class="box t"/>
+      <circle cx="93.7" cy="86" r="5" class="box t"/>
+      <circle cx="104.3" cy="70" r="5" class="box t"/>
+      <circle cx="131.4" cy="78" r="5" class="box t"/>
+      <circle cx="250.7" cy="86" r="5" class="box t"/>
+      <circle cx="446.4" cy="70" r="5" class="box t"/>
+      <text x="82.11764989257979" y="130" style="text-anchor:middle;font-size:10px">100 ms</text>
+      <text x="166.40604867849453" y="130" style="text-anchor:middle;font-size:10px">200 ms</text>
+      <text x="277.8292511066651" y="130" style="text-anchor:middle;font-size:10px">500 ms</text>
+      <text x="362.1176498925798" y="130" style="text-anchor:middle;font-size:10px">1000 ms</text>
+      <text x="446.4060486784945" y="130" style="text-anchor:middle;font-size:10px">2000 ms</text>
+      <line x1="20" y1="110" x2="620" y2="110" class="ax"/>
+      <rect data-k="m" rx="1" class="box r" style="opacity:1;x:223.2px;y:30px;width:3px;height:70px"/>
+      <text data-k="mt" x="0" y="0" class="v" style="opacity:1;transform:translate(224.7px,22px);text-anchor:middle;font-size:12px">mean 323</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The ten request times of the worked example on a log axis.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["mean","p50","p90","max"],"interval":1300,"start":0,"notes":["<b>mean<\/b> = 323 ms. Pulled up by one slow request: it describes nobody.","<b>p50<\/b> = 105 ms. What a typical user sees.","<b>p90<\/b> = 400 ms. One user in ten waits at least this long.","<b>max<\/b> = 2000 ms. The single worst request."],"frames":[{"m":{"x":223.2,"y":30,"w":3,"h":70,"o":1,"c":"box r"},"mt":{"tx":224.7,"ty":22,"t":"mean 323","o":1,"c":"v"}},{"m":{"x":86.6,"y":30,"w":3,"h":70,"o":1,"c":"box r"},"mt":{"tx":88.1,"ty":22,"t":"p50 105","o":1,"c":"v"}},{"m":{"x":249.2,"y":30,"w":3,"h":70,"o":1,"c":"box r"},"mt":{"tx":250.7,"ty":22,"t":"p90 400","o":1,"c":"v"}},{"m":{"x":444.9,"y":30,"w":3,"h":70,"o":1,"c":"box r"},"mt":{"tx":446.4,"ty":22,"t":"max 2000","o":1,"c":"v"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="sampling">

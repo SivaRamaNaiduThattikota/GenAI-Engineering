@@ -237,6 +237,31 @@ quality sample for human review: ['How do I rotate an API key without downtime?'
   </ul>
   <p>The same arithmetic on a noisy daily rate (thumbs-down between 8.5% and 14%) gives a wide band, which is why the quality problem of this lesson hid in the daily numbers.</p>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Exactly the control-chart logic of a KPI card with a conditional colour: compute the average and standard deviation over a reference period with <code>AVERAGEX</code> and <code>STDEVX.S</code>, and flag values outside mean ± 3 standard deviations.</p></div></div>
+  <p class="try-note" data-fig="threshold-by-hand"><strong>Try it:</strong> tighten the threshold: the slowdown alerts at every setting, while at 1 standard deviation two normal days of the baseline week would already sit above the line.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 200" role="img" aria-label="Alert threshold of k standard deviations">
+      <text x="30" y="192" style="font-size:11px">days 1 to 14 · grey: baseline week · red: alert · red line: threshold</text>
+      <rect data-k="th" rx="1" class="box r" style="opacity:1;x:30px;y:153.4px;width:580px;height:2px"/>
+      <circle data-k="d0" class="box" style="opacity:1;cx:50px;cy:162.9px;r:6px"/>
+      <circle data-k="d1" class="box" style="opacity:1;cx:90px;cy:161.7px;r:6px"/>
+      <circle data-k="d2" class="box" style="opacity:1;cx:130px;cy:161.3px;r:6px"/>
+      <circle data-k="d3" class="box" style="opacity:1;cx:170px;cy:159.9px;r:6px"/>
+      <circle data-k="d4" class="box" style="opacity:1;cx:210px;cy:162.7px;r:6px"/>
+      <circle data-k="d5" class="box" style="opacity:1;cx:250px;cy:158.0px;r:6px"/>
+      <circle data-k="d6" class="box" style="opacity:1;cx:290px;cy:158.0px;r:6px"/>
+      <circle data-k="d7" class="box t" style="opacity:1;cx:330px;cy:161.3px;r:6px"/>
+      <circle data-k="d8" class="box t" style="opacity:1;cx:370px;cy:165.3px;r:6px"/>
+      <circle data-k="d9" class="box t" style="opacity:1;cx:410px;cy:161.5px;r:6px"/>
+      <circle data-k="d10" class="box r" style="opacity:1;cx:450px;cy:32.6px;r:6px"/>
+      <circle data-k="d11" class="box r" style="opacity:1;cx:490px;cy:30.3px;r:6px"/>
+      <circle data-k="d12" class="box r" style="opacity:1;cx:530px;cy:26.9px;r:6px"/>
+      <circle data-k="d13" class="box r" style="opacity:1;cx:570px;cy:29.5px;r:6px"/>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The daily p95 latencies of the lesson.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["1","2","3","4"],"interval":1300,"start":2,"notes":["Threshold mean + <b>1<\/b> × sd = 1108 ms: 4 alert days after the baseline week.","Threshold mean + <b>2<\/b> × sd = 1118 ms: 4 alert days after the baseline week.","Threshold mean + <b>3<\/b> × sd = 1129 ms: 4 alert days after the baseline week.","Threshold mean + <b>4<\/b> × sd = 1139 ms: 4 alert days after the baseline week."],"frames":[{"th":{"x":30,"y":157.6,"w":580,"h":2,"o":1,"c":"box r"},"d0":{"cx":50,"cy":162.9,"r":6,"o":1,"c":"box"},"d1":{"cx":90,"cy":161.7,"r":6,"o":1,"c":"box"},"d2":{"cx":130,"cy":161.3,"r":6,"o":1,"c":"box"},"d3":{"cx":170,"cy":159.9,"r":6,"o":1,"c":"box"},"d4":{"cx":210,"cy":162.7,"r":6,"o":1,"c":"box"},"d5":{"cx":250,"cy":158.0,"r":6,"o":1,"c":"box"},"d6":{"cx":290,"cy":158.0,"r":6,"o":1,"c":"box"},"d7":{"cx":330,"cy":161.3,"r":6,"o":1,"c":"box t"},"d8":{"cx":370,"cy":165.3,"r":6,"o":1,"c":"box t"},"d9":{"cx":410,"cy":161.5,"r":6,"o":1,"c":"box t"},"d10":{"cx":450,"cy":32.6,"r":6,"o":1,"c":"box r"},"d11":{"cx":490,"cy":30.3,"r":6,"o":1,"c":"box r"},"d12":{"cx":530,"cy":26.9,"r":6,"o":1,"c":"box r"},"d13":{"cx":570,"cy":29.5,"r":6,"o":1,"c":"box r"}},{"th":{"x":30,"y":155.5,"w":580,"h":2,"o":1,"c":"box r"},"d0":{"cx":50,"cy":162.9,"r":6,"o":1,"c":"box"},"d1":{"cx":90,"cy":161.7,"r":6,"o":1,"c":"box"},"d2":{"cx":130,"cy":161.3,"r":6,"o":1,"c":"box"},"d3":{"cx":170,"cy":159.9,"r":6,"o":1,"c":"box"},"d4":{"cx":210,"cy":162.7,"r":6,"o":1,"c":"box"},"d5":{"cx":250,"cy":158.0,"r":6,"o":1,"c":"box"},"d6":{"cx":290,"cy":158.0,"r":6,"o":1,"c":"box"},"d7":{"cx":330,"cy":161.3,"r":6,"o":1,"c":"box t"},"d8":{"cx":370,"cy":165.3,"r":6,"o":1,"c":"box t"},"d9":{"cx":410,"cy":161.5,"r":6,"o":1,"c":"box t"},"d10":{"cx":450,"cy":32.6,"r":6,"o":1,"c":"box r"},"d11":{"cx":490,"cy":30.3,"r":6,"o":1,"c":"box r"},"d12":{"cx":530,"cy":26.9,"r":6,"o":1,"c":"box r"},"d13":{"cx":570,"cy":29.5,"r":6,"o":1,"c":"box r"}},{"th":{"x":30,"y":153.4,"w":580,"h":2,"o":1,"c":"box r"},"d0":{"cx":50,"cy":162.9,"r":6,"o":1,"c":"box"},"d1":{"cx":90,"cy":161.7,"r":6,"o":1,"c":"box"},"d2":{"cx":130,"cy":161.3,"r":6,"o":1,"c":"box"},"d3":{"cx":170,"cy":159.9,"r":6,"o":1,"c":"box"},"d4":{"cx":210,"cy":162.7,"r":6,"o":1,"c":"box"},"d5":{"cx":250,"cy":158.0,"r":6,"o":1,"c":"box"},"d6":{"cx":290,"cy":158.0,"r":6,"o":1,"c":"box"},"d7":{"cx":330,"cy":161.3,"r":6,"o":1,"c":"box t"},"d8":{"cx":370,"cy":165.3,"r":6,"o":1,"c":"box t"},"d9":{"cx":410,"cy":161.5,"r":6,"o":1,"c":"box t"},"d10":{"cx":450,"cy":32.6,"r":6,"o":1,"c":"box r"},"d11":{"cx":490,"cy":30.3,"r":6,"o":1,"c":"box r"},"d12":{"cx":530,"cy":26.9,"r":6,"o":1,"c":"box r"},"d13":{"cx":570,"cy":29.5,"r":6,"o":1,"c":"box r"}},{"th":{"x":30,"y":151.3,"w":580,"h":2,"o":1,"c":"box r"},"d0":{"cx":50,"cy":162.9,"r":6,"o":1,"c":"box"},"d1":{"cx":90,"cy":161.7,"r":6,"o":1,"c":"box"},"d2":{"cx":130,"cy":161.3,"r":6,"o":1,"c":"box"},"d3":{"cx":170,"cy":159.9,"r":6,"o":1,"c":"box"},"d4":{"cx":210,"cy":162.7,"r":6,"o":1,"c":"box"},"d5":{"cx":250,"cy":158.0,"r":6,"o":1,"c":"box"},"d6":{"cx":290,"cy":158.0,"r":6,"o":1,"c":"box"},"d7":{"cx":330,"cy":161.3,"r":6,"o":1,"c":"box t"},"d8":{"cx":370,"cy":165.3,"r":6,"o":1,"c":"box t"},"d9":{"cx":410,"cy":161.5,"r":6,"o":1,"c":"box t"},"d10":{"cx":450,"cy":32.6,"r":6,"o":1,"c":"box r"},"d11":{"cx":490,"cy":30.3,"r":6,"o":1,"c":"box r"},"d12":{"cx":530,"cy":26.9,"r":6,"o":1,"c":"box r"},"d13":{"cx":570,"cy":29.5,"r":6,"o":1,"c":"box r"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="drift-types">

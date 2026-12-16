@@ -252,6 +252,19 @@ CMD ["uvicorn", "service:app", "--host", "0.0.0.0", "--port", "8000"]</code></pr
     <li>To detect a smaller change, 2% to 2.5%, Δ = 0.005: 0.3136 / 0.000025 ≈ 12,500 requests, about six days at the same share.</li>
   </ul>
   <p>Small differences need long canaries or larger shares. Decide the smallest change worth detecting before the rollout starts.</p>
+  <p class="try-note" data-fig="canary-math"><strong>Try it:</strong> pick a smaller change to detect and watch the canary size grow with 1/Δ².</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 130" role="img" aria-label="Requests needed to see a change">
+      <text x="0" y="60" class="v" style="font-size:12px">requests</text>
+      <text x="150" y="110" style="font-size:11px">log scale; rule: 16 × p(1 − p) / Δ²</text>
+      <rect data-k="b" rx="5" class="box o" style="opacity:1;x:150px;y:40px;width:134.1px;height:30px"/>
+      <text data-k="t" x="0" y="0" class="v" style="opacity:1;transform:translate(290.1px,60px);text-anchor:start;font-size:12px">784</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The rule of the worked example with a 2% base error rate.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["+2 points","+1 point","+0.5 point","+0.25 point"],"interval":1300,"start":0,"notes":["Detect a rise from 2% to 4.00% errors: about <b>784<\/b> canary requests, 0.4 days at 2,000 a day.","Detect a rise from 2% to 3.00% errors: about <b>3,136<\/b> canary requests, 1.6 days at 2,000 a day.","Detect a rise from 2% to 2.50% errors: about <b>12,544<\/b> canary requests, 6.3 days at 2,000 a day.","Detect a rise from 2% to 2.25% errors: about <b>50,176<\/b> canary requests, 25.1 days at 2,000 a day."],"frames":[{"b":{"x":150,"y":40,"w":134.1,"h":30,"o":1,"c":"box o"},"t":{"tx":290.1,"ty":60,"t":"784","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":224.5,"h":30,"o":1,"c":"box o"},"t":{"tx":380.5,"ty":60,"t":"3,136","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":314.8,"h":30,"o":1,"c":"box o"},"t":{"tx":470.8,"ty":60,"t":"12,544","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":405.1,"h":30,"o":1,"c":"box o"},"t":{"tx":561.1,"ty":60,"t":"50,176","o":1,"c":"v"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="scaling">

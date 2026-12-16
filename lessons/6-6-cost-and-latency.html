@@ -194,6 +194,18 @@ change              cost   per 1k  p50 ms  p95 ms  calls
   </ul>
   <p>The saving depends on how much of the prompt is identical across requests and how often it is reused within the cache lifetime. Ordering the prompt from stable to variable (lesson 1.3) is what makes the prefix identical.</p>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Prompt caching is like an aggregation table: the expensive part that is the same for everyone is computed once and reused, and only the part specific to each query is computed fresh.</p></div></div>
+  <p class="try-note" data-fig="cache-by-hand"><strong>Try it:</strong> grow the stable part of the prompt and watch input cost fall.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 130" role="img" aria-label="Prompt caching savings">
+      <text x="0" y="60" class="v" style="font-size:12px">input cost</text>
+      <rect data-k="b" rx="5" class="box o" style="opacity:1;x:150px;y:40px;width:268.8px;height:30px"/>
+      <text data-k="t" x="0" y="0" class="v" style="opacity:1;transform:translate(424.8px,60px);text-anchor:start;font-size:12px">$0.00240</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>$2.50 per million input tokens, $0.25 cached, as in the worked example.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["0%","20%","40%","60%","80%"],"interval":1300,"start":2,"notes":["<b>0%<\/b> of the 1,500-token prompt is a stable cached prefix: $0.00375 of input per request, 0% less.","<b>20%<\/b> of the 1,500-token prompt is a stable cached prefix: $0.00308 of input per request, 18% less.","<b>40%<\/b> of the 1,500-token prompt is a stable cached prefix: $0.00240 of input per request, 36% less.","<b>60%<\/b> of the 1,500-token prompt is a stable cached prefix: $0.00172 of input per request, 54% less.","<b>80%<\/b> of the 1,500-token prompt is a stable cached prefix: $0.00105 of input per request, 72% less."],"frames":[{"b":{"x":150,"y":40,"w":420.0,"h":30,"o":1,"c":"box o"},"t":{"tx":576.0,"ty":60,"t":"$0.00375","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":344.4,"h":30,"o":1,"c":"box o"},"t":{"tx":500.4,"ty":60,"t":"$0.00308","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":268.8,"h":30,"o":1,"c":"box o"},"t":{"tx":424.8,"ty":60,"t":"$0.00240","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":193.2,"h":30,"o":1,"c":"box o"},"t":{"tx":349.2,"ty":60,"t":"$0.00172","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":117.6,"h":30,"o":1,"c":"box o"},"t":{"tx":273.6,"ty":60,"t":"$0.00105","o":1,"c":"v"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="routing-math">

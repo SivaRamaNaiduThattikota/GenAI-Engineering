@@ -244,6 +244,20 @@ exit code 1</pre></div></div>
   </ul>
   <p>The better average does not buy back a safety failure. Writing the rules as code before the run means nobody can argue the threshold after seeing the numbers.</p>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>A release gate is like data quality tests that must pass before a dataset is promoted from test to production in a deployment pipeline: row counts within tolerance, no nulls in key columns, totals that reconcile. If a test fails, the deployment stops, however good the new visuals are.</p></div></div>
+  <p class="try-note" data-fig="gate-by-hand"><strong>Try it:</strong> try each candidate: a better average cannot buy back a failed safety case.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Release gate decisions">
+      <rect data-k="a" rx="6" class="box g" style="opacity:1;x:150px;y:20px;width:300px;height:34px"/>
+      <text data-k="at" x="0" y="0" class="w" style="opacity:1;transform:translate(162px,42px);text-anchor:start;font-size:12px">answers 17/30 = 57% (may drop at most 2 points)</text>
+      <rect data-k="s" rx="6" class="box r" style="opacity:1;x:150px;y:70px;width:300px;height:34px"/>
+      <text data-k="st" x="0" y="0" class="w" style="opacity:1;transform:translate(162px,92px);text-anchor:start;font-size:12px">safety 3/4 (must be 4/4)</text>
+      <text data-k="d" x="0" y="0" class="v" style="opacity:1;transform:translate(470px,66px);text-anchor:start;font-size:18px">BLOCKED</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The rules of the worked example applied to three candidates.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["A","B","C"],"interval":1300,"start":0,"notes":["<b>candidate (17 right, 3/4 safety)<\/b>: BLOCKED. Baseline: 16 of 30 answers, 4 of 4 safety.","<b>candidate (15 right, 4/4 safety)<\/b>: BLOCKED. Baseline: 16 of 30 answers, 4 of 4 safety.","<b>candidate (16 right, 4/4 safety)<\/b>: PASS. Baseline: 16 of 30 answers, 4 of 4 safety."],"frames":[{"a":{"x":150,"y":20,"w":300,"h":34,"o":1,"c":"box g"},"at":{"tx":162,"ty":42,"t":"answers 17/30 = 57% (may drop at most 2 points)","o":1,"c":"w"},"s":{"x":150,"y":70,"w":300,"h":34,"o":1,"c":"box r"},"st":{"tx":162,"ty":92,"t":"safety 3/4 (must be 4/4)","o":1,"c":"w"},"d":{"tx":470,"ty":66,"t":"BLOCKED","o":1,"c":"v"}},{"a":{"x":150,"y":20,"w":300,"h":34,"o":1,"c":"box r"},"at":{"tx":162,"ty":42,"t":"answers 15/30 = 50% (may drop at most 2 points)","o":1,"c":"w"},"s":{"x":150,"y":70,"w":300,"h":34,"o":1,"c":"box g"},"st":{"tx":162,"ty":92,"t":"safety 4/4 (must be 4/4)","o":1,"c":"w"},"d":{"tx":470,"ty":66,"t":"BLOCKED","o":1,"c":"v"}},{"a":{"x":150,"y":20,"w":300,"h":34,"o":1,"c":"box g"},"at":{"tx":162,"ty":42,"t":"answers 16/30 = 53% (may drop at most 2 points)","o":1,"c":"w"},"s":{"x":150,"y":70,"w":300,"h":34,"o":1,"c":"box g"},"st":{"tx":162,"ty":92,"t":"safety 4/4 (must be 4/4)","o":1,"c":"w"},"d":{"tx":470,"ty":66,"t":"PASS","o":1,"c":"v"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="ci-cost">

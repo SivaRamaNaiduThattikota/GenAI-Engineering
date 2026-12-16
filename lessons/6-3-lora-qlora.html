@@ -195,6 +195,19 @@ merged model gives the same outputs: True
     <li>The adapter file: 4.2 million × 2 bytes ≈ <strong>8 MB</strong>, against 16 GB for the whole model.</li>
   </ul>
   <p>The character model of this lesson has a 128 × 256 hidden matrix, so rank 4 trains (128 + 256) × 4 = 1,536 numbers: the same formula, the number printed in the run.</p>
+  <p class="try-note" data-fig="params-by-hand"><strong>Try it:</strong> raise the rank: LoRA grows linearly and stays tiny next to the full matrix.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="LoRA parameters against rank">
+      <text x="0" y="60" class="v" style="font-size:12px">LoRA (B and A)</text>
+      <text x="150" y="110" style="font-size:11px">full matrix: 16,777,216 numbers (off the scale: 32 times rank 64)</text>
+      <rect data-k="b" rx="5" class="box o" style="opacity:1;x:150px;y:40px;width:52.5px;height:30px"/>
+      <text data-k="t" x="0" y="0" class="v" style="opacity:1;transform:translate(208.5px,60px);text-anchor:start;font-size:12px">65,536</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Parameters of B (4,096 × r) plus A (r × 4,096).</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["1","2","4","8","16","32","64"],"interval":1300,"start":3,"notes":["Rank <b>1<\/b>: 8,192 trained numbers for one 4,096 × 4,096 matrix, 0.05% of full fine-tuning.","Rank <b>2<\/b>: 16,384 trained numbers for one 4,096 × 4,096 matrix, 0.10% of full fine-tuning.","Rank <b>4<\/b>: 32,768 trained numbers for one 4,096 × 4,096 matrix, 0.20% of full fine-tuning.","Rank <b>8<\/b>: 65,536 trained numbers for one 4,096 × 4,096 matrix, 0.39% of full fine-tuning.","Rank <b>16<\/b>: 131,072 trained numbers for one 4,096 × 4,096 matrix, 0.78% of full fine-tuning.","Rank <b>32<\/b>: 262,144 trained numbers for one 4,096 × 4,096 matrix, 1.56% of full fine-tuning.","Rank <b>64<\/b>: 524,288 trained numbers for one 4,096 × 4,096 matrix, 3.12% of full fine-tuning."],"frames":[{"b":{"x":150,"y":40,"w":6.6,"h":30,"o":1,"c":"box o"},"t":{"tx":162.6,"ty":60,"t":"8,192","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":13.1,"h":30,"o":1,"c":"box o"},"t":{"tx":169.1,"ty":60,"t":"16,384","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":26.2,"h":30,"o":1,"c":"box o"},"t":{"tx":182.2,"ty":60,"t":"32,768","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":52.5,"h":30,"o":1,"c":"box o"},"t":{"tx":208.5,"ty":60,"t":"65,536","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":105.0,"h":30,"o":1,"c":"box o"},"t":{"tx":261.0,"ty":60,"t":"131,072","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":210.0,"h":30,"o":1,"c":"box o"},"t":{"tx":366.0,"ty":60,"t":"262,144","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":420.0,"h":30,"o":1,"c":"box o"},"t":{"tx":576.0,"ty":60,"t":"524,288","o":1,"c":"v"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="rank-alpha">

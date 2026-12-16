@@ -242,6 +242,23 @@ an error          -&gt; Traceback (most recent call la … ne 1, in &lt;module&g
   </ol>
   <p>Each check is plain code. None depends on the model following instructions, and the rejection teaches the model, in the next step, what is allowed.</p>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>The runner is a stored procedure with parameter validation and permission checks: callers can only do what the procedure allows, with values that pass its checks, never run arbitrary statements against the tables.</p></div></div>
+  <p class="try-note" data-fig="validation-example"><strong>Try it:</strong> step through the checks: every one is plain code, none depends on the model.</p>
+  <figure class="fig viz" data-mode="steps">
+    <div class="sv"><svg viewBox="0 0 640 200" role="img" aria-label="Checking refund(order_id="A-1009", amount=250)">
+      <rect data-k="r0" rx="6" class="box g" style="opacity:1;x:10px;y:14px;width:600px;height:34px"/>
+      <text data-k="t0" x="0" y="0" class="w" style="opacity:1;transform:translate(22px,36px);text-anchor:start;font-size:12px">allowed tool?  "refund" is on the allowlist</text>
+      <rect data-k="r1" rx="6" class="box" style="opacity:0.3;x:10px;y:58px;width:600px;height:34px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(22px,80px);text-anchor:start;font-size:12px">valid arguments?</text>
+      <rect data-k="r2" rx="6" class="box" style="opacity:0.3;x:10px;y:102px;width:600px;height:34px"/>
+      <text data-k="t2" x="0" y="0" style="opacity:1;transform:translate(22px,124px);text-anchor:start;font-size:12px">this user and order?</text>
+      <rect data-k="r3" rx="6" class="box" style="opacity:0.3;x:10px;y:146px;width:600px;height:34px"/>
+      <text data-k="t3" x="0" y="0" style="opacity:1;transform:translate(22px,168px);text-anchor:start;font-size:12px">within limits?</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The four checks of the worked example, in order.</figcaption>
+    <script type="application/json">{"mode":"steps","name":"","labels":null,"interval":1500,"start":0,"notes":["Check 1: <b>allowed tool?<\/b> Passed.","Check 2: <b>valid arguments?<\/b> Passed.","Check 3: <b>this user and order?<\/b> Passed.","Check 4: <b>within limits?<\/b> Rejected; the error goes back to the model."],"frames":[{"r0":{"x":10,"y":14,"w":600,"h":34,"o":1,"c":"box g"},"t0":{"tx":22,"ty":36,"t":"allowed tool?  \"refund\" is on the allowlist","o":1,"c":"w"},"r1":{"x":10,"y":58,"w":600,"h":34,"o":0.3,"c":"box"},"t1":{"tx":22,"ty":80,"t":"valid arguments?","o":1,"c":""},"r2":{"x":10,"y":102,"w":600,"h":34,"o":0.3,"c":"box"},"t2":{"tx":22,"ty":124,"t":"this user and order?","o":1,"c":""},"r3":{"x":10,"y":146,"w":600,"h":34,"o":0.3,"c":"box"},"t3":{"tx":22,"ty":168,"t":"within limits?","o":1,"c":""}},{"r0":{"x":10,"y":14,"w":600,"h":34,"o":1,"c":"box g"},"t0":{"tx":22,"ty":36,"t":"allowed tool?  \"refund\" is on the allowlist","o":1,"c":"w"},"r1":{"x":10,"y":58,"w":600,"h":34,"o":1,"c":"box g"},"t1":{"tx":22,"ty":80,"t":"valid arguments?  A-1009 matches A-\\d{4}; 250 > 0","o":1,"c":"w"},"r2":{"x":10,"y":102,"w":600,"h":34,"o":0.3,"c":"box"},"t2":{"tx":22,"ty":124,"t":"this user and order?","o":1,"c":""},"r3":{"x":10,"y":146,"w":600,"h":34,"o":0.3,"c":"box"},"t3":{"tx":22,"ty":168,"t":"within limits?","o":1,"c":""}},{"r0":{"x":10,"y":14,"w":600,"h":34,"o":1,"c":"box g"},"t0":{"tx":22,"ty":36,"t":"allowed tool?  \"refund\" is on the allowlist","o":1,"c":"w"},"r1":{"x":10,"y":58,"w":600,"h":34,"o":1,"c":"box g"},"t1":{"tx":22,"ty":80,"t":"valid arguments?  A-1009 matches A-\\d{4}; 250 > 0","o":1,"c":"w"},"r2":{"x":10,"y":102,"w":600,"h":34,"o":1,"c":"box g"},"t2":{"tx":22,"ty":124,"t":"this user and order?  the order belongs to the session customer","o":1,"c":"w"},"r3":{"x":10,"y":146,"w":600,"h":34,"o":0.3,"c":"box"},"t3":{"tx":22,"ty":168,"t":"within limits?","o":1,"c":""}},{"r0":{"x":10,"y":14,"w":600,"h":34,"o":1,"c":"box g"},"t0":{"tx":22,"ty":36,"t":"allowed tool?  \"refund\" is on the allowlist","o":1,"c":"w"},"r1":{"x":10,"y":58,"w":600,"h":34,"o":1,"c":"box g"},"t1":{"tx":22,"ty":80,"t":"valid arguments?  A-1009 matches A-\\d{4}; 250 > 0","o":1,"c":"w"},"r2":{"x":10,"y":102,"w":600,"h":34,"o":1,"c":"box g"},"t2":{"tx":22,"ty":124,"t":"this user and order?  the order belongs to the session customer","o":1,"c":"w"},"r3":{"x":10,"y":146,"w":600,"h":34,"o":1,"c":"box r"},"t3":{"tx":22,"ty":168,"t":"within limits?  250 exceeds the order total of 180","o":1,"c":"w"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="idempotency-by-hand">

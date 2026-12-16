@@ -193,6 +193,22 @@ after forget: [] | others kept: 1</pre></div></div>
     <li><strong>Task state:</strong> step 20 sends 19 × 40 = 760 tokens of facts. Over the run: 40 × 190 = 7,600 history tokens, one tenth.</li>
   </ul>
   <p>The state is also easier for the model to use: ten lines of facts instead of thousands of tokens of raw output, in which the important line is easy to miss (lesson 9.5).</p>
+  <p class="try-note" data-fig="budget"><strong>Try it:</strong> lengthen the task: the transcript cost grows with the square of the steps.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Transcript or task state">
+      <text x="170" y="130" style="font-size:11px">400 tokens of tool output per step, 40 tokens of facts per step</text>
+      <text data-k="hl0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,34.0px);text-anchor:start;font-size:12px">growing transcript</text>
+      <rect data-k="hb0" rx="5" class="box o" style="opacity:1;x:170px;y:16px;width:97.4px;height:26px"/>
+      <text data-k="ht0" x="0" y="0" style="opacity:1;transform:translate(273.4px,34.0px);text-anchor:start;font-size:12px">76,000</text>
+      <text data-k="hl1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,78.0px);text-anchor:start;font-size:12px">task state</text>
+      <rect data-k="hb1" rx="5" class="box g" style="opacity:1;x:170px;y:60px;width:9.7px;height:26px"/>
+      <text data-k="ht1" x="0" y="0" style="opacity:1;transform:translate(185.7px,78.0px);text-anchor:start;font-size:12px">7,600</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The numbers of the worked example.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["5","10","20","40"],"interval":1300,"start":2,"notes":["<b>5<\/b> steps: 4,000 history tokens read with the transcript, 400 with a compact state.","<b>10<\/b> steps: 18,000 history tokens read with the transcript, 1,800 with a compact state.","<b>20<\/b> steps: 76,000 history tokens read with the transcript, 7,600 with a compact state.","<b>40<\/b> steps: 312,000 history tokens read with the transcript, 31,200 with a compact state."],"frames":[{"hl0":{"tx":0,"ty":34.0,"t":"growing transcript","o":1,"c":"v"},"hb0":{"x":170,"y":16,"w":5.1,"h":26,"o":1,"c":"box o"},"ht0":{"tx":181.1,"ty":34.0,"t":"4,000","o":1,"c":""},"hl1":{"tx":0,"ty":78.0,"t":"task state","o":1,"c":"v"},"hb1":{"x":170,"y":60,"w":2,"h":26,"o":1,"c":"box g"},"ht1":{"tx":178,"ty":78.0,"t":"400","o":1,"c":""}},{"hl0":{"tx":0,"ty":34.0,"t":"growing transcript","o":1,"c":"v"},"hb0":{"x":170,"y":16,"w":23.1,"h":26,"o":1,"c":"box o"},"ht0":{"tx":199.1,"ty":34.0,"t":"18,000","o":1,"c":""},"hl1":{"tx":0,"ty":78.0,"t":"task state","o":1,"c":"v"},"hb1":{"x":170,"y":60,"w":2.3,"h":26,"o":1,"c":"box g"},"ht1":{"tx":178.3,"ty":78.0,"t":"1,800","o":1,"c":""}},{"hl0":{"tx":0,"ty":34.0,"t":"growing transcript","o":1,"c":"v"},"hb0":{"x":170,"y":16,"w":97.4,"h":26,"o":1,"c":"box o"},"ht0":{"tx":273.4,"ty":34.0,"t":"76,000","o":1,"c":""},"hl1":{"tx":0,"ty":78.0,"t":"task state","o":1,"c":"v"},"hb1":{"x":170,"y":60,"w":9.7,"h":26,"o":1,"c":"box g"},"ht1":{"tx":185.7,"ty":78.0,"t":"7,600","o":1,"c":""}},{"hl0":{"tx":0,"ty":34.0,"t":"growing transcript","o":1,"c":"v"},"hb0":{"x":170,"y":16,"w":400.0,"h":26,"o":1,"c":"box o"},"ht0":{"tx":576.0,"ty":34.0,"t":"312,000","o":1,"c":""},"hl1":{"tx":0,"ty":78.0,"t":"task state","o":1,"c":"v"},"hb1":{"x":170,"y":60,"w":40.0,"h":26,"o":1,"c":"box g"},"ht1":{"tx":216.0,"ty":78.0,"t":"31,200","o":1,"c":""}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="memory-policy">
@@ -216,6 +232,25 @@ after forget: [] | others kept: 1</pre></div></div>
   <h3>A worked example</h3>
   <p>With all weights 1: memory A has relevance 0.80, was used 10 hours ago (0.99¹⁰ ≈ 0.90), importance 0.3: score 2.00. Memory B has relevance 0.60, used 200 hours ago (0.99²⁰⁰ ≈ 0.13), importance 0.9: score 1.63. A is recalled first; B, older and less relevant, still beats unimportant memories of similar age.</p>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Long-term memory is a small table per user (fact, value, source, updated, importance), and recall is <code>TOP n ... ORDER BY</code> a weighted score. Task state is a single row updated after each step, like a status table in an ETL job.</p></div></div>
+  <p class="try-note" data-fig="recall-score"><strong>Try it:</strong> raise the importance weight and watch the older but important memory overtake the recent one.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 160" role="img" aria-label="Which memory is recalled">
+      <text x="220" y="150" style="font-size:11px">score = relevance + 0.99^hours + weight × importance</text>
+      <text data-k="ml0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,34.0px);text-anchor:start;font-size:12px">A: relevant, recent, minor</text>
+      <rect data-k="mb0" rx="5" class="box g" style="opacity:1;x:220px;y:16px;width:106.5px;height:26px"/>
+      <text data-k="mt0" x="0" y="0" style="opacity:1;transform:translate(332.5px,34.0px);text-anchor:start;font-size:12px">2.00</text>
+      <text data-k="ml1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,78.0px);text-anchor:start;font-size:12px">B: older, important</text>
+      <rect data-k="mb1" rx="5" class="box t" style="opacity:1;x:220px;y:60px;width:86.8px;height:26px"/>
+      <text data-k="mt1" x="0" y="0" style="opacity:1;transform:translate(312.8px,78.0px);text-anchor:start;font-size:12px">1.63</text>
+      <text data-k="ml2" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,122.0px);text-anchor:start;font-size:12px">C: stale, minor</text>
+      <rect data-k="mb2" rx="5" class="box t" style="opacity:1;x:220px;y:104px;width:37.5px;height:26px"/>
+      <text data-k="mt2" x="0" y="0" style="opacity:1;transform:translate(263.5px,122.0px);text-anchor:start;font-size:12px">0.71</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Memories A and B of the worked example plus a stale one.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["0","0.5","1","2","4"],"interval":1300,"start":2,"notes":["Importance weight <b>0<\/b>: memory A is recalled first.","Importance weight <b>0.5<\/b>: memory A is recalled first.","Importance weight <b>1<\/b>: memory A is recalled first.","Importance weight <b>2<\/b>: memory B is recalled first.","Importance weight <b>4<\/b>: memory B is recalled first."],"frames":[{"ml0":{"tx":0,"ty":34.0,"t":"A: relevant, recent, minor","o":1,"c":"v"},"mb0":{"x":220,"y":16,"w":90.5,"h":26,"o":1,"c":"box g"},"mt0":{"tx":316.5,"ty":34.0,"t":"1.70","o":1,"c":""},"ml1":{"tx":0,"ty":78.0,"t":"B: older, important","o":1,"c":"v"},"mb1":{"x":220,"y":60,"w":39.0,"h":26,"o":1,"c":"box t"},"mt1":{"tx":265.0,"ty":78.0,"t":"0.73","o":1,"c":""},"ml2":{"tx":0,"ty":122.0,"t":"C: stale, minor","o":1,"c":"v"},"mb2":{"x":220,"y":104,"w":26.9,"h":26,"o":1,"c":"box t"},"mt2":{"tx":252.9,"ty":122.0,"t":"0.51","o":1,"c":""}},{"ml0":{"tx":0,"ty":34.0,"t":"A: relevant, recent, minor","o":1,"c":"v"},"mb0":{"x":220,"y":16,"w":98.5,"h":26,"o":1,"c":"box g"},"mt0":{"tx":324.5,"ty":34.0,"t":"1.85","o":1,"c":""},"ml1":{"tx":0,"ty":78.0,"t":"B: older, important","o":1,"c":"v"},"mb1":{"x":220,"y":60,"w":62.9,"h":26,"o":1,"c":"box t"},"mt1":{"tx":288.9,"ty":78.0,"t":"1.18","o":1,"c":""},"ml2":{"tx":0,"ty":122.0,"t":"C: stale, minor","o":1,"c":"v"},"mb2":{"x":220,"y":104,"w":32.2,"h":26,"o":1,"c":"box t"},"mt2":{"tx":258.2,"ty":122.0,"t":"0.61","o":1,"c":""}},{"ml0":{"tx":0,"ty":34.0,"t":"A: relevant, recent, minor","o":1,"c":"v"},"mb0":{"x":220,"y":16,"w":106.5,"h":26,"o":1,"c":"box g"},"mt0":{"tx":332.5,"ty":34.0,"t":"2.00","o":1,"c":""},"ml1":{"tx":0,"ty":78.0,"t":"B: older, important","o":1,"c":"v"},"mb1":{"x":220,"y":60,"w":86.8,"h":26,"o":1,"c":"box t"},"mt1":{"tx":312.8,"ty":78.0,"t":"1.63","o":1,"c":""},"ml2":{"tx":0,"ty":122.0,"t":"C: stale, minor","o":1,"c":"v"},"mb2":{"x":220,"y":104,"w":37.5,"h":26,"o":1,"c":"box t"},"mt2":{"tx":263.5,"ty":122.0,"t":"0.71","o":1,"c":""}},{"ml0":{"tx":0,"ty":34.0,"t":"A: relevant, recent, minor","o":1,"c":"v"},"mb0":{"x":220,"y":16,"w":122.4,"h":26,"o":1,"c":"box t"},"mt0":{"tx":348.4,"ty":34.0,"t":"2.30","o":1,"c":""},"ml1":{"tx":0,"ty":78.0,"t":"B: older, important","o":1,"c":"v"},"mb1":{"x":220,"y":60,"w":134.6,"h":26,"o":1,"c":"box g"},"mt1":{"tx":360.6,"ty":78.0,"t":"2.53","o":1,"c":""},"ml2":{"tx":0,"ty":122.0,"t":"C: stale, minor","o":1,"c":"v"},"mb2":{"x":220,"y":104,"w":48.2,"h":26,"o":1,"c":"box t"},"mt2":{"tx":274.2,"ty":122.0,"t":"0.91","o":1,"c":""}},{"ml0":{"tx":0,"ty":34.0,"t":"A: relevant, recent, minor","o":1,"c":"v"},"mb0":{"x":220,"y":16,"w":154.3,"h":26,"o":1,"c":"box t"},"mt0":{"tx":380.3,"ty":34.0,"t":"2.90","o":1,"c":""},"ml1":{"tx":0,"ty":78.0,"t":"B: older, important","o":1,"c":"v"},"mb1":{"x":220,"y":60,"w":230.2,"h":26,"o":1,"c":"box g"},"mt1":{"tx":456.2,"ty":78.0,"t":"4.33","o":1,"c":""},"ml2":{"tx":0,"ty":122.0,"t":"C: stale, minor","o":1,"c":"v"},"mb2":{"x":220,"y":104,"w":69.4,"h":26,"o":1,"c":"box t"},"mt2":{"tx":295.4,"ty":122.0,"t":"1.31","o":1,"c":""}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="interview">

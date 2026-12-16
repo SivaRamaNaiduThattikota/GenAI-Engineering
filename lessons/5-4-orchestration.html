@@ -207,6 +207,32 @@ orchestrator summary: Anita: on time; Ravi: needs attention; Meera: needs attent
   </ul>
   <p>No amount of parallelism beats the critical path; speeding up the plan means speeding up the steps on it, here the summary or the report.</p>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>The plan is a dependency graph like dataflows that feed other dataflows: independent ones refresh in parallel, dependent ones wait, and the total refresh time is set by the longest chain, not by the number of dataflows.</p></div></div>
+  <p class="try-note" data-fig="waves-by-hand"><strong>Try it:</strong> compare the three schedules.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 200" role="img" aria-label="Scheduling a plan">
+      <text x="40" y="192" style="text-anchor:middle;font-size:10px">0</text>
+      <text x="148" y="192" style="text-anchor:middle;font-size:10px">3</text>
+      <text x="256" y="192" style="text-anchor:middle;font-size:10px">6</text>
+      <text x="364" y="192" style="text-anchor:middle;font-size:10px">9</text>
+      <text x="472" y="192" style="text-anchor:middle;font-size:10px">12</text>
+      <text x="580" y="192" style="text-anchor:middle;font-size:10px">15</text>
+      <text data-k="l0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,30px);text-anchor:start;font-size:12px">A</text>
+      <rect data-k="b0" rx="4" class="box o" style="opacity:1;x:40px;y:14px;width:69px;height:24px"/>
+      <text data-k="l1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,62px);text-anchor:start;font-size:12px">B</text>
+      <rect data-k="b1" rx="4" class="box t" style="opacity:1;x:112px;y:46px;width:105px;height:24px"/>
+      <text data-k="l2" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,94px);text-anchor:start;font-size:12px">C</text>
+      <rect data-k="b2" rx="4" class="box o" style="opacity:1;x:220px;y:78px;width:141px;height:24px"/>
+      <text data-k="l3" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,126px);text-anchor:start;font-size:12px">D</text>
+      <rect data-k="b3" rx="4" class="box t" style="opacity:1;x:364px;y:110px;width:33px;height:24px"/>
+      <text data-k="l4" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,158px);text-anchor:start;font-size:12px">E</text>
+      <rect data-k="b4" rx="4" class="box o" style="opacity:1;x:400px;y:142px;width:177px;height:24px"/>
+      <text data-k="t" x="0" y="0" class="v" style="opacity:1;transform:translate(586px,182px);text-anchor:start;font-size:12px">15 s</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The five steps of the worked example; orange steps are on the critical path. 36 px is one second.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["in sequence","in waves","as soon as ready"],"interval":1300,"start":0,"notes":["<b>in sequence<\/b>: the report is ready after 15 s.","<b>in waves<\/b>: the report is ready after 12 s.","<b>as soon as ready<\/b>: the report is ready after 11 s. This is the critical path A → C → E."],"frames":[{"l0":{"tx":0,"ty":30,"t":"A","o":1,"c":"v"},"b0":{"x":40,"y":14,"w":69,"h":24,"o":1,"c":"box o"},"l1":{"tx":0,"ty":62,"t":"B","o":1,"c":"v"},"b1":{"x":112,"y":46,"w":105,"h":24,"o":1,"c":"box t"},"l2":{"tx":0,"ty":94,"t":"C","o":1,"c":"v"},"b2":{"x":220,"y":78,"w":141,"h":24,"o":1,"c":"box o"},"l3":{"tx":0,"ty":126,"t":"D","o":1,"c":"v"},"b3":{"x":364,"y":110,"w":33,"h":24,"o":1,"c":"box t"},"l4":{"tx":0,"ty":158,"t":"E","o":1,"c":"v"},"b4":{"x":400,"y":142,"w":177,"h":24,"o":1,"c":"box o"},"t":{"tx":586,"ty":182,"t":"15 s","o":1,"c":"v"}},{"l0":{"tx":0,"ty":30,"t":"A","o":1,"c":"v"},"b0":{"x":40,"y":14,"w":69,"h":24,"o":1,"c":"box o"},"l1":{"tx":0,"ty":62,"t":"B","o":1,"c":"v"},"b1":{"x":40,"y":46,"w":105,"h":24,"o":1,"c":"box t"},"l2":{"tx":0,"ty":94,"t":"C","o":1,"c":"v"},"b2":{"x":148,"y":78,"w":141,"h":24,"o":1,"c":"box o"},"l3":{"tx":0,"ty":126,"t":"D","o":1,"c":"v"},"b3":{"x":148,"y":110,"w":33,"h":24,"o":1,"c":"box t"},"l4":{"tx":0,"ty":158,"t":"E","o":1,"c":"v"},"b4":{"x":292,"y":142,"w":177,"h":24,"o":1,"c":"box o"},"t":{"tx":478,"ty":182,"t":"12 s","o":1,"c":"v"}},{"l0":{"tx":0,"ty":30,"t":"A","o":1,"c":"v"},"b0":{"x":40,"y":14,"w":69,"h":24,"o":1,"c":"box o"},"l1":{"tx":0,"ty":62,"t":"B","o":1,"c":"v"},"b1":{"x":40,"y":46,"w":105,"h":24,"o":1,"c":"box t"},"l2":{"tx":0,"ty":94,"t":"C","o":1,"c":"v"},"b2":{"x":112,"y":78,"w":141,"h":24,"o":1,"c":"box o"},"l3":{"tx":0,"ty":126,"t":"D","o":1,"c":"v"},"b3":{"x":148,"y":110,"w":33,"h":24,"o":1,"c":"box t"},"l4":{"tx":0,"ty":158,"t":"E","o":1,"c":"v"},"b4":{"x":256,"y":142,"w":177,"h":24,"o":1,"c":"box o"},"t":{"tx":442,"ty":182,"t":"11 s","o":1,"c":"v"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="handoffs">
