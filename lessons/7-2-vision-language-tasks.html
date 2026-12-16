@@ -248,6 +248,54 @@ sent to human review:   14
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Use the provider's structured output mode with your schema (lesson 3.3). If a document has a text layer (a digital PDF, not a scan), extract the text instead (lesson 4.1): it is cheaper and exact. For scans, send pages at a resolution where the smallest digits are clearly readable (lesson 7.1). Ask for bounding boxes or page numbers per field, so reviewers can check quickly. Keep a labelled set of real documents and evaluate field by field before each change (lesson 6.1).</p></div></div>
 </section>
 
+<section class="sec" id="ocr-vs-vlm">
+  <h2><span class="n">4</span>OCR pipelines and vision models compared</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">OCR plus a text model</div>
+    <p>OCR produces text with positions; a text model extracts the fields. Cheap per page, word-level confidence scores, positions for highlighting. Struggles with complex layouts and handwriting, and loses table structure unless a layout tool is added.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">A vision model directly</div>
+    <p>Reads layout, tables, stamps and handwriting together. Simpler pipeline, better on messy documents; more expensive, and positions must be asked for explicitly.</p></div></div>
+  <p>Many production systems use both: OCR for the text layer and search, a vision model for the difficult pages or fields.</p>
+</section>
+
+<section class="sec" id="field-metrics">
+  <h2><span class="n">5</span>Measuring extraction field by field</h2>
+  <p>For 100 invoices with 5 fields each (500 fields), count per field: right, wrong, and missing. Suppose for the "total" field: 92 right, 5 wrong, 3 missing.</p>
+  <ul>
+    <li><strong>Accuracy</strong> on the field: 92 / 100 = 92%.</li>
+    <li><strong>Precision</strong> (of the values given, how many are right): 92 / (92 + 5) = 94.8%.</li>
+    <li><strong>Coverage</strong> (how often a value is given): 97 / 100 = 97%.</li>
+  </ul>
+  <p>Wrong values are worse than missing ones, because missing values are visible and wrong ones are not. A design that turns 5 wrong values into "missing" through cross-checks (section 3) lowers coverage but raises precision, which is usually the right trade for money fields.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Field-level metrics are a comparison of two tables on a key: the extracted table and a hand-labelled one, joined on document id and field, counting matches, mismatches and nulls per column, the same as reconciling a new data source against a trusted one.</p></div></div>
+</section>
+
+<section class="sec" id="grounding">
+  <h2><span class="n">6</span>Asking for positions</h2>
+  <p>Ask the model to return, with each field, where it found it: a page number and a bounding box (x, y, width, height). Reviewers can then see the source highlighted, which makes review fast, and a box far from where such fields usually appear is a useful warning sign. Check boxes against the page size, and treat missing or impossible boxes as low confidence.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How would you extract structured data from scanned documents?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Detect scans versus digital documents; for scans use OCR or a vision model; extract into a typed schema with structured output; normalise formats; cross-check fields (totals, dates, IDs); ask for page and position per field; auto-accept only what passes and route the rest to review; and measure field-level precision and coverage on labelled documents.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">OCR or a vision-language model?</span><span class="chev"></span></summary>
+    <div class="ans"><p>OCR is cheaper and gives word positions and confidences, good for clean typed documents and search. Vision models handle complex layouts, tables and handwriting better but cost more. Combine them, sending difficult pages or fields to the vision model.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Why are wrong values worse than missing values?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A missing value is visible and gets handled; a wrong value looks valid and flows into downstream systems unnoticed. Designs should turn doubtful values into visible exceptions.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The model read it, so the value is right."</div><div class="d">Misread digits look perfectly valid; cross-checks catch them.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Validation catches extraction errors."</div><div class="d">It catches format errors; relationships between fields catch value errors.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Accuracy alone describes an extractor."</div><div class="d">Separate precision (wrong values) from coverage (missing values).</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Pick a type of mistake and see what the model returned and what the checks did with it.</p>

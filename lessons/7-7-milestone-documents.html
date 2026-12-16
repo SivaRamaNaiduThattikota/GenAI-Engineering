@@ -211,6 +211,53 @@ sys.exit(pytest.main([<span class="tk-s">"-q"</span>, <span class="tk-s">"-p"</s
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Extend the checks with your own systems: does the vendor exist in the supplier list, does the invoice number already exist (duplicate), does a purchase order match. Show reviewers the page image with the failing field highlighted, and save their corrections as labelled examples for the evaluation set. Track the review rate and accepted-but-wrong rate per vendor and per document source each week (lesson 6.8).</p></div></div>
 </section>
 
+<section class="sec" id="decisions">
+  <h2><span class="n">4</span>Why each design choice</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Text layer first</div>
+    <p>Exact, free and instant for digital PDFs; the model is used only where pixels are the only source (lesson 4.1).</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">One schema for both routes</div>
+    <p>Downstream code never needs to know how a document was read, and every route faces the same checks (lesson 7.2).</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">One re-read, then a person</div>
+    <p>Random misreads are often fixed by a second read; repeated failure usually means a hard document, where a person is cheaper than more calls.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Only checked rows downstream</div>
+    <p>The accounts file receives nothing that failed a check, so errors become review work instead of payment mistakes.</p></div></div>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>This is an ETL job with two extract paths (a parser and a model) feeding one staging table with constraints, a quarantine table for rows that fail, and a load step that only promotes clean rows. The model is a new kind of extractor, not a new kind of pipeline.</p></div></div>
+</section>
+
+<section class="sec" id="failures">
+  <h2><span class="n">5</span>How it can still go wrong</h2>
+  <ul>
+    <li><strong>A wrong value that passes every check,</strong> such as a misread line price that is also reflected in a misread total. Daily audit samples measure this rate (lesson 10.3).</li>
+    <li><strong>A new layout</strong> from a new vendor breaks the text-layer regular expressions; the parser must fail loudly (route to the vision model or review), not return partial data.</li>
+    <li><strong>Duplicates:</strong> the same invoice uploaded twice; a check against existing invoice numbers prevents double entries.</li>
+    <li><strong>Model changes:</strong> a provider update changes reading quality; pinned versions and the test suite with real model runs catch it.</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">6</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Design a pipeline that turns scanned and digital invoices into accounting entries.</span><span class="chev"></span></summary>
+    <div class="ans"><p>Route by document type (text layer or scan); parse digital documents exactly and read scans with a vision model into one schema; normalise and cross-check fields; re-read once on failure; send remaining failures to a review queue with reasons; write only checked rows downstream, deduplicated by invoice number; test parsing and rules in CI; monitor review rates and audit samples.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you decide between re-reading and human review?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Measure: if re-reads fix most failures cheaply, allow one; if failures persist on the same documents, they are hard cases and a person is cheaper and more reliable. Re-measure on real documents, since stand-in errors are more random than real ones.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What tests would you put around a document pipeline?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Parsing tests per known layout, normalisation tests for every accepted format, check tests for each failure type with the expected review reason, routing tests (digital documents never call the model), duplicate detection, and a regular evaluation with real model reads on labelled documents.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Use the vision model for everything, it is simpler."</div><div class="d">It is costlier and less exact than parsing a text layer.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Zero accepted errors in testing means zero in production."</div><div class="d">New layouts and real error patterns appear; audit samples keep measuring.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The review queue is temporary."</div><div class="d">Some share of documents always needs a person; design the queue as a permanent part.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Allow more re-reads and compare the review pile with the number of model calls.</p>

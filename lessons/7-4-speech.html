@@ -975,6 +975,61 @@ stream: speak each sentence as soon as it is written: 1.78 s
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>For transcription of recordings (meetings, calls), use a batch STT model and evaluate word error rate on your audio; add speaker labels ("diarisation") if needed. For live voice agents, stream every stage, allow the user to interrupt ("barge-in": stop playback when they speak), keep replies short, and log each stage's latency. Treat recordings as personal data: consent, retention limits and masking in transcripts.</p></div></div>
 </section>
 
+<section class="sec" id="mel">
+  <h2><span class="n">4</span>The mel scale and log-mel features</h2>
+  <p>Hearing is not linear in frequency: the step from 100 Hz to 200 Hz sounds much bigger than from 5,000 Hz to 5,100 Hz. Speech models therefore group the spectrogram's frequency bins by the <strong>mel scale</strong>:</p>
+  <p style="text-align:center"><code>mel(f) = 2595 × log₁₀(1 + f / 700)</code></p>
+  <ul>
+    <li>f = 700 Hz: 2595 × log₁₀(2) = 2595 × 0.301 ≈ <strong>781 mel</strong>.</li>
+    <li>f = 1,400 Hz: 2595 × log₁₀(3) ≈ 2595 × 0.477 ≈ <strong>1,238 mel</strong>: doubling the frequency added only 457 mel.</li>
+    <li>f = 8,000 Hz: 2595 × log₁₀(12.43) ≈ <strong>2,840 mel</strong>.</li>
+  </ul>
+  <p>Eighty filters spaced evenly in mel cover 0 to 8,000 Hz with many narrow bands at low frequencies and few wide ones at high frequencies. Taking the logarithm of each band's energy gives the <strong>log-mel spectrogram</strong>, an 80-row picture of sound, every 10 ms, that models such as Whisper read.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Mel bands are like custom bins for a histogram: narrow bins where detail matters (low frequencies, where most speech information is), wide bins where it does not, instead of equal-width bins everywhere.</p></div></div>
+</section>
+
+<section class="sec" id="wer">
+  <h2><span class="n">5</span>Word error rate, by hand</h2>
+  <p>Reference: "please cancel my order today" (5 words). Transcript: "please cancel the order to day".</p>
+  <ul>
+    <li>"my" → "the": 1 <strong>substitution</strong>.</li>
+    <li>"today" → "to day": 1 substitution ("today" → "to") plus 1 <strong>insertion</strong> ("day").</li>
+    <li>No deletions.</li>
+    <li>WER = (S + D + I) / N = (2 + 0 + 1) / 5 = <strong>60%</strong>.</li>
+  </ul>
+  <p>A transcript that reads almost right can have a high WER, and WER can exceed 100% when many words are inserted. For applications, also measure the words that matter: names, numbers, product codes. A transcript with 5% WER that gets the order number wrong has failed.</p>
+</section>
+
+<section class="sec" id="tts">
+  <h2><span class="n">6</span>Text to speech, and the rest of a voice system</h2>
+  <ul>
+    <li><strong>Text to speech:</strong> modern systems predict acoustic features from text and turn them into audio with a neural vocoder, or generate audio tokens directly. Quality is judged by listeners; latency to the first audio matters more than total time (section 3).</li>
+    <li><strong>Diarisation:</strong> labelling who spoke when, needed for meeting and call transcripts.</li>
+    <li><strong>Timestamps:</strong> word-level times let users jump to the moment in a recording and let you cite audio like a document page.</li>
+    <li><strong>Voice activity detection:</strong> finding speech in silence and noise, used for endpointing (section 3) and to avoid transcribing silence, where models tend to invent text.</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How does a speech recogniser like Whisper work?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Audio at 16 kHz is turned into a log-mel spectrogram (80 mel bands every 10 ms over 30-second windows); a transformer encoder reads it, and a decoder generates text tokens autoregressively, conditioned on the encoded audio. CTC models instead predict a label or blank per frame and collapse them.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you evaluate speech recognition?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Word error rate on recordings from the real setting: (substitutions + deletions + insertions) divided by reference words, plus targeted accuracy on names, numbers and domain terms, broken down by accent, noise and channel.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you make a voice assistant feel fast?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Stream every stage (partial transcripts, model tokens, sentence-by-sentence speech), tune endpointing, keep replies short, allow interruption, and measure each stage's latency.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Low WER means the transcript is usable."</div><div class="d">The few errors may be on the names and numbers that matter; measure those separately.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Silence is transcribed as nothing."</div><div class="d">Models can invent text in silence or noise; use voice activity detection.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Speech-to-speech removes latency."</div><div class="d">It removes some steps; time to first audio still has to be measured.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Add noise and watch stray frame labels appear between the real tones.</p>

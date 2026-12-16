@@ -825,6 +825,59 @@ no class given: ring 32%, cross 42%</pre></div></div>
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Most products call a hosted image API or run an open model. The engineering work is around it: prompt templates and style guides, content filters on prompts and outputs, a record of which model and seed produced each image, human review for anything published, and checks on licences and on the rights to any reference images. Evaluate with people rating prompt adherence and quality on a fixed prompt set, since automatic scores capture only part of it.</p></div></div>
 </section>
 
+<section class="sec" id="schedule-by-hand">
+  <h2><span class="n">4</span>The noise schedule, by hand</h2>
+  <p>With <code>β_t</code> the noise added at step t, the share of the original that survives after t steps is</p>
+  <p style="text-align:center"><code>ᾱ_t = (1 − β_1)(1 − β_2) ... (1 − β_t)</code></p>
+  <p>and the noisy sample is <code>x_t = √ᾱ_t · x_0 + √(1 − ᾱ_t) · ε</code>. A tiny example with three steps of β = 0.1, 0.2, 0.3:</p>
+  <ul>
+    <li>ᾱ_1 = 0.9; ᾱ_2 = 0.9 × 0.8 = 0.72; ᾱ_3 = 0.72 × 0.7 = <strong>0.504</strong>.</li>
+    <li>At step 3, a point at x_0 = 1.0 with noise ε = 0.5 becomes √0.504 × 1.0 + √0.496 × 0.5 = 0.710 + 0.352 = <strong>1.062</strong>.</li>
+    <li>The signal weight √ᾱ shrinks and the noise weight √(1 − ᾱ) grows, and their squares always add up to 1, so the overall size of the values stays about the same.</li>
+  </ul>
+  <p>Because x_t can be written directly from x_0 in one line, training never has to run the noising steps one by one: it picks a random t and jumps there.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>ᾱ_t is a running product, like a cumulative retention rate: if 90%, 80% and 70% of customers stay in three successive months, 50.4% remain after three. Each step's survival multiplies.</p></div></div>
+</section>
+
+<section class="sec" id="samplers">
+  <h2><span class="n">5</span>Steps, samplers and speed</h2>
+  <ul>
+    <li><strong>DDPM</strong> (this lesson) needs many small steps, here 100, often 1,000 in early image models.</li>
+    <li><strong>Deterministic samplers</strong> (DDIM and later ODE solvers) take larger steps along the same path, reaching similar quality in 20 to 50 steps.</li>
+    <li><strong>Distilled models</strong> are trained to imitate many steps in a few, down to 1 to 4.</li>
+    <li>Each step is a full network pass, so steps are the main cost of generation; that is why "steps" is a setting in every image tool.</li>
+  </ul>
+</section>
+
+<section class="sec" id="provenance">
+  <h2><span class="n">6</span>Safety and provenance</h2>
+  <ul>
+    <li><strong>Filters</strong> on prompts and outputs block harmful content, and policies restrict images of real people.</li>
+    <li><strong>Provenance:</strong> content credentials (such as the C2PA standard) attach signed metadata saying an image was generated, and some providers add invisible watermarks. Record model, prompt and seed for anything you publish.</li>
+    <li><strong>Rights:</strong> check the model's licence and terms for commercial use, and the rights to any reference images used for editing or style.</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Explain how a diffusion model generates an image.</span><span class="chev"></span></summary>
+    <div class="ans"><p>Training adds noise to images at random levels and teaches a network, conditioned on the text prompt, to predict the added noise. Generation starts from pure noise (usually in a compressed latent space) and repeatedly removes predicted noise over a number of steps, with classifier-free guidance strengthening the prompt; a decoder turns the final latent into pixels.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What does classifier-free guidance do?</span><span class="chev"></span></summary>
+    <div class="ans"><p>It runs the denoiser with and without the condition and moves further in the direction of their difference, scaled by a guidance weight. Higher weights follow the prompt more closely but reduce variety and can oversaturate.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Why is generation slow, and how is it made faster?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Each denoising step is a full pass of a large network, and early samplers needed hundreds of steps. Better samplers, distillation into few-step models, latent spaces and smaller networks cut the cost.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The model pastes together training images."</div><div class="d">It learns to denoise toward the data distribution; it generates new samples, although memorisation of some training images can occur.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"More guidance always means better images."</div><div class="d">Past a point it reduces variety and distorts colours.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"More steps always help."</div><div class="d">Gains flatten quickly; good samplers reach similar quality in far fewer steps.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Move the slider from step 99 to step 0 and watch the noise turn into the requested shape.</p>

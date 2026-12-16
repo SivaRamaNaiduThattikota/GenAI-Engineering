@@ -191,6 +191,57 @@ captioning cost at ingestion: 4 image pages, done once, not per question</pre></
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Detect image-heavy pages at ingestion (little text, large images) and route only those to the vision model, to keep cost down. Store the page image and its location with every chunk. Re-run captioning when the vision model changes, and keep the model version with each caption. Evaluate with real questions about figures and tables, because text-only test sets will not show this gap.</p></div></div>
 </section>
 
+<section class="sec" id="cost-by-hand">
+  <h2><span class="n">3</span>A worked example: what captioning costs</h2>
+  <p>A knowledge base of 20,000 pages, of which 6,000 are image-heavy (charts, scans, slides). Each image page sent to a vision model costs about 800 image tokens plus a 100-token instruction, and returns a 250-token description. At $2.50 / $10 per million:</p>
+  <ul>
+    <li>Per page: (900 × 2.50 + 250 × 10) ÷ 1,000,000 = (2,250 + 2,500) ÷ 1,000,000 = <strong>$0.00475</strong>.</li>
+    <li>All 6,000 image pages: about <strong>$28.50</strong>, once, at ingestion; with a batch API about half.</li>
+    <li>Sending the same images at question time instead, for 50,000 questions a month retrieving one image page each: 50,000 × 900 × 2.50 ÷ 1,000,000 ≈ $112 a month of image input alone, every month.</li>
+  </ul>
+  <p>Describing once and retrieving by description is cheap; sending page images to the answer model only for the pages actually retrieved (section 2's pattern) keeps answer quality without paying for every image every time.</p>
+</section>
+
+<section class="sec" id="multivector">
+  <h2><span class="n">4</span>Embedding page screenshots directly</h2>
+  <p>Late-interaction document retrievers (ColPali and similar) skip captioning: each page image becomes many patch vectors (lesson 7.1), each question many token vectors, and the score adds, for every question token, its best match among the page's patches. That reads layout, charts and small text that a caption may leave out.</p>
+  <ul>
+    <li><strong>Storage:</strong> about 1,000 vectors per page instead of one; 20,000 pages × 1,000 × 128 numbers × 2 bytes ≈ 5 GB, against a few tens of megabytes for one vector per page.</li>
+    <li><strong>Search:</strong> usually a fast first stage on pooled vectors, then the full late-interaction score on the top candidates.</li>
+    <li><strong>When it pays:</strong> visually rich documents (slides, forms, reports with charts) where captions miss too much.</li>
+  </ul>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>One vector per page is like storing one summary row per document; late interaction keeps the detail rows (one per patch) and compares at the detail grain, which is more accurate and much larger, the classic aggregate-versus-detail trade-off.</p></div></div>
+</section>
+
+<section class="sec" id="answering">
+  <h2><span class="n">5</span>Answering from images, with citations</h2>
+  <ul>
+    <li><strong>Send the original page image</strong> of retrieved image pages to a vision model with the question, together with the text of retrieved text chunks.</li>
+    <li><strong>Cite pages, not captions:</strong> the citation opens the page image, so a person can check the chart themselves (lesson 4.7).</li>
+    <li><strong>Check numbers:</strong> values read from charts are approximate; say so, and prefer the underlying table when it exists in another document.</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">6</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How would you build RAG over documents full of charts and scans?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Detect image-heavy pages at ingestion; caption or OCR them with a vision model (including all text and numbers), or embed page images with a late-interaction retriever; index descriptions with links to page images; retrieve with hybrid search; send retrieved page images plus text to a vision model at answer time; cite pages; and evaluate with figure and table questions.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Captions or image embeddings?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Captions work with any text search, are cheap to store and easy to debug, but can miss details. Image or page embeddings capture layout and visuals without a captioning step, at higher storage and search cost. Many systems combine them.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Why not send all images to the model with every question?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Image tokens are expensive and add latency; most images are irrelevant to a given question. Retrieve first, then send only the few retrieved page images.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Text extraction covers the whole document."</div><div class="d">Charts, scans and diagrams hold information that has no text layer.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A caption is as good as the image."</div><div class="d">Captions omit details; find with captions, answer from the image.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Multimodal RAG needs a multimodal vector database."</div><div class="d">Captioning lets an ordinary text index handle images; special indexes are an option, not a requirement.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Pick a question and compare what each index returns. Green is the right page.</p>

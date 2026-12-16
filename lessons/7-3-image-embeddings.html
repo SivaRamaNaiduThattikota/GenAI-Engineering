@@ -228,6 +228,53 @@ search 'a cross': yellow cross, green cross, yellow cross, red cross</pre></div>
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Use a pretrained model (open CLIP and SigLIP variants, or a provider's multimodal embedding API) rather than training one. Store image vectors in the same vector index as lesson 4.4. Evaluate on your own images: zero-shot accuracy varies a lot by domain, and medical scans or factory parts look nothing like web photos. Write class prompts the way captions are written ("a photo of a cracked tile"), and test several wordings.</p></div></div>
 </section>
 
+<section class="sec" id="infonce-by-hand">
+  <h2><span class="n">4</span>The contrastive loss, by hand</h2>
+  <p>For a batch of two image-caption pairs, the similarity matrix (image rows, caption columns) after dividing by the temperature is:</p>
+  <p style="text-align:center"><code>[[4, 1], [0, 3]]</code></p>
+  <ul>
+    <li>Image 1 should pick caption 1: softmax of row 1 = e⁴ / (e⁴ + e¹) = 54.6 / (54.6 + 2.72) = 0.953. Loss = −ln 0.953 = <strong>0.048</strong>.</li>
+    <li>Image 2 should pick caption 2: e³ / (e⁰ + e³) = 20.1 / (1 + 20.1) = 0.953. Loss <strong>0.048</strong>.</li>
+    <li>The caption direction (columns) is computed the same way; the total loss is the average of all four, here about <strong>0.06</strong>.</li>
+  </ul>
+  <p>If the matrix were <code>[[1, 1], [1, 1]]</code>, every softmax would be 0.5 and the loss ln 2 = 0.693: random guessing between two captions, the value the training printout compares against (with 14 captions, ln 14 = 2.64).</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>The similarity matrix is a cross join of images and captions with a score per pair. Training pushes the diagonal (the true matches, like an inner join on the key) up and every other cell of the cross join down.</p></div></div>
+</section>
+
+<section class="sec" id="temperature">
+  <h2><span class="n">5</span>Why the temperature matters</h2>
+  <p>Cosine similarities lie between −1 and 1, too narrow for a sharp softmax: with similarities 0.9 against 0.3, the softmax gives only 0.65 to the right caption. Dividing by a temperature of 0.1 turns them into 9 and 3, and the softmax gives 0.998. A low temperature makes the model care about hard distinctions; CLIP learns its temperature during training.</p>
+</section>
+
+<section class="sec" id="zero-shot-practice">
+  <h2><span class="n">6</span>Zero-shot classification in practice</h2>
+  <ul>
+    <li><strong>Prompt templates:</strong> "a photo of a {label}" works better than the bare label, because training captions look like that.</li>
+    <li><strong>Ensembles of templates:</strong> average the text vectors of several templates ("a photo of a {label}", "a close-up of a {label}") for each class; often a few points better.</li>
+    <li><strong>Calibrate on a few examples:</strong> check which classes get confused, rename or describe them better, and set a threshold for "none of these".</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How is CLIP trained?</span><span class="chev"></span></summary>
+    <div class="ans"><p>With two encoders, for images and text, trained on image-caption pairs with a contrastive loss: in each batch, each image must be most similar to its own caption among all captions, and each caption to its own image, using cosine similarity divided by a learned temperature and a softmax cross-entropy in both directions.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you do zero-shot image classification?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Write a caption-like prompt per class, embed them with the text encoder, embed the image, and pick the class with the highest cosine similarity, possibly averaging several prompt templates per class and using a threshold for 'none'.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What are the limits of CLIP-style models?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Weak on combinations and relations not seen in training (a blue cross called a blue square here), counting, fine-grained text and specialist domains; they learn only distinctions their training batches demanded.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Zero-shot means no evaluation needed."</div><div class="d">No training is needed; evaluation on your images still decides whether it works.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Image and text vectors mean the same as text-only embeddings."</div><div class="d">Use the paired encoders of one model; vectors from different models are not comparable.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"High similarity means the image shows the caption."</div><div class="d">It means it is closer than other captions; check the margin and a threshold.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Move through training and watch the diagonal appear.</p>

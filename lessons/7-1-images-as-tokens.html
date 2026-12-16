@@ -161,6 +161,77 @@ image size      fixed 336px   tiled rule   native 28px
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Check the provider's documented image token rule and maximum size, and resize images on your side to the smallest size at which the task still works: a receipt needs readable digits, a photo classification does not. Crop to the region that matters. Many APIs offer a "low detail" mode with a small fixed token count. Image tokens count against the context window and the bill just like text.</p></div></div>
 </section>
 
+<section class="sec" id="formula">
+  <h2><span class="n">3</span>The formula, by hand</h2>
+  <p>For a square image of side <code>S</code> pixels cut into patches of side <code>P</code>:</p>
+  <p style="text-align:center"><code>tokens = (S / P)²</code>, &nbsp; numbers per patch = <code>P × P × 3</code></p>
+  <ul>
+    <li>A 224 × 224 image with 16-pixel patches: (224 / 16)² = 14² = <strong>196 tokens</strong>, each from 16 × 16 × 3 = 768 numbers.</li>
+    <li>The same image at 448 × 448: 28² = <strong>784 tokens</strong>, four times as many for twice the side.</li>
+    <li>A 336 × 336 image with 14-pixel patches: 24² = <strong>576</strong>, the fixed encoder of section 2.</li>
+  </ul>
+  <p>Doubling the resolution quadruples the tokens, so it quadruples prompt cost and roughly quadruples attention work inside the vision encoder (lesson 2.3). Resolution is the main cost knob for images.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Patching is like aggregating a fine-grained table to a coarser grain: 16 × 16 pixels become one row. A finer grain (smaller patches) keeps more detail and makes the table much bigger, exactly the trade-off between a daily and a monthly fact table.</p></div></div>
+</section>
+
+<section class="sec" id="resolution">
+  <h2><span class="n">4</span>Strategies for large images</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Resize to a fixed size</div>
+    <p>Cheap and predictable; small text and fine detail are lost.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Tiles</div>
+    <p>Cut the image into tiles at the encoder's size, encode each, and add a small overview of the whole image. Keeps detail; cost grows with the number of tiles (section 2's tiling rule).</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Native resolution</div>
+    <p>Patch the image at its own size, often merging neighbouring patches to cut the count. Most detail, cost grows with area.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Crop first</div>
+    <p>In your own code, cut out the region that matters (the receipt, not the table it lies on) before sending. Often the biggest saving of all.</p></div></div>
+</section>
+
+<section class="sec" id="weaknesses">
+  <h2><span class="n">5</span>What vision-language models still get wrong</h2>
+  <ul>
+    <li><strong>Counting</strong> many similar objects, and exact measurements from images.</li>
+    <li><strong>Small or dense text,</strong> especially after resizing, and handwriting.</li>
+    <li><strong>Spatial relations:</strong> left of, inside, on top of, especially with many objects.</li>
+    <li><strong>Charts:</strong> reading exact values off axes; give them the underlying data when you have it.</li>
+    <li><strong>Confident descriptions of things not in the image,</strong> the visual version of hallucination.</li>
+  </ul>
+  <p>Design checks for these (lesson 7.2) and evaluate on your own images.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">6</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How does a vision-language model read an image?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The image is cut into patches, each flattened and linearly projected into a vector, with position embeddings added; a vision encoder (usually a ViT) mixes them with attention; a projector maps them into the language model's vector space, and they enter the prompt as image tokens next to the text tokens.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do image size and cost relate?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Tokens grow with image area: (side / patch size)² for a square image, so doubling the side quadruples tokens and cost. Resize and crop to the smallest size at which the task still works.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Why do VLMs misread small text?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Images are often resized before patching, so small characters cover too few pixels, and each patch summarises many characters into one vector. Higher resolution, tiling, cropping or a text layer fix it.</p></div></details>
+</section>
+
+<section class="sec" id="prompting-images">
+  <h2><span class="n">7</span>Prompting with images</h2>
+  <ul>
+    <li><strong>Say what to look at:</strong> "Read the total in the bottom right of the receipt" works better than "What does this say?". The model spends the same tokens on the whole image either way; the text tells it what matters.</li>
+    <li><strong>Several images:</strong> label them in the text ("Image 1 is the contract, image 2 is the invoice") so answers can refer to them; each image adds its own tokens.</li>
+    <li><strong>Image before question:</strong> putting the image first and the question after usually works best, the same principle as documents before the question in RAG (lesson 4.7).</li>
+    <li><strong>Text you already have:</strong> if the text of a document is available, send it as text with the image, or instead of it; text is cheaper and exact.</li>
+  </ul>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The model sees the image like a person."</div><div class="d">It sees a grid of patch vectors at a chosen resolution; detail below that grain is gone.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Bigger images always give better answers."</div><div class="d">Past the detail the task needs, they only add cost.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Image tokens are free compared with text."</div><div class="d">A large image can cost as many tokens as several pages of text.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Change the patch size and watch the image tokens and the detail that survives.</p>
