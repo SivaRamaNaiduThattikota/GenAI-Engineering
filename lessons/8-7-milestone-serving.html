@@ -242,6 +242,21 @@ batched engine: {'count': 779, 'sequences': 9840, 'average_batch': 12.6315789473
   </ul>
   <p>If measured numbers exceed an upper bound, the benchmark is broken; if they are far below, look for a bottleneck outside the model. This check takes two minutes and catches most benchmark mistakes.</p>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Like checking a report total against a quick sum on the source table before trusting the dashboard: an independent estimate of what the number should be catches broken measurement immediately.</p></div></div>
+  <p class="try-note" data-fig="check-numbers"><strong>Try it:</strong> compare both servers with their bounds.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Measured throughput against its upper bound">
+      <text data-k="bl0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,34.0px);text-anchor:start;font-size:12px">upper bound</text>
+      <rect data-k="bb0" rx="5" class="box o" style="opacity:1;x:170px;y:16px;width:11.9px;height:26px"/>
+      <text data-k="bt0" x="0" y="0" style="opacity:1;transform:translate(187.9px,34.0px);text-anchor:start;font-size:12px">250</text>
+      <text data-k="bl1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,78.0px);text-anchor:start;font-size:12px">measured (typical)</text>
+      <rect data-k="bb1" rx="5" class="box g" style="opacity:1;x:170px;y:60px;width:9.5px;height:26px"/>
+      <text data-k="bt1" x="0" y="0" style="opacity:1;transform:translate(185.5px,78.0px);text-anchor:start;font-size:12px">200</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Bounds from the 4 ms step: 1 character per step without batching, up to 32 with it.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["no batching","continuous batching"],"interval":1300,"start":0,"notes":["<b>no batching<\/b>: bound 250 characters per second, measured about 200. Measured above the bound would mean a broken benchmark.","<b>continuous batching<\/b>: bound 8,000 characters per second, measured about 3,000. Measured above the bound would mean a broken benchmark."],"frames":[{"bl0":{"tx":0,"ty":34.0,"t":"upper bound","o":1,"c":"v"},"bb0":{"x":170,"y":16,"w":11.9,"h":26,"o":1,"c":"box o"},"bt0":{"tx":187.9,"ty":34.0,"t":"250","o":1,"c":""},"bl1":{"tx":0,"ty":78.0,"t":"measured (typical)","o":1,"c":"v"},"bb1":{"x":170,"y":60,"w":9.5,"h":26,"o":1,"c":"box g"},"bt1":{"tx":185.5,"ty":78.0,"t":"200","o":1,"c":""}},{"bl0":{"tx":0,"ty":34.0,"t":"upper bound","o":1,"c":"v"},"bb0":{"x":170,"y":16,"w":380.0,"h":26,"o":1,"c":"box o"},"bt0":{"tx":556.0,"ty":34.0,"t":"8,000","o":1,"c":""},"bl1":{"tx":0,"ty":78.0,"t":"measured (typical)","o":1,"c":"v"},"bb1":{"x":170,"y":60,"w":142.5,"h":26,"o":1,"c":"box g"},"bt1":{"tx":318.5,"ty":78.0,"t":"3,000","o":1,"c":""}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="benchmark-pitfalls">

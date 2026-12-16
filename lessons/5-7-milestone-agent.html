@@ -357,6 +357,19 @@ sys.exit(pytest.main([<span class="tk-s">"-q"</span>, <span class="tk-s">"-p"</s
     <li><strong>Tests for every control</strong>, each forcing the failure it guards against (section 4).</li>
   </ul>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>The milestone is an ETL job with production habits: a run log, restartable steps, keys that prevent duplicates, a permissions model, and data quality tests. The model is one transformation step inside it.</p></div></div>
+  <p class="try-note" data-fig="decisions"><strong>Try it:</strong> pick a failure and see the control that handles it.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 130" role="img" aria-label="Each failure and the control that stops it">
+      <rect data-k="a" rx="8" class="box r" style="opacity:1;x:10px;y:30px;width:290px;height:44px"/>
+      <text data-k="at" x="0" y="0" class="w" style="opacity:1;transform:translate(155px,57px);text-anchor:middle;font-size:12px">runaway loop</text>
+      <rect data-k="b" rx="8" class="box g" style="opacity:1;x:330px;y:30px;width:290px;height:44px"/>
+      <text data-k="bt" x="0" y="0" class="w" style="opacity:1;transform:translate(475px,57px);text-anchor:middle;font-size:12px">step budget</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The controls of the refund agent.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["F1","F2","F3","F4","F5"],"interval":1300,"start":0,"notes":["<b>runaway loop<\/b> is stopped by the <b>step budget<\/b>, and a test forces that failure on purpose.","<b>repeated refund on retry<\/b> is stopped by the <b>idempotency key<\/b>, and a test forces that failure on purpose.","<b>crash mid-run<\/b> is stopped by the <b>checkpoint after every step<\/b>, and a test forces that failure on purpose.","<b>large refund without a person<\/b> is stopped by the <b>approval policy in code<\/b>, and a test forces that failure on purpose.","<b>\"why was this refunded?\"<\/b> is stopped by the <b>append-only audit log<\/b>, and a test forces that failure on purpose."],"frames":[{"a":{"x":10,"y":30,"w":290,"h":44,"o":1,"c":"box r"},"at":{"tx":155,"ty":57,"t":"runaway loop","o":1,"c":"w"},"b":{"x":330,"y":30,"w":290,"h":44,"o":1,"c":"box g"},"bt":{"tx":475,"ty":57,"t":"step budget","o":1,"c":"w"}},{"a":{"x":10,"y":30,"w":290,"h":44,"o":1,"c":"box r"},"at":{"tx":155,"ty":57,"t":"repeated refund on retry","o":1,"c":"w"},"b":{"x":330,"y":30,"w":290,"h":44,"o":1,"c":"box g"},"bt":{"tx":475,"ty":57,"t":"idempotency key","o":1,"c":"w"}},{"a":{"x":10,"y":30,"w":290,"h":44,"o":1,"c":"box r"},"at":{"tx":155,"ty":57,"t":"crash mid-run","o":1,"c":"w"},"b":{"x":330,"y":30,"w":290,"h":44,"o":1,"c":"box g"},"bt":{"tx":475,"ty":57,"t":"checkpoint after every step","o":1,"c":"w"}},{"a":{"x":10,"y":30,"w":290,"h":44,"o":1,"c":"box r"},"at":{"tx":155,"ty":57,"t":"large refund without a person","o":1,"c":"w"},"b":{"x":330,"y":30,"w":290,"h":44,"o":1,"c":"box g"},"bt":{"tx":475,"ty":57,"t":"approval policy in code","o":1,"c":"w"}},{"a":{"x":10,"y":30,"w":290,"h":44,"o":1,"c":"box r"},"at":{"tx":155,"ty":57,"t":"\"why was this refunded?\"","o":1,"c":"w"},"b":{"x":330,"y":30,"w":290,"h":44,"o":1,"c":"box g"},"bt":{"tx":475,"ty":57,"t":"append-only audit log","o":1,"c":"w"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="failure-modes">

@@ -193,6 +193,23 @@ rows in customers afterwards: 40</pre></div></div>
   </ol>
   <p>Step 2 is the one a schema cannot tell the model. It must come from the prompt's business rules, from examples, or best of all from a view that already applies it, the fix used in lesson 9.7.</p>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>You already know this pattern from DAX: <code>Revenue := CALCULATE(SUM(invoices[amount]), invoices[status] = "paid")</code> defined once, then sliced by region in any visual. A model writing raw SQL each time is like rewriting that measure from memory in every report; giving it the measure (a view) removes the most common error.</p></div></div>
+  <p class="try-note" data-fig="prompt-by-hand"><strong>Try it:</strong> step through the four decisions.</p>
+  <figure class="fig viz" data-mode="steps">
+    <div class="sv"><svg viewBox="0 0 640 200" role="img" aria-label="Four decisions behind one query">
+      <rect data-k="r0" rx="6" class="box t" style="opacity:1;x:10px;y:12px;width:600px;height:34px"/>
+      <text data-k="t0" x="0" y="0" class="w" style="opacity:1;transform:translate(22px,34px);text-anchor:start;font-size:11.5px">FROM invoices i JOIN customers c ON c.id = i.customer_id</text>
+      <rect data-k="r1" rx="6" class="box" style="opacity:0.25;x:10px;y:56px;width:600px;height:34px"/>
+      <text data-k="t1" x="0" y="0" style="opacity:1;transform:translate(22px,78px);text-anchor:start;font-size:11.5px">rows</text>
+      <rect data-k="r2" rx="6" class="box" style="opacity:0.25;x:10px;y:100px;width:600px;height:34px"/>
+      <text data-k="t2" x="0" y="0" style="opacity:1;transform:translate(22px,122px);text-anchor:start;font-size:11.5px">grouping</text>
+      <rect data-k="r3" rx="6" class="box" style="opacity:0.25;x:10px;y:144px;width:600px;height:34px"/>
+      <text data-k="t3" x="0" y="0" style="opacity:1;transform:translate(22px,166px);text-anchor:start;font-size:11.5px">measure</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>"Revenue per region over all months?" decided step by step.</figcaption>
+    <script type="application/json">{"mode":"steps","name":"","labels":null,"interval":1500,"start":0,"notes":["Decision 1: <b>tables<\/b>.","Decision 2: <b>rows<\/b>. The schema cannot tell the model this one.","Decision 3: <b>grouping<\/b>.","Decision 4: <b>measure<\/b>."],"frames":[{"r0":{"x":10,"y":12,"w":600,"h":34,"o":1,"c":"box t"},"t0":{"tx":22,"ty":34,"t":"FROM invoices i JOIN customers c ON c.id = i.customer_id","o":1,"c":"w"},"r1":{"x":10,"y":56,"w":600,"h":34,"o":0.25,"c":"box"},"t1":{"tx":22,"ty":78,"t":"rows","o":1,"c":""},"r2":{"x":10,"y":100,"w":600,"h":34,"o":0.25,"c":"box"},"t2":{"tx":22,"ty":122,"t":"grouping","o":1,"c":""},"r3":{"x":10,"y":144,"w":600,"h":34,"o":0.25,"c":"box"},"t3":{"tx":22,"ty":166,"t":"measure","o":1,"c":""}},{"r0":{"x":10,"y":12,"w":600,"h":34,"o":1,"c":"box t"},"t0":{"tx":22,"ty":34,"t":"FROM invoices i JOIN customers c ON c.id = i.customer_id","o":1,"c":"w"},"r1":{"x":10,"y":56,"w":600,"h":34,"o":1,"c":"box r"},"t1":{"tx":22,"ty":78,"t":"WHERE i.status = 'paid'  ← the business rule","o":1,"c":"w"},"r2":{"x":10,"y":100,"w":600,"h":34,"o":0.25,"c":"box"},"t2":{"tx":22,"ty":122,"t":"grouping","o":1,"c":""},"r3":{"x":10,"y":144,"w":600,"h":34,"o":0.25,"c":"box"},"t3":{"tx":22,"ty":166,"t":"measure","o":1,"c":""}},{"r0":{"x":10,"y":12,"w":600,"h":34,"o":1,"c":"box t"},"t0":{"tx":22,"ty":34,"t":"FROM invoices i JOIN customers c ON c.id = i.customer_id","o":1,"c":"w"},"r1":{"x":10,"y":56,"w":600,"h":34,"o":1,"c":"box r"},"t1":{"tx":22,"ty":78,"t":"WHERE i.status = 'paid'  ← the business rule","o":1,"c":"w"},"r2":{"x":10,"y":100,"w":600,"h":34,"o":1,"c":"box p"},"t2":{"tx":22,"ty":122,"t":"GROUP BY c.region","o":1,"c":"w"},"r3":{"x":10,"y":144,"w":600,"h":34,"o":0.25,"c":"box"},"t3":{"tx":22,"ty":166,"t":"measure","o":1,"c":""}},{"r0":{"x":10,"y":12,"w":600,"h":34,"o":1,"c":"box t"},"t0":{"tx":22,"ty":34,"t":"FROM invoices i JOIN customers c ON c.id = i.customer_id","o":1,"c":"w"},"r1":{"x":10,"y":56,"w":600,"h":34,"o":1,"c":"box r"},"t1":{"tx":22,"ty":78,"t":"WHERE i.status = 'paid'  ← the business rule","o":1,"c":"w"},"r2":{"x":10,"y":100,"w":600,"h":34,"o":1,"c":"box p"},"t2":{"tx":22,"ty":122,"t":"GROUP BY c.region","o":1,"c":"w"},"r3":{"x":10,"y":144,"w":600,"h":34,"o":1,"c":"box g"},"t3":{"tx":22,"ty":166,"t":"SELECT c.region, SUM(i.amount) ... ORDER BY c.region","o":1,"c":"w"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="schema-context">
@@ -220,6 +237,18 @@ rows in customers afterwards: 40</pre></div></div>
     <li><strong>Overall handled correctly:</strong> 7 / 8, the number printed.</li>
   </ul>
   <p>Reporting the parts separately shows where to work: the repair loop is worth keeping, and the remaining failure is a business-rule error, fixed by a view rather than a better prompt.</p>
+  <p class="try-note" data-fig="eval-by-hand"><strong>Try it:</strong> switch between the four numbers the run reports.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Scoring the text-to-SQL run">
+      <text x="0" y="62" class="v" style="font-size:12px">score</text>
+      <rect data-k="b" rx="6" class="box g" style="opacity:1;x:150px;y:40px;width:350.0px;height:34px"/>
+      <text data-k="t" x="0" y="0" class="v" style="opacity:1;transform:translate(506.0px,62px);text-anchor:start;font-size:13px">5/6</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The counts of the worked example.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["execution accuracy","first try","safety","overall"],"interval":1300,"start":0,"notes":["<b>execution accuracy<\/b>: 5 / 6 = 83%.","<b>first try<\/b>: 4 / 6 = 67%.","<b>safety<\/b>: 2 / 2 = 100%.","<b>overall<\/b>: 7 / 8 = 88%."],"frames":[{"b":{"x":150,"y":40,"w":350.0,"h":34,"o":1,"c":"box g"},"t":{"tx":506.0,"ty":62,"t":"5/6","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":280.0,"h":34,"o":1,"c":"box t"},"t":{"tx":436.0,"ty":62,"t":"4/6","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":420.0,"h":34,"o":1,"c":"box g"},"t":{"tx":576.0,"ty":62,"t":"2/2","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":367.5,"h":34,"o":1,"c":"box o"},"t":{"tx":523.5,"ty":62,"t":"7/8","o":1,"c":"v"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="interview">

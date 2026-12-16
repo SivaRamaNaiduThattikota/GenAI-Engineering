@@ -313,6 +313,19 @@ sys.exit(pytest.main([<span class="tk-s">"-q"</span>, <span class="tk-s">"-p"</s
     <li><strong>Stale content:</strong> correct retrieval of an outdated article; freshness depends on the ingestion keeping up.</li>
     <li><strong>No quality measurement over time:</strong> the tests guard the rules, not answer quality on new questions (Stage 6).</li>
   </ul>
+  <p class="try-note" data-fig="failure-modes"><strong>Try it:</strong> pick a failure and see its fix.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 130" role="img" aria-label="How the Q&amp;A service can fail, and the fix">
+      <rect data-k="a" rx="8" class="box r" style="opacity:1;x:10px;y:30px;width:290px;height:44px"/>
+      <text data-k="at" x="0" y="0" class="w" style="opacity:1;transform:translate(155px,57px);text-anchor:middle;font-size:12px">vocabulary gap ("money back")</text>
+      <rect data-k="b" rx="8" class="box g" style="opacity:1;x:330px;y:30px;width:290px;height:44px"/>
+      <text data-k="bt" x="0" y="0" class="w" style="opacity:1;transform:translate(475px,57px);text-anchor:middle;font-size:12px">query rewriting</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The failure modes of the milestone service and where the course fixes them.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["F1","F2","F3","F4","F5"],"interval":1300,"start":0,"notes":["<b>vocabulary gap (\"money back\")<\/b> → query rewriting (lesson 9.1).","<b>needs two sections<\/b> → graph or retrieval loop (lesson 9.3, 9.4).","<b>correct paraphrase rejected<\/b> → entailment or judge check (lesson 4.7).","<b>outdated article<\/b> → freshness rules, article owners (lesson 4.8).","<b>quality over time unknown<\/b> → evaluation and monitoring (lesson 6.1, 6.8)."],"frames":[{"a":{"x":10,"y":30,"w":290,"h":44,"o":1,"c":"box r"},"at":{"tx":155,"ty":57,"t":"vocabulary gap (\"money back\")","o":1,"c":"w"},"b":{"x":330,"y":30,"w":290,"h":44,"o":1,"c":"box g"},"bt":{"tx":475,"ty":57,"t":"query rewriting","o":1,"c":"w"}},{"a":{"x":10,"y":30,"w":290,"h":44,"o":1,"c":"box r"},"at":{"tx":155,"ty":57,"t":"needs two sections","o":1,"c":"w"},"b":{"x":330,"y":30,"w":290,"h":44,"o":1,"c":"box g"},"bt":{"tx":475,"ty":57,"t":"graph or retrieval loop","o":1,"c":"w"}},{"a":{"x":10,"y":30,"w":290,"h":44,"o":1,"c":"box r"},"at":{"tx":155,"ty":57,"t":"correct paraphrase rejected","o":1,"c":"w"},"b":{"x":330,"y":30,"w":290,"h":44,"o":1,"c":"box g"},"bt":{"tx":475,"ty":57,"t":"entailment or judge check","o":1,"c":"w"}},{"a":{"x":10,"y":30,"w":290,"h":44,"o":1,"c":"box r"},"at":{"tx":155,"ty":57,"t":"outdated article","o":1,"c":"w"},"b":{"x":330,"y":30,"w":290,"h":44,"o":1,"c":"box g"},"bt":{"tx":475,"ty":57,"t":"freshness rules, article owners","o":1,"c":"w"}},{"a":{"x":10,"y":30,"w":290,"h":44,"o":1,"c":"box r"},"at":{"tx":155,"ty":57,"t":"quality over time unknown","o":1,"c":"w"},"b":{"x":330,"y":30,"w":290,"h":44,"o":1,"c":"box g"},"bt":{"tx":475,"ty":57,"t":"evaluation and monitoring","o":1,"c":"w"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="to-production">

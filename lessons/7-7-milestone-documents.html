@@ -226,6 +226,23 @@ sys.exit(pytest.main([<span class="tk-s">"-q"</span>, <span class="tk-s">"-p"</s
     <div class="point-t">Only checked rows downstream</div>
     <p>The accounts file receives nothing that failed a check, so errors become review work instead of payment mistakes.</p></div></div>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>This is an ETL job with two extract paths (a parser and a model) feeding one staging table with constraints, a quarantine table for rows that fail, and a load step that only promotes clean rows. The model is a new kind of extractor, not a new kind of pipeline.</p></div></div>
+  <p class="try-note" data-fig="decisions"><strong>Try it:</strong> pick a document type and follow its route.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 170" role="img" aria-label="Two routes, one schema">
+      <rect data-k="r0" rx="8" class="box t" style="opacity:1;x:10px;y:50px;width:145px;height:44px"/>
+      <text data-k="t0" x="0" y="0" class="w" style="opacity:1;transform:translate(82px,77px);text-anchor:middle;font-size:11.5px">text layer</text>
+      <rect data-k="r1" rx="8" class="box t" style="opacity:1;x:165px;y:50px;width:145px;height:44px"/>
+      <text data-k="t1" x="0" y="0" class="w" style="opacity:1;transform:translate(237px,77px);text-anchor:middle;font-size:11.5px">parse exactly</text>
+      <rect data-k="r2" rx="8" class="box t" style="opacity:1;x:320px;y:50px;width:145px;height:44px"/>
+      <text data-k="t2" x="0" y="0" class="w" style="opacity:1;transform:translate(392px,77px);text-anchor:middle;font-size:11.5px">checks pass</text>
+      <rect data-k="r3" rx="8" class="box g" style="opacity:1;x:475px;y:50px;width:145px;height:44px"/>
+      <text data-k="t3" x="0" y="0" class="w" style="opacity:1;transform:translate(547px,77px);text-anchor:middle;font-size:11.5px">accounts file</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The routes of the pipeline, with the same checks on every route.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["digital PDF","scan, first read passes","scan, needs a re-read","scan, still failing"],"interval":1300,"start":0,"notes":["<b>text layer → parse exactly → checks pass → accounts file<\/b>: no model call, no cost.","<b>scan → vision model → checks pass → accounts file<\/b>: one vision call.","<b>scan → vision model → checks fail → re-read → accounts file<\/b>: two vision calls; the random misread is not repeated.","<b>scan → vision model ×2 → checks fail twice → review queue<\/b>: a person decides; nothing wrong reaches the accounts."],"frames":[{"r0":{"x":10,"y":50,"w":145,"h":44,"o":1,"c":"box t"},"t0":{"tx":82,"ty":77,"t":"text layer","o":1,"c":"w"},"r1":{"x":165,"y":50,"w":145,"h":44,"o":1,"c":"box t"},"t1":{"tx":237,"ty":77,"t":"parse exactly","o":1,"c":"w"},"r2":{"x":320,"y":50,"w":145,"h":44,"o":1,"c":"box t"},"t2":{"tx":392,"ty":77,"t":"checks pass","o":1,"c":"w"},"r3":{"x":475,"y":50,"w":145,"h":44,"o":1,"c":"box g"},"t3":{"tx":547,"ty":77,"t":"accounts file","o":1,"c":"w"}},{"r0":{"x":10,"y":50,"w":145,"h":44,"o":1,"c":"box t"},"t0":{"tx":82,"ty":77,"t":"scan","o":1,"c":"w"},"r1":{"x":165,"y":50,"w":145,"h":44,"o":1,"c":"box t"},"t1":{"tx":237,"ty":77,"t":"vision model","o":1,"c":"w"},"r2":{"x":320,"y":50,"w":145,"h":44,"o":1,"c":"box t"},"t2":{"tx":392,"ty":77,"t":"checks pass","o":1,"c":"w"},"r3":{"x":475,"y":50,"w":145,"h":44,"o":1,"c":"box g"},"t3":{"tx":547,"ty":77,"t":"accounts file","o":1,"c":"w"}},{"r0":{"x":10,"y":50,"w":145,"h":44,"o":1,"c":"box t"},"t0":{"tx":82,"ty":77,"t":"scan","o":1,"c":"w"},"r1":{"x":165,"y":50,"w":145,"h":44,"o":1,"c":"box t"},"t1":{"tx":237,"ty":77,"t":"vision model","o":1,"c":"w"},"r2":{"x":320,"y":50,"w":145,"h":44,"o":1,"c":"box o"},"t2":{"tx":392,"ty":77,"t":"checks fail → re-read","o":1,"c":"w"},"r3":{"x":475,"y":50,"w":145,"h":44,"o":1,"c":"box g"},"t3":{"tx":547,"ty":77,"t":"accounts file","o":1,"c":"w"}},{"r0":{"x":10,"y":50,"w":145,"h":44,"o":1,"c":"box t"},"t0":{"tx":82,"ty":77,"t":"scan","o":1,"c":"w"},"r1":{"x":165,"y":50,"w":145,"h":44,"o":1,"c":"box t"},"t1":{"tx":237,"ty":77,"t":"vision model ×2","o":1,"c":"w"},"r2":{"x":320,"y":50,"w":145,"h":44,"o":1,"c":"box r"},"t2":{"tx":392,"ty":77,"t":"checks fail twice","o":1,"c":"w"},"r3":{"x":475,"y":50,"w":145,"h":44,"o":1,"c":"box r"},"t3":{"tx":547,"ty":77,"t":"review queue","o":1,"c":"w"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="failures">
