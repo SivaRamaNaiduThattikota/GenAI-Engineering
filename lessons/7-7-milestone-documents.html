@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>7.7 · Milestone: from scans to data</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l7-7" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 7 · Multimodal models</span></div>
+  <h1>7.7 Milestone: from scans to data</h1>
+  <p>This milestone builds the document pipeline that companies actually run: an inbox of 60 invoices, about half digital PDFs and half scans, turned into checked rows for the accounts system. It uses the cheapest reliable method for each document, the vision model only where it is needed, one automatic re-read when the checks fail, and a person for the rest. A test suite pins down the parts that must never break.</p>
+  <div class="chips"><span class="chip">~50 min</span><span class="chip">Stage 7</span><span class="chip">2 real runs</span><span class="chip">Milestone</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="design">
+  <h2><span class="n">1</span>The design</h2>
+  <ul>
+    <li><strong>Route by document type.</strong> A digital PDF has a text layer: parse it exactly, at no model cost (lesson 4.1). Only scans go to the vision model (lesson 7.2).</li>
+    <li><strong>One schema and one set of checks for both routes</strong> (<code>docschema.py</code> from lesson 7.2): types, date and money formats, and the sum check.</li>
+    <li><strong>Re-read once on failure.</strong> Many misreads are random; a second read often gets it right, and the checks decide again.</li>
+    <li><strong>Only checked rows reach the accounts file;</strong> everything else goes to review with its reason.</li>
+  </ul>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 186" role="img" aria-label="Routing of 60 documents to text parsing, vision reading, re-reading and review">
+      <defs><marker id="m77" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="70" width="90" height="46" rx="9" class="box "/><text x="45.0" y="89.5" class="mid v">inbox</text><text x="45.0" y="104.5" class="mid v">60 docs</text>
+      <rect x="140" y="20" width="130" height="46" rx="9" class="box t"/><text x="205.0" y="39.5" class="mid w">text layer</text><text x="205.0" y="54.5" class="mid w">29 docs</text>
+      <rect x="140" y="120" width="130" height="46" rx="9" class="box o"/><text x="205.0" y="139.5" class="mid w">vision model</text><text x="205.0" y="154.5" class="mid w">31 scans</text>
+      <rect x="320" y="120" width="120" height="46" rx="9" class="box p"/><text x="380.0" y="139.5" class="mid w">checks fail?</text><text x="380.0" y="154.5" class="mid w">re-read once</text>
+      <rect x="500" y="20" width="130" height="46" rx="9" class="box g"/><text x="565.0" y="39.5" class="mid w">accounts.csv</text><text x="565.0" y="54.5" class="mid w">58 rows</text>
+      <rect x="500" y="120" width="130" height="46" rx="9" class="box r"/><text x="565.0" y="139.5" class="mid w">review</text><text x="565.0" y="154.5" class="mid w">2 docs</text>
+      <path d="M92 86 L138 46" class="arr " marker-end="url(#m77)"/>
+      <path d="M92 100 L138 140" class="arr " marker-end="url(#m77)"/>
+      <path d="M272 43 L498 43" class="arr " marker-end="url(#m77)"/>
+      <path d="M272 143 L318 143" class="arr " marker-end="url(#m77)"/>
+      <path d="M442 130 L498 60" class="arr " marker-end="url(#m77)"/>
+      <path d="M442 150 L498 150" class="arr " marker-end="url(#m77)"/>
+      <text x="370" y="34" style="text-anchor:middle;font-size:11px">parsed and checked: free</text>
+    </svg></div>
+    <figcaption>The milestone pipeline. Digital PDFs are parsed exactly from their text layer; scans go to the vision model, with one re-read when the checks fail; only checked rows reach the accounts file.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Intelligent document processing</strong> (IDP) is the industry name for pipelines that classify incoming documents, extract fields, validate them against rules and other systems, and send exceptions to people. LLMs and vision models replace the hand-built templates of older systems, but the validation and exception handling stay.</p></div></div>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">2</span>The pipeline</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">pipeline.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 70 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""Stage 7 milestone: an inbox of invoices, some digital and some scanned, turned into checked rows for the accounts system."""</span>
+<span class="tk-k">import</span> csv
+<span class="tk-k">import</span> random
+<span class="tk-k">import</span> re
+
+<span class="tk-k">from</span> docschema <span class="tk-k">import</span> process
+<span class="tk-k">from</span> invoices <span class="tk-k">import</span> make, standin_vlm
+
+DOCS = [make(i) <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">60</span>)]
+rng = random.Random(<span class="tk-n">42</span>)
+SCANNED = {i <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-f">len</span>(DOCS)) <span class="tk-k">if</span> rng.random() &lt; <span class="tk-n">0.5</span>}   <span class="tk-c"># the rest arrive as digital PDFs with a text layer</span>
+IMAGE_TOKENS = <span class="tk-n">85</span> + <span class="tk-n">170</span> * <span class="tk-n">2</span>      <span class="tk-c"># a 620 x 360 page under the tiling rule of lesson 7.1</span>
+PRICE_IN, PRICE_OUT = <span class="tk-n">2.50</span>, <span class="tk-n">10.0</span>  <span class="tk-c"># stand-in USD per million tokens</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">text_layer</span>(inv):
+    <span class="tk-s">"""What a PDF parser returns for a digital invoice: the printed text, line by line."""</span>
+    rows = [inv[<span class="tk-s">"vendor"</span>], <span class="tk-s">f"</span><span class="tk-s">Invoice </span>{inv[<span class="tk-s">'number'</span>]}<span class="tk-s">    Date </span>{inv[<span class="tk-s">'date'</span>]}<span class="tk-s">"</span>, <span class="tk-s">"Item Qty Price Amount"</span>]
+    rows += [<span class="tk-s">f"</span>{ln[<span class="tk-s">'item'</span>]}<span class="tk-s"> </span>{ln[<span class="tk-s">'qty'</span>]}<span class="tk-s"> </span>{ln[<span class="tk-s">'price'</span>]:<span class="tk-s">.2f</span>}<span class="tk-s"> </span>{ln[<span class="tk-s">'qty'</span>] * ln[<span class="tk-s">'price'</span>]:<span class="tk-s">.2f</span>}<span class="tk-s">"</span> <span class="tk-k">for</span> ln <span class="tk-k">in</span> inv[<span class="tk-s">"lines"</span>]]
+    <span class="tk-k">return</span> <span class="tk-s">"\n"</span>.join(rows + [<span class="tk-s">f"</span><span class="tk-s">Total $</span>{inv[<span class="tk-s">'total'</span>]:<span class="tk-s">,.2f</span>}<span class="tk-s">"</span>])
+
+
+<span class="tk-k">def</span> <span class="tk-f">parse_text</span>(text):
+    <span class="tk-s">"""Exact parsing with regular expressions: free, fast and right when the layout is known."""</span>
+    lines = text.splitlines()
+    head = re.search(<span class="tk-s">r"Invoice (\S+)\s+Date (\S+)"</span>, lines[<span class="tk-n">1</span>])
+    items = [re.fullmatch(<span class="tk-s">r"(.+) (\d+) ([\d.]+) [\d.]+"</span>, ln) <span class="tk-k">for</span> ln <span class="tk-k">in</span> lines[<span class="tk-n">3</span>:-<span class="tk-n">1</span>]]
+    <span class="tk-k">return</span> {<span class="tk-s">"vendor"</span>: lines[<span class="tk-n">0</span>], <span class="tk-s">"number"</span>: head[<span class="tk-n">1</span>], <span class="tk-s">"date"</span>: head[<span class="tk-n">2</span>], <span class="tk-s">"total"</span>: lines[-<span class="tk-n">1</span>].split(<span class="tk-s">" "</span>, <span class="tk-n">1</span>)[<span class="tk-n">1</span>],
+            <span class="tk-s">"lines"</span>: [{<span class="tk-s">"item"</span>: m[<span class="tk-n">1</span>], <span class="tk-s">"qty"</span>: <span class="tk-f">int</span>(m[<span class="tk-n">2</span>]), <span class="tk-s">"price"</span>: <span class="tk-f">float</span>(m[<span class="tk-n">3</span>])} <span class="tk-k">for</span> m <span class="tk-k">in</span> items]}
+
+
+<span class="tk-k">def</span> <span class="tk-f">handle</span>(i):
+    <span class="tk-s">"""Route one document; returns (invoice or None, route, model calls, problems)."""</span>
+    <span class="tk-k">if</span> i <span class="tk-k">not</span> <span class="tk-k">in</span> SCANNED:
+        inv, problems = process(parse_text(text_layer(DOCS[i])))
+        <span class="tk-k">return</span> inv, <span class="tk-s">"text layer"</span>, <span class="tk-n">0</span>, problems
+    calls = <span class="tk-n">0</span>
+    <span class="tk-k">for</span> attempt <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">2</span>):                     <span class="tk-c"># one re-read if the checks fail: misreads are often not repeated</span>
+        calls += <span class="tk-n">1</span>
+        inv, problems = process(standin_vlm(i, attempt, DOCS))
+        <span class="tk-k">if</span> <span class="tk-k">not</span> problems:
+            <span class="tk-k">return</span> inv, <span class="tk-s">"vision"</span> <span class="tk-k">if</span> attempt == <span class="tk-n">0</span> <span class="tk-k">else</span> <span class="tk-s">"vision, re-read"</span>, calls, []
+    <span class="tk-k">return</span> inv, <span class="tk-s">"review"</span>, calls, problems
+
+
+results = [handle(i) <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-f">len</span>(DOCS))]
+routes = {}
+<span class="tk-k">for</span> _, route, _, _ <span class="tk-k">in</span> results:
+    routes[route] = routes.get(route, <span class="tk-n">0</span>) + <span class="tk-n">1</span>
+wrong = <span class="tk-f">sum</span>(inv <span class="tk-k">is</span> <span class="tk-k">not</span> <span class="tk-k">None</span> <span class="tk-k">and</span> <span class="tk-k">not</span> p <span class="tk-k">and</span> inv.model_dump(mode=<span class="tk-s">"json"</span>) | {<span class="tk-s">"total"</span>: <span class="tk-f">round</span>(inv.total, <span class="tk-n">2</span>)} != DOCS[i]
+            <span class="tk-k">for</span> i, (inv, _, _, p) <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(results))
+calls = <span class="tk-f">sum</span>(c <span class="tk-k">for</span> _, _, c, _ <span class="tk-k">in</span> results)
+cost = calls * (IMAGE_TOKENS + <span class="tk-n">60</span>) * PRICE_IN / <span class="tk-n">1e6</span> + calls * <span class="tk-n">250</span> * PRICE_OUT / <span class="tk-n">1e6</span>
+
+<span class="tk-f">print</span>(<span class="tk-s">f"</span>{<span class="tk-f">len</span>(DOCS)}<span class="tk-s"> documents, </span>{<span class="tk-f">len</span>(SCANNED)}<span class="tk-s"> scanned</span><span class="tk-s">"</span>)
+<span class="tk-k">for</span> route, n <span class="tk-k">in</span> <span class="tk-f">sorted</span>(routes.items()):
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{route:<span class="tk-s">16s</span>}<span class="tk-s"> </span>{n:<span class="tk-s">3d</span>}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">accepted but wrong: </span>{wrong}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">vision calls: </span>{calls}<span class="tk-s">, about $</span>{cost:<span class="tk-s">.4f</span>}<span class="tk-s"> in total; digital PDFs cost nothing</span><span class="tk-s">"</span>)
+
+<span class="tk-k">with</span> <span class="tk-f">open</span>(<span class="tk-s">"accounts.csv"</span>, <span class="tk-s">"w"</span>, newline=<span class="tk-s">""</span>) <span class="tk-k">as</span> f:
+    w = csv.writer(f)
+    w.writerow([<span class="tk-s">"number"</span>, <span class="tk-s">"vendor"</span>, <span class="tk-s">"date"</span>, <span class="tk-s">"total"</span>])
+    <span class="tk-k">for</span> inv, route, _, problems <span class="tk-k">in</span> results:
+        <span class="tk-k">if</span> <span class="tk-k">not</span> problems:
+            w.writerow([inv.number, inv.vendor, inv.date.isoformat(), <span class="tk-s">f"</span>{inv.total:<span class="tk-s">.2f</span>}<span class="tk-s">"</span>])
+<span class="tk-f">print</span>(<span class="tk-s">"rows written to accounts.csv:"</span>, <span class="tk-f">sum</span>(<span class="tk-n">1</span> <span class="tk-k">for</span> _ <span class="tk-k">in</span> <span class="tk-f">open</span>(<span class="tk-s">"accounts.csv"</span>)) - <span class="tk-n">1</span>)
+<span class="tk-k">for</span> i, (inv, route, _, problems) <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(results):
+    <span class="tk-k">if</span> route == <span class="tk-s">"review"</span>:
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  review doc </span>{i:<span class="tk-s">2d</span>}<span class="tk-s">: </span>{problems[<span class="tk-n">0</span>]}<span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>60 documents, 31 scanned
+  review             2
+  text layer        29
+  vision            21
+  vision, re-read    8
+accepted but wrong: 0
+vision calls: 41, about $0.1522 in total; digital PDFs cost nothing
+rows written to accounts.csv: 58
+  review doc 47: lines add up to 342.97, total says 349.97
+  review doc 59: lines add up to 113.00, total says 118.00</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>DOCS</code> and <code>SCANNED</code></strong>: 60 invoices from lesson 7.2's generator, and a seeded random half marked as scans.</li>
+    <li><strong><code>text_layer</code></strong> produces what a PDF parser returns for a digital invoice; <strong><code>parse_text</code></strong> reads it with regular expressions. <code>(.+) (\d+) ([\d.]+) [\d.]+</code> means "any text, a space, digits (the quantity), a space, a decimal number (the price), a space, another number (the amount)". The greedy <code>.+</code> takes as much as it can, so item names with spaces still work.</li>
+    <li><strong><code>handle(i)</code></strong> routes one document. Digital: parse and check. Scanned: read with the vision model; if the checks fail, read again with <code>attempt=1</code> (the stand-in then draws new random errors); if that fails too, send it to review.</li>
+    <li><strong><code>IMAGE_TOKENS</code></strong> uses the tiling rule of lesson 7.1 for a 620 × 360 page (two 512-pixel tiles), and the cost line adds 60 prompt tokens and about 250 output tokens per call, at stand-in prices.</li>
+    <li><strong><code>csv.writer</code></strong> writes only documents with no problems to <code>accounts.csv</code>, the hand-off to the next system.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>29 digital documents</strong> were parsed exactly with no model call.</li>
+    <li><strong>Of 31 scans, 21 passed on the first read and 8 more on the re-read;</strong> 2 went to review, both with sums that do not match.</li>
+    <li><strong>No accepted row was wrong,</strong> and 58 rows were written to the accounts file.</li>
+    <li><strong>41 vision calls cost about $0.15</strong> for the whole inbox. Sending the digital PDFs to the vision model as well would have used about 80 calls for a worse result than exact parsing.</li>
+  </ul>
+</section>
+
+<section class="sec" id="tests">
+  <h2><span class="n">3</span>Tests</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">test_pipeline.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> pytest
+
+<span class="tk-k">import</span> pipeline
+<span class="tk-k">from</span> docschema <span class="tk-k">import</span> process
+
+
+@pytest.mark.parametrize(<span class="tk-s">"i"</span>, [i <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">60</span>) <span class="tk-k">if</span> i <span class="tk-k">not</span> <span class="tk-k">in</span> pipeline.SCANNED])
+<span class="tk-k">def</span> <span class="tk-f">test_text_layer_parses_exactly</span>(i):
+    raw = pipeline.parse_text(pipeline.text_layer(pipeline.DOCS[i]))
+    inv, problems = process(raw)
+    <span class="tk-k">assert</span> <span class="tk-k">not</span> problems <span class="tk-k">and</span> inv.number == pipeline.DOCS[i][<span class="tk-s">"number"</span>]
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_both_date_formats_give_the_same_date</span>():
+    base = {<span class="tk-s">"vendor"</span>: <span class="tk-s">"V"</span>, <span class="tk-s">"number"</span>: <span class="tk-s">"N"</span>, <span class="tk-s">"lines"</span>: [{<span class="tk-s">"item"</span>: <span class="tk-s">"x"</span>, <span class="tk-s">"qty"</span>: <span class="tk-n">1</span>, <span class="tk-s">"price"</span>: <span class="tk-n">5.0</span>}], <span class="tk-s">"total"</span>: <span class="tk-s">"$5.00"</span>}
+    a, _ = process({**base, <span class="tk-s">"date"</span>: <span class="tk-s">"2026-03-04"</span>})
+    b, _ = process({**base, <span class="tk-s">"date"</span>: <span class="tk-s">"04/03/2026"</span>})
+    <span class="tk-k">assert</span> a.date == b.date
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_sum_mismatch_goes_to_review</span>():
+    raw = {<span class="tk-s">"vendor"</span>: <span class="tk-s">"V"</span>, <span class="tk-s">"number"</span>: <span class="tk-s">"N"</span>, <span class="tk-s">"date"</span>: <span class="tk-s">"2026-03-04"</span>, <span class="tk-s">"lines"</span>: [{<span class="tk-s">"item"</span>: <span class="tk-s">"x"</span>, <span class="tk-s">"qty"</span>: <span class="tk-n">2</span>, <span class="tk-s">"price"</span>: <span class="tk-n">5.0</span>}], <span class="tk-s">"total"</span>: <span class="tk-s">"$15.00"</span>}
+    _, problems = process(raw)
+    <span class="tk-k">assert</span> problems <span class="tk-k">and</span> <span class="tk-s">"add up"</span> <span class="tk-k">in</span> problems[<span class="tk-n">0</span>]
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_missing_field_is_reported</span>():
+    _, problems = process({<span class="tk-s">"vendor"</span>: <span class="tk-s">"V"</span>, <span class="tk-s">"date"</span>: <span class="tk-s">"2026-03-04"</span>, <span class="tk-s">"lines"</span>: [], <span class="tk-s">"total"</span>: <span class="tk-s">"0"</span>})
+    <span class="tk-k">assert</span> problems == [<span class="tk-s">"number: Field required"</span>]
+
+
+<span class="tk-k">def</span> <span class="tk-f">test_digital_documents_never_call_the_model</span>():
+    <span class="tk-k">assert</span> <span class="tk-f">all</span>(c == <span class="tk-n">0</span> <span class="tk-k">for</span> i, (_, _, c, _) <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(pipeline.results) <span class="tk-k">if</span> i <span class="tk-k">not</span> <span class="tk-k">in</span> pipeline.SCANNED)</code></pre></div>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">run_tests.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> sys
+
+<span class="tk-k">import</span> pytest
+
+sys.exit(pytest.main([<span class="tk-s">"-q"</span>, <span class="tk-s">"-p"</span>, <span class="tk-s">"no:cacheprovider"</span>, <span class="tk-s">"test_pipeline.py"</span>]))</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><pre>.................................                                        [100%]
+33 passed in 0.41s</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>The parametrised test</strong> runs once per digital document (29 cases) and requires exact parsing with no problems.</li>
+    <li><strong>The date test</strong> checks that both formats give the same date, the normalisation lesson 7.2 relies on.</li>
+    <li><strong>The sum and missing-field tests</strong> check that the two main failure kinds produce the right review reasons.</li>
+    <li><strong>The routing test</strong> checks that no digital document ever reaches the model: a cost rule written as a test.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <p>33 tests pass: 29 parsing cases and 4 rules. None of them needs a real model, so they run in well under a second on every change.</p>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Extend the checks with your own systems: does the vendor exist in the supplier list, does the invoice number already exist (duplicate), does a purchase order match. Show reviewers the page image with the failing field highlighted, and save their corrections as labelled examples for the evaluation set. Track the review rate and accepted-but-wrong rate per vendor and per document source each week (lesson 6.8).</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Allow more re-reads and compare the review pile with the number of model calls.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Re-reads against review load and cost">
+      <text x="0" y="50" class="v" style="font-size:12px">review pile</text>
+      <text x="0" y="100" class="v" style="font-size:12px">vision calls</text>
+      <rect data-k="r" rx="5" class="box r" style="opacity:1;x:130px;y:30px;width:28px;height:30px"/>
+      <text data-k="rt" x="0" y="0" style="opacity:1;transform:translate(164px,50px);text-anchor:start;font-size:12px">2 to review</text>
+      <rect data-k="c" rx="5" class="box o" style="opacity:1;x:130px;y:80px;width:246px;height:30px"/>
+      <text data-k="ct" x="0" y="0" style="opacity:1;transform:translate(382px,100px);text-anchor:start;font-size:12px">41 calls</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real counts from the pipeline functions, for the 31 scanned documents.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["0","1","2","3"],"interval":1300,"start":1,"notes":["<b>0<\/b> re-reads allowed: 10 of 31 scans go to review, using 31 vision calls.","<b>1<\/b> re-reads allowed: 2 of 31 scans go to review, using 41 vision calls.","<b>2<\/b> re-reads allowed: 0 of 31 scans go to review, using 43 vision calls.","<b>3<\/b> re-reads allowed: 0 of 31 scans go to review, using 43 vision calls."],"frames":[{"r":{"x":130,"y":30,"w":140,"h":30,"o":1,"c":"box r"},"rt":{"tx":276,"ty":50,"t":"10 to review","o":1,"c":""},"c":{"x":130,"y":80,"w":186,"h":30,"o":1,"c":"box o"},"ct":{"tx":322,"ty":100,"t":"31 calls","o":1,"c":""}},{"r":{"x":130,"y":30,"w":28,"h":30,"o":1,"c":"box r"},"rt":{"tx":164,"ty":50,"t":"2 to review","o":1,"c":""},"c":{"x":130,"y":80,"w":246,"h":30,"o":1,"c":"box o"},"ct":{"tx":382,"ty":100,"t":"41 calls","o":1,"c":""}},{"r":{"x":130,"y":30,"w":0,"h":30,"o":1,"c":"box r"},"rt":{"tx":136,"ty":50,"t":"0 to review","o":1,"c":""},"c":{"x":130,"y":80,"w":258,"h":30,"o":1,"c":"box o"},"ct":{"tx":394,"ty":100,"t":"43 calls","o":1,"c":""}},{"r":{"x":130,"y":30,"w":0,"h":30,"o":1,"c":"box r"},"rt":{"tx":136,"ty":50,"t":"0 to review","o":1,"c":""},"c":{"x":130,"y":80,"w":258,"h":30,"o":1,"c":"box o"},"ct":{"tx":394,"ty":100,"t":"43 calls","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>The first re-read clears 8 of the 10 documents in the pile for 10 extra calls.</li>
+    <li>Here a second re-read clears the last 2, because the stand-in model's mistakes are independent between reads. A real model often repeats the same misreading of a hard scan, so measure this on real documents before allowing many re-reads.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why not send every document to the vision model, for simplicity?</span><span class="chev"></span></summary>
+    <div class="ans"><p>For digital PDFs exact text is already available: parsing it is free, instant and always right for a known layout, while the model costs money and can misread. Routing keeps the model for the documents that need it.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">When does a re-read help, and when is it wasted?</span><span class="chev"></span></summary>
+    <div class="ans"><p>It helps when errors are random, such as a single misread digit. It is wasted when the error comes from the document itself (a blurred total, a cut-off page), because the model will misread it again; then a person is the right next step.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "Walk me through a production document extraction system."</span><span class="chev"></span></summary>
+    <div class="ans"><p>Ingest and classify documents; use the text layer when present and a vision model for scans; extract into a schema; normalise and validate; cross-check fields and other systems; re-read selectively; route exceptions to review with reasons and highlighted fields; write only checked records downstream; test parsing and rules in CI; and monitor review and error rates by source, feeding corrections back into the evaluation set.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>A document pipeline is routing, extraction and checks; the model is one step among several.</p>
+  <ul>
+    <li>Parse digital documents exactly; use the vision model for scans.</li>
+    <li>One schema and set of checks for every route; re-read once; review the rest.</li>
+    <li>Here: 58 of 60 documents processed automatically with no errors, 41 vision calls, about $0.15.</li>
+    <li>Tests pin parsing, normalisation, review reasons and the cost rule.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>Stage 8, open models and serving</strong>. Running models yourself, and what makes them fast.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -42,6 +42,10 @@
 [data-stage="4"]{--accent:var(--teal);--accent2:var(--blue);--ink:var(--teal-ink)}
 [data-stage="5"]{--accent:var(--orange);--accent2:var(--red);--ink:var(--orange-ink)}
 [data-stage="6"]{--accent:var(--red);--accent2:var(--pink);--ink:var(--red-ink)}
+[data-stage="7"]{--accent:var(--pink);--accent2:var(--purple);--ink:var(--pink-ink)}
+[data-stage="8"]{--accent:var(--green);--accent2:var(--teal);--ink:var(--green-ink)}
+[data-stage="9"]{--accent:var(--mint);--accent2:var(--blue);--ink:var(--mint-ink)}
+[data-stage="10"]{--accent:var(--indigo);--accent2:var(--blue);--ink:var(--indigo-ink)}
 
 *{box-sizing:border-box}
 html{scroll-behavior:smooth;scroll-padding-top:72px;-webkit-text-size-adjust:100%}

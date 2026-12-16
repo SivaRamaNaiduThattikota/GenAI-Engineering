@@ -29,7 +29,7 @@
   <h2><span class="n">1</span>What to watch</h2>
   <ul>
     <li><strong>System metrics:</strong> request rate, error rate, latency (p50, p95), cost per day. Cheap, exact, and the first to show outages and slowdowns.</li>
-    <li><strong>Quality signals:</strong> refusal rate, user feedback (thumbs-down, retries, rephrasing the same question), escalations to a human, checker failures (lesson 4.9), LLM-judge scores on a sample (lesson 6.1).</li>
+    <li><strong>Quality signals:</strong> refusal rate, user feedback (thumbs-down, retries, rephrasing the same question), escalations to a human, checker failures (lesson 4.7), LLM-judge scores on a sample (lesson 6.1).</li>
     <li><strong>Input drift:</strong> are users asking about things the system was not built for? Measured here by the share of question words that never appear in the documents; with embeddings (lesson 4.3), by distance from known question clusters.</li>
     <li><strong>Human review:</strong> a small random sample of real conversations read by people each week. Slow, but it finds problems no metric was designed for.</li>
   </ul>
@@ -206,7 +206,7 @@ quality sample for human review: ['How do I rotate an API key without downtime?'
   <ul>
     <li><strong>The slowdown is caught on day 11:</strong> p95 jumps from about 1,100 ms to about 1,750 ms, far outside normal variation, and the alert fires every day after.</li>
     <li><strong>The SSO problem raises no alert.</strong> Daily thumbs-down moves inside its noise; even the weekly comparison gives z = +2.0, below the threshold of 3. The refusal rate <em>fell</em> from 17.7% to 14.7%, which looks like an improvement.</li>
-    <li><strong>Why refusals fell:</strong> the SSO questions are not refused. The one SSO sentence in the documents matches them well enough, so the service answers all 5 different questions with the same sentence, 292 times. The answers are confident and grounded, so the checker of lesson 4.9 passes them, and they do not help.</li>
+    <li><strong>Why refusals fell:</strong> the SSO questions are not refused. The one SSO sentence in the documents matches them well enough, so the service answers all 5 different questions with the same sentence, 292 times. The answers are confident and grounded, so the checker of lesson 4.7 passes them, and they do not help.</li>
     <li><strong>The breakdown shows it at once:</strong> four of the five most disliked questions are about SSO, with no thumbs-down before day 8 because nobody asked them. The unknown-word share also rose, from about 31% to about 36% (words such as "okta" and "azure").</li>
     <li><strong>The fix</strong> is not in the code: write SSO documents, then add these questions to the evaluation set (lesson 6.1), so this can never silently return.</li>
   </ul>

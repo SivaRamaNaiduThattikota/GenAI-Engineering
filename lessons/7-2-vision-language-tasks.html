@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>7.2 · Vision-language tasks</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l7-2" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 7 · Multimodal models</span></div>
+  <h1>7.2 Vision-language tasks</h1>
+  <p>Once a model can read image tokens, a long list of tasks opens up: reading scanned documents, answering questions about charts and photos, describing screenshots, locating objects. The most common one in companies is turning documents into data. This lesson renders 40 invoices as images, sends them to a stand-in vision model that makes realistic mistakes, and builds the part that matters in production: validation and cross-checks that decide which results are safe to accept and which need a person.</p>
+  <div class="chips"><span class="chip">~45 min</span><span class="chip">Stage 7</span><span class="chip">1 real run</span><span class="chip">Pillow · Pydantic</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="tasks">
+  <h2><span class="n">1</span>What vision-language models are used for</h2>
+  <ul>
+    <li><strong>Document understanding:</strong> invoices, forms, receipts, contracts, scanned letters. The model reads text, layout and tables together, without a separate OCR step (OCR, optical character recognition, is classic software that turns pixels of text into characters).</li>
+    <li><strong>Charts and diagrams:</strong> reading values from a bar chart, explaining a slide, turning a whiteboard photo into notes.</li>
+    <li><strong>Visual question answering:</strong> "Is the safety seal intact in this photo?", "Which shelf is empty?".</li>
+    <li><strong>Screens:</strong> describing a screenshot for support tickets, or letting an agent operate a user interface ("computer use").</li>
+    <li><strong>Grounding:</strong> returning the position of an object or a field as a bounding box, so a person can check it on the image.</li>
+  </ul>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Structured extraction</strong> turns an unstructured input (here an image of a document) into fields with types, defined by a schema. The model does the reading; code does the <strong>validation</strong> (types, formats) and the <strong>cross-checks</strong> (do the numbers agree with each other), and routes anything doubtful to <strong>human review</strong>.</p></div></div>
+</section>
+
+<section class="sec" id="data">
+  <h2><span class="n">2</span>The invoices</h2>
+  <p><code>invoices.py</code> makes 40 invoices from a fixed seed and renders them with Pillow, the standard Python imaging library. One of them:</p>
+  <figure class="fig"><img src="img/7-2-invoice.png" alt="A rendered invoice from Litware Labs with three lines and a total of $529.00" style="width:100%;max-width:620px;display:block;margin:0 auto;border-radius:12px;border:1px solid var(--sep)"><figcaption>invoice_00.png, as the model would receive it.</figcaption></figure>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">invoices.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 60 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""40 synthetic invoices: the true data, a rendered PNG, and a stand-in vision model that reads them with realistic errors."""</span>
+<span class="tk-k">import</span> random
+<span class="tk-k">from</span> datetime <span class="tk-k">import</span> date, timedelta
+
+<span class="tk-k">from</span> PIL <span class="tk-k">import</span> Image, ImageDraw, ImageFont
+
+VENDORS = [<span class="tk-s">"Northwind Supplies"</span>, <span class="tk-s">"Contoso Print"</span>, <span class="tk-s">"Fabrikam Parts"</span>, <span class="tk-s">"Litware Labs"</span>, <span class="tk-s">"Tailspin Freight"</span>]
+ITEMS = [(<span class="tk-s">"Paper A4, box"</span>, <span class="tk-n">24.50</span>), (<span class="tk-s">"Toner cartridge"</span>, <span class="tk-n">89.00</span>), (<span class="tk-s">"Label roll"</span>, <span class="tk-n">6.75</span>), (<span class="tk-s">"Desk lamp"</span>, <span class="tk-n">41.20</span>),
+         (<span class="tk-s">"USB-C cable"</span>, <span class="tk-n">12.99</span>), (<span class="tk-s">"Shipping"</span>, <span class="tk-n">15.00</span>), (<span class="tk-s">"Service hour"</span>, <span class="tk-n">75.00</span>)]
+
+
+<span class="tk-k">def</span> <span class="tk-f">make</span>(seed):
+    r = random.Random(seed)
+    lines = [(name, r.randint(<span class="tk-n">1</span>, <span class="tk-n">6</span>), price) <span class="tk-k">for</span> name, price <span class="tk-k">in</span> r.sample(ITEMS, r.randint(<span class="tk-n">2</span>, <span class="tk-n">4</span>))]
+    <span class="tk-k">return</span> {<span class="tk-s">"vendor"</span>: r.choice(VENDORS), <span class="tk-s">"number"</span>: <span class="tk-s">f"</span><span class="tk-s">INV-</span>{r.randint(<span class="tk-n">10000</span>, <span class="tk-n">99999</span>)}<span class="tk-s">"</span>,
+            <span class="tk-s">"date"</span>: (date(<span class="tk-n">2026</span>, <span class="tk-n">1</span>, <span class="tk-n">1</span>) + timedelta(days=r.randint(<span class="tk-n">0</span>, <span class="tk-n">330</span>))).isoformat(),
+            <span class="tk-s">"lines"</span>: [{<span class="tk-s">"item"</span>: n, <span class="tk-s">"qty"</span>: q, <span class="tk-s">"price"</span>: p} <span class="tk-k">for</span> n, q, p <span class="tk-k">in</span> lines],
+            <span class="tk-s">"total"</span>: <span class="tk-f">round</span>(<span class="tk-f">sum</span>(q * p <span class="tk-k">for</span> _, q, p <span class="tk-k">in</span> lines), <span class="tk-n">2</span>)}
+
+
+INVOICES = [make(i) <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">40</span>)]
+
+
+<span class="tk-k">def</span> <span class="tk-f">render</span>(inv, path):
+    img = Image.new(<span class="tk-s">"RGB"</span>, (<span class="tk-n">620</span>, <span class="tk-n">360</span>), <span class="tk-s">"white"</span>)
+    d = ImageDraw.Draw(img)
+    big, f = ImageFont.truetype(<span class="tk-s">"arialbd.ttf"</span>, <span class="tk-n">22</span>), ImageFont.truetype(<span class="tk-s">"arial.ttf"</span>, <span class="tk-n">15</span>)
+    d.text((<span class="tk-n">24</span>, <span class="tk-n">20</span>), inv[<span class="tk-s">"vendor"</span>], font=big, fill=<span class="tk-s">"black"</span>)
+    d.text((<span class="tk-n">24</span>, <span class="tk-n">56</span>), <span class="tk-s">f"</span><span class="tk-s">Invoice </span>{inv[<span class="tk-s">'number'</span>]}<span class="tk-s">    Date </span>{inv[<span class="tk-s">'date'</span>]}<span class="tk-s">"</span>, font=f, fill=<span class="tk-s">"#333"</span>)
+    y = <span class="tk-n">100</span>
+    <span class="tk-k">for</span> col, x <span class="tk-k">in</span> ((<span class="tk-s">"Item"</span>, <span class="tk-n">24</span>), (<span class="tk-s">"Qty"</span>, <span class="tk-n">330</span>), (<span class="tk-s">"Price"</span>, <span class="tk-n">400</span>), (<span class="tk-s">"Amount"</span>, <span class="tk-n">500</span>)):
+        d.text((x, y), col, font=f, fill=<span class="tk-s">"#777"</span>)
+    <span class="tk-k">for</span> ln <span class="tk-k">in</span> inv[<span class="tk-s">"lines"</span>]:
+        y += <span class="tk-n">30</span>
+        <span class="tk-k">for</span> val, x <span class="tk-k">in</span> ((ln[<span class="tk-s">"item"</span>], <span class="tk-n">24</span>), (<span class="tk-f">str</span>(ln[<span class="tk-s">"qty"</span>]), <span class="tk-n">330</span>), (<span class="tk-s">f"</span>{ln[<span class="tk-s">'price'</span>]:<span class="tk-s">.2f</span>}<span class="tk-s">"</span>, <span class="tk-n">400</span>), (<span class="tk-s">f"</span>{ln[<span class="tk-s">'qty'</span>] * ln[<span class="tk-s">'price'</span>]:<span class="tk-s">.2f</span>}<span class="tk-s">"</span>, <span class="tk-n">500</span>)):
+            d.text((x, y), val, font=f, fill=<span class="tk-s">"black"</span>)
+    d.line((<span class="tk-n">24</span>, y + <span class="tk-n">34</span>, <span class="tk-n">596</span>, y + <span class="tk-n">34</span>), fill=<span class="tk-s">"#999"</span>)
+    d.text((<span class="tk-n">400</span>, y + <span class="tk-n">46</span>), <span class="tk-s">"Total"</span>, font=big, fill=<span class="tk-s">"black"</span>)
+    d.text((<span class="tk-n">500</span>, y + <span class="tk-n">46</span>), <span class="tk-s">f"</span><span class="tk-s">$</span>{inv[<span class="tk-s">'total'</span>]:<span class="tk-s">,.2f</span>}<span class="tk-s">"</span>, font=big, fill=<span class="tk-s">"black"</span>)
+    img.save(path)
+
+
+<span class="tk-k">def</span> <span class="tk-f">standin_vlm</span>(index, attempt=<span class="tk-n">0</span>, invoices=INVOICES):
+    <span class="tk-s">"""Stands in for a vision model reading invoice &lt;index&gt;. Its mistakes follow common real patterns."""</span>
+    inv, r = invoices[index], random.Random(<span class="tk-n">1000</span> + index + <span class="tk-n">7919</span> * attempt)
+    out = {<span class="tk-s">"vendor"</span>: inv[<span class="tk-s">"vendor"</span>], <span class="tk-s">"number"</span>: inv[<span class="tk-s">"number"</span>], <span class="tk-s">"date"</span>: inv[<span class="tk-s">"date"</span>],
+           <span class="tk-s">"lines"</span>: [<span class="tk-f">dict</span>(ln) <span class="tk-k">for</span> ln <span class="tk-k">in</span> inv[<span class="tk-s">"lines"</span>]], <span class="tk-s">"total"</span>: <span class="tk-s">f"</span><span class="tk-s">$</span>{inv[<span class="tk-s">'total'</span>]:<span class="tk-s">,.2f</span>}<span class="tk-s">"</span>}
+    roll = r.random()
+    <span class="tk-k">if</span> roll &lt; <span class="tk-n">0.12</span>:                                    <span class="tk-c"># a digit misread: 8 for 3, 1 for 7 ...</span>
+        s = out[<span class="tk-s">"total"</span>]
+        i = <span class="tk-f">max</span>(k <span class="tk-k">for</span> k, ch <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(s) <span class="tk-k">if</span> ch.isdigit() <span class="tk-k">and</span> k &lt; <span class="tk-f">len</span>(s) - <span class="tk-n">3</span>)
+        out[<span class="tk-s">"total"</span>] = s[:i] + {<span class="tk-s">"3"</span>: <span class="tk-s">"8"</span>, <span class="tk-s">"8"</span>: <span class="tk-s">"3"</span>, <span class="tk-s">"7"</span>: <span class="tk-s">"1"</span>, <span class="tk-s">"1"</span>: <span class="tk-s">"7"</span>, <span class="tk-s">"5"</span>: <span class="tk-s">"6"</span>, <span class="tk-s">"6"</span>: <span class="tk-s">"5"</span>}.get(s[i], <span class="tk-s">"9"</span> <span class="tk-k">if</span> s[i] != <span class="tk-s">"9"</span> <span class="tk-k">else</span> <span class="tk-s">"4"</span>) + s[i + <span class="tk-n">1</span>:]
+    <span class="tk-k">elif</span> roll &lt; <span class="tk-n">0.20</span>:                                  <span class="tk-c"># a line skipped</span>
+        out[<span class="tk-s">"lines"</span>] = out[<span class="tk-s">"lines"</span>][:-<span class="tk-n">1</span>]
+    <span class="tk-k">elif</span> roll &lt; <span class="tk-n">0.35</span>:                                  <span class="tk-c"># the date written the way it is often printed</span>
+        y, m, dd = inv[<span class="tk-s">"date"</span>].split(<span class="tk-s">"-"</span>)
+        out[<span class="tk-s">"date"</span>] = <span class="tk-s">f"</span>{dd}<span class="tk-s">/</span>{m}<span class="tk-s">/</span>{y}<span class="tk-s">"</span>
+    <span class="tk-k">elif</span> roll &lt; <span class="tk-n">0.42</span>:                                  <span class="tk-c"># a field left out</span>
+        out.pop(<span class="tk-s">"number"</span>)
+    <span class="tk-k">return</span> out</code></pre></details></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>make(seed)</code></strong> picks a vendor, 2 to 4 lines and a date with its own <code>random.Random(seed)</code>, so invoice 7 is the same on every run, and computes the true total.</li>
+    <li><strong><code>render</code></strong> draws the invoice with <code>ImageDraw.text</code> in Arial, the way an accounting system would print it.</li>
+    <li><strong><code>standin_vlm(index)</code></strong> stands in for the vision model. It returns the true fields, except that for some invoices it makes one of the mistakes real models make on documents: a misread digit in the total (about 12% of invoices), a skipped line (8%), the date in day/month/year order (15%), or a missing field (7%). The mistakes are planted so the checks can be tested; a real model's error rates differ by model and document quality.</li>
+  </ul>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">3</span>Extraction with checks</h2>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">docschema.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 45 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-s">"""The invoice schema and checks, shared by the extraction lessons."""</span>
+<span class="tk-k">from</span> datetime <span class="tk-k">import</span> date, datetime
+
+<span class="tk-k">from</span> pydantic <span class="tk-k">import</span> BaseModel, ValidationError, field_validator
+
+
+<span class="tk-k">class</span> <span class="tk-f">Line</span>(BaseModel):
+    item: str
+    qty: int
+    price: float
+
+
+<span class="tk-k">class</span> <span class="tk-f">Invoice</span>(BaseModel):
+    vendor: str
+    number: str
+    date: date
+    lines: list[Line]
+    total: float
+
+    @field_validator(<span class="tk-s">"date"</span>, mode=<span class="tk-s">"before"</span>)
+    @classmethod
+    <span class="tk-k">def</span> <span class="tk-f">parse_date</span>(cls, v):
+        <span class="tk-k">for</span> fmt <span class="tk-k">in</span> (<span class="tk-s">"%Y-%m-%d"</span>, <span class="tk-s">"%d/%m/%Y"</span>):            <span class="tk-c"># formats we have seen on our invoices</span>
+            <span class="tk-k">try</span>:
+                <span class="tk-k">return</span> datetime.strptime(v, fmt).date()
+            <span class="tk-k">except</span> (TypeError, ValueError):
+                <span class="tk-k">pass</span>
+        <span class="tk-k">raise</span> ValueError(<span class="tk-s">f"</span><span class="tk-s">unknown date format: </span>{v!r}<span class="tk-s">"</span>)
+
+    @field_validator(<span class="tk-s">"total"</span>, mode=<span class="tk-s">"before"</span>)
+    @classmethod
+    <span class="tk-k">def</span> <span class="tk-f">parse_money</span>(cls, v):
+        <span class="tk-k">return</span> <span class="tk-f">float</span>(<span class="tk-f">str</span>(v).replace(<span class="tk-s">"$"</span>, <span class="tk-s">""</span>).replace(<span class="tk-s">","</span>, <span class="tk-s">""</span>))
+
+
+<span class="tk-k">def</span> <span class="tk-f">process</span>(raw):
+    <span class="tk-s">"""Validate, then check the numbers against each other. Returns (invoice or None, problems)."""</span>
+    <span class="tk-k">try</span>:
+        inv = Invoice.model_validate(raw)
+    <span class="tk-k">except</span> ValidationError <span class="tk-k">as</span> e:
+        <span class="tk-k">return</span> <span class="tk-k">None</span>, [<span class="tk-s">f"</span>{err[<span class="tk-s">'loc'</span>][<span class="tk-n">0</span>]}<span class="tk-s">: </span>{err[<span class="tk-s">'msg'</span>]}<span class="tk-s">"</span> <span class="tk-k">for</span> err <span class="tk-k">in</span> e.errors()]
+    lines_sum = <span class="tk-f">round</span>(<span class="tk-f">sum</span>(ln.qty * ln.price <span class="tk-k">for</span> ln <span class="tk-k">in</span> inv.lines), <span class="tk-n">2</span>)
+    <span class="tk-k">if</span> <span class="tk-f">abs</span>(lines_sum - inv.total) &gt; <span class="tk-n">0.01</span>:
+        <span class="tk-k">return</span> inv, [<span class="tk-s">f"</span><span class="tk-s">lines add up to </span>{lines_sum:<span class="tk-s">.2f</span>}<span class="tk-s">, total says </span>{inv.total:<span class="tk-s">.2f</span>}<span class="tk-s">"</span>]
+    <span class="tk-k">return</span> inv, []</code></pre></details></div>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">extract.py</span><button class="copy">Copy</button></div>
+<pre><code><span class="tk-k">import</span> base64
+<span class="tk-k">import</span> json
+
+<span class="tk-k">from</span> docschema <span class="tk-k">import</span> process
+<span class="tk-k">from</span> invoices <span class="tk-k">import</span> INVOICES, render, standin_vlm
+
+render(INVOICES[<span class="tk-n">0</span>], <span class="tk-s">"invoice_00.png"</span>)
+b64 = base64.b64encode(<span class="tk-f">open</span>(<span class="tk-s">"invoice_00.png"</span>, <span class="tk-s">"rb"</span>).read()).decode()
+request = {<span class="tk-s">"model"</span>: <span class="tk-s">"a-vision-model"</span>, <span class="tk-s">"temperature"</span>: <span class="tk-n">0</span>, <span class="tk-s">"messages"</span>: [{<span class="tk-s">"role"</span>: <span class="tk-s">"user"</span>, <span class="tk-s">"content"</span>: [
+    {<span class="tk-s">"type"</span>: <span class="tk-s">"text"</span>, <span class="tk-s">"text"</span>: <span class="tk-s">"Extract vendor, number, date, lines (item, qty, price) and total from this invoice. Reply with JSON only."</span>},
+    {<span class="tk-s">"type"</span>: <span class="tk-s">"image_url"</span>, <span class="tk-s">"image_url"</span>: {<span class="tk-s">"url"</span>: <span class="tk-s">f"</span><span class="tk-s">data:image/png;base64,</span>{b64[:<span class="tk-n">24</span>]}<span class="tk-s">...</span><span class="tk-s">"</span>}}]}]}
+<span class="tk-f">print</span>(<span class="tk-s">"request sent to the model (image shortened):"</span>)
+<span class="tk-f">print</span>(json.dumps(request, indent=<span class="tk-n">1</span>)[:<span class="tk-n">600</span>])
+
+
+<span class="tk-k">def</span> <span class="tk-f">correct</span>(inv, truth):
+    <span class="tk-k">return</span> inv <span class="tk-k">is</span> <span class="tk-k">not</span> <span class="tk-k">None</span> <span class="tk-k">and</span> inv.model_dump(mode=<span class="tk-s">"json"</span>) | {<span class="tk-s">"total"</span>: <span class="tk-f">round</span>(inv.total, <span class="tk-n">2</span>)} == truth
+
+
+raw_ok = auto = review = wrong_auto = <span class="tk-n">0</span>
+examples = []
+<span class="tk-k">for</span> i, truth <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(INVOICES):
+    raw = standin_vlm(i)
+    raw_ok += raw == {**truth, <span class="tk-s">"total"</span>: <span class="tk-s">f"</span><span class="tk-s">$</span>{truth[<span class="tk-s">'total'</span>]:<span class="tk-s">,.2f</span>}<span class="tk-s">"</span>}
+    inv, problems = process(raw)
+    <span class="tk-k">if</span> problems:
+        review += <span class="tk-n">1</span>
+        examples.append((i, problems[<span class="tk-n">0</span>]))
+    <span class="tk-k">else</span>:
+        auto += <span class="tk-n">1</span>
+        wrong_auto += <span class="tk-k">not</span> correct(inv, truth)
+
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\n</span>{<span class="tk-f">len</span>(INVOICES)}<span class="tk-s"> invoices: model output exactly right </span>{raw_ok}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">accepted automatically: </span>{auto}<span class="tk-s">   of which wrong: </span>{wrong_auto}<span class="tk-s">"</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">sent to human review:   </span>{review}<span class="tk-s">"</span>)
+<span class="tk-k">for</span> i, p <span class="tk-k">in</span> examples[:<span class="tk-n">6</span>]:
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  invoice </span>{i:<span class="tk-s">2d</span>}<span class="tk-s">: </span>{p}<span class="tk-s">"</span>)</code></pre>
+    <div class="out"><span class="ol">Output · real run</span><details class="fold"><summary><span class="fc">Show the full output · 32 lines</span><span class="fo">Hide the output</span><span class="chev"></span></summary><pre>request sent to the model (image shortened):
+{
+ "model": "a-vision-model",
+ "temperature": 0,
+ "messages": [
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Extract vendor, number, date, lines (item, qty, price) and total from this invoice. Reply with JSON only."
+    },
+    {
+     "type": "image_url",
+     "image_url": {
+      "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA..."
+     }
+    }
+   ]
+  }
+ ]
+}
+
+40 invoices: model output exactly right 23
+accepted automatically: 26   of which wrong: 0
+sent to human review:   14
+  invoice  9: lines add up to 39.48, total says 129.48
+  invoice 11: number: Field required
+  invoice 15: lines add up to 159.99, total says 154.99
+  invoice 16: number: Field required
+  invoice 18: number: Field required
+  invoice 19: lines add up to 778.97, total says 773.97</pre></details></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong>The request</strong> shows how an image is sent in the common chat format: the message <code>content</code> becomes a list of parts, a text part with the instruction and an <code>image_url</code> part holding the image as a <strong>data URL</strong>, the file's bytes in base64 text (lesson 3.1 covered the message format). Most SDKs also accept a public URL.</li>
+    <li><strong><code>Invoice</code></strong> in <code>docschema.py</code> is the schema (lesson 3.3), kept in its own file because the milestone reuses it. The two <code>field_validator</code>s run before type checking (<code>mode="before"</code>): one accepts the two date formats seen on these invoices and converts both to a <code>date</code>, the other strips <code>$</code> and thousands separators from the total.</li>
+    <li><strong><code>process</code></strong> validates, then cross-checks: the sum of quantity × price over the lines must equal the total, to the cent. Any problem sends the invoice to review.</li>
+    <li><strong><code>correct</code></strong> compares an accepted result with the truth, so the run can count accepted results that are wrong, the costly kind of error.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The model's raw output was exactly right for 23 of 40 invoices.</strong></li>
+    <li><strong>26 were accepted automatically, and none of them was wrong.</strong> The 3 extra are the day/month/year dates: different text, same date, normalised by the validator.</li>
+    <li><strong>14 went to review</strong>, each with a reason a person can act on: a sum that does not match (a misread digit or a skipped line) or a missing invoice number.</li>
+    <li><strong>The sum check is the key control.</strong> A misread digit produces a perfectly valid number, so validation alone would pass it; only the relationship between fields exposes it. Look for such relationships in every document type: subtotal plus tax equals total, dates in order, IDs with check digits.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Measure the two error rates separately</div>
+    <p>"Accepted but wrong" errors reach the accounts system and cost money; "sent to review" costs a person's time. A good pipeline drives the first close to zero and then reduces the second, for example by asking the model to re-read only the failed field, or by trying a stronger model on the review pile before a person sees it.</p></div></div>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Use the provider's structured output mode with your schema (lesson 3.3). If a document has a text layer (a digital PDF, not a scan), extract the text instead (lesson 4.1): it is cheaper and exact. For scans, send pages at a resolution where the smallest digits are clearly readable (lesson 7.1). Ask for bounding boxes or page numbers per field, so reviewers can check quickly. Keep a labelled set of real documents and evaluate field by field before each change (lesson 6.1).</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Pick a type of mistake and see what the model returned and what the checks did with it.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 230" role="img" aria-label="Model readings against the truth">
+      <text data-k="h1" x="0" y="0" class="v" style="opacity:1;transform:translate(120px,18px);text-anchor:start;font-size:12px">on the invoice</text>
+      <text data-k="h2" x="0" y="0" class="v" style="opacity:1;transform:translate(340px,18px);text-anchor:start;font-size:12px">model output</text>
+      <text data-k="n0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,52px);text-anchor:start;font-size:12px">vendor</text>
+      <rect data-k="ra0" rx="5" class="box" style="opacity:1;x:110px;y:34px;width:210px;height:28px"/>
+      <text data-k="a0" x="0" y="0" style="opacity:1;transform:translate(120px,52px);text-anchor:start;font-size:12px">Litware Labs</text>
+      <rect data-k="rb0" rx="5" class="box g" style="opacity:0.3;x:330px;y:34px;width:210px;height:28px"/>
+      <text data-k="b0" x="0" y="0" style="opacity:1;transform:translate(340px,52px);text-anchor:start;font-size:12px">Litware Labs</text>
+      <text data-k="n1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,88px);text-anchor:start;font-size:12px">number</text>
+      <rect data-k="ra1" rx="5" class="box" style="opacity:1;x:110px;y:70px;width:210px;height:28px"/>
+      <text data-k="a1" x="0" y="0" style="opacity:1;transform:translate(120px,88px);text-anchor:start;font-size:12px">INV-49755</text>
+      <rect data-k="rb1" rx="5" class="box g" style="opacity:0.3;x:330px;y:70px;width:210px;height:28px"/>
+      <text data-k="b1" x="0" y="0" style="opacity:1;transform:translate(340px,88px);text-anchor:start;font-size:12px">INV-49755</text>
+      <text data-k="n2" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,124px);text-anchor:start;font-size:12px">date</text>
+      <rect data-k="ra2" rx="5" class="box" style="opacity:1;x:110px;y:106px;width:210px;height:28px"/>
+      <text data-k="a2" x="0" y="0" style="opacity:1;transform:translate(120px,124px);text-anchor:start;font-size:12px">2026-09-02</text>
+      <rect data-k="rb2" rx="5" class="box g" style="opacity:0.3;x:330px;y:106px;width:210px;height:28px"/>
+      <text data-k="b2" x="0" y="0" style="opacity:1;transform:translate(340px,124px);text-anchor:start;font-size:12px">2026-09-02</text>
+      <text data-k="n3" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,160px);text-anchor:start;font-size:12px">lines</text>
+      <rect data-k="ra3" rx="5" class="box" style="opacity:1;x:110px;y:142px;width:210px;height:28px"/>
+      <text data-k="a3" x="0" y="0" style="opacity:1;transform:translate(120px,160px);text-anchor:start;font-size:12px">3 lines</text>
+      <rect data-k="rb3" rx="5" class="box g" style="opacity:0.3;x:330px;y:142px;width:210px;height:28px"/>
+      <text data-k="b3" x="0" y="0" style="opacity:1;transform:translate(340px,160px);text-anchor:start;font-size:12px">3 lines</text>
+      <text data-k="n4" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,196px);text-anchor:start;font-size:12px">total</text>
+      <rect data-k="ra4" rx="5" class="box" style="opacity:1;x:110px;y:178px;width:210px;height:28px"/>
+      <text data-k="a4" x="0" y="0" style="opacity:1;transform:translate(120px,196px);text-anchor:start;font-size:12px">$529.00</text>
+      <rect data-k="rb4" rx="5" class="box g" style="opacity:0.3;x:330px;y:178px;width:210px;height:28px"/>
+      <text data-k="b4" x="0" y="0" style="opacity:1;transform:translate(340px,196px);text-anchor:start;font-size:12px">$529.00</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real output of the stand-in model and the real checks in extract.py.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["read correctly","digit misread","line skipped","other date format","field left out"],"interval":1300,"start":0,"notes":["Invoice 0, <b>read correctly<\/b>: accepted automatically.","Invoice 15, <b>digit misread<\/b>: sent to review: lines add up to 159.99, total says 154.99.","Invoice 9, <b>line skipped<\/b>: sent to review: lines add up to 39.48, total says 129.48.","Invoice 6, <b>other date format<\/b>: accepted automatically.","Invoice 11, <b>field left out<\/b>: sent to review: number: Field required."],"frames":[{"h1":{"tx":120,"ty":18,"t":"on the invoice","o":1,"c":"v"},"h2":{"tx":340,"ty":18,"t":"model output","o":1,"c":"v"},"n0":{"tx":0,"ty":52,"t":"vendor","o":1,"c":"v"},"ra0":{"x":110,"y":34,"w":210,"h":28,"o":1,"c":"box"},"a0":{"tx":120,"ty":52,"t":"Litware Labs","o":1,"c":""},"rb0":{"x":330,"y":34,"w":210,"h":28,"o":0.3,"c":"box g"},"b0":{"tx":340,"ty":52,"t":"Litware Labs","o":1,"c":""},"n1":{"tx":0,"ty":88,"t":"number","o":1,"c":"v"},"ra1":{"x":110,"y":70,"w":210,"h":28,"o":1,"c":"box"},"a1":{"tx":120,"ty":88,"t":"INV-49755","o":1,"c":""},"rb1":{"x":330,"y":70,"w":210,"h":28,"o":0.3,"c":"box g"},"b1":{"tx":340,"ty":88,"t":"INV-49755","o":1,"c":""},"n2":{"tx":0,"ty":124,"t":"date","o":1,"c":"v"},"ra2":{"x":110,"y":106,"w":210,"h":28,"o":1,"c":"box"},"a2":{"tx":120,"ty":124,"t":"2026-09-02","o":1,"c":""},"rb2":{"x":330,"y":106,"w":210,"h":28,"o":0.3,"c":"box g"},"b2":{"tx":340,"ty":124,"t":"2026-09-02","o":1,"c":""},"n3":{"tx":0,"ty":160,"t":"lines","o":1,"c":"v"},"ra3":{"x":110,"y":142,"w":210,"h":28,"o":1,"c":"box"},"a3":{"tx":120,"ty":160,"t":"3 lines","o":1,"c":""},"rb3":{"x":330,"y":142,"w":210,"h":28,"o":0.3,"c":"box g"},"b3":{"tx":340,"ty":160,"t":"3 lines","o":1,"c":""},"n4":{"tx":0,"ty":196,"t":"total","o":1,"c":"v"},"ra4":{"x":110,"y":178,"w":210,"h":28,"o":1,"c":"box"},"a4":{"tx":120,"ty":196,"t":"$529.00","o":1,"c":""},"rb4":{"x":330,"y":178,"w":210,"h":28,"o":0.3,"c":"box g"},"b4":{"tx":340,"ty":196,"t":"$529.00","o":1,"c":""}},{"h1":{"tx":120,"ty":18,"t":"on the invoice","o":1,"c":"v"},"h2":{"tx":340,"ty":18,"t":"model output","o":1,"c":"v"},"n0":{"tx":0,"ty":52,"t":"vendor","o":1,"c":"v"},"ra0":{"x":110,"y":34,"w":210,"h":28,"o":1,"c":"box"},"a0":{"tx":120,"ty":52,"t":"Contoso Print","o":1,"c":""},"rb0":{"x":330,"y":34,"w":210,"h":28,"o":0.3,"c":"box g"},"b0":{"tx":340,"ty":52,"t":"Contoso Print","o":1,"c":""},"n1":{"tx":0,"ty":88,"t":"number","o":1,"c":"v"},"ra1":{"x":110,"y":70,"w":210,"h":28,"o":1,"c":"box"},"a1":{"tx":120,"ty":88,"t":"INV-41319","o":1,"c":""},"rb1":{"x":330,"y":70,"w":210,"h":28,"o":0.3,"c":"box g"},"b1":{"tx":340,"ty":88,"t":"INV-41319","o":1,"c":""},"n2":{"tx":0,"ty":124,"t":"date","o":1,"c":"v"},"ra2":{"x":110,"y":106,"w":210,"h":28,"o":1,"c":"box"},"a2":{"tx":120,"ty":124,"t":"2026-01-09","o":1,"c":""},"rb2":{"x":330,"y":106,"w":210,"h":28,"o":0.3,"c":"box g"},"b2":{"tx":340,"ty":124,"t":"2026-01-09","o":1,"c":""},"n3":{"tx":0,"ty":160,"t":"lines","o":1,"c":"v"},"ra3":{"x":110,"y":142,"w":210,"h":28,"o":1,"c":"box"},"a3":{"tx":120,"ty":160,"t":"2 lines","o":1,"c":""},"rb3":{"x":330,"y":142,"w":210,"h":28,"o":0.3,"c":"box g"},"b3":{"tx":340,"ty":160,"t":"2 lines","o":1,"c":""},"n4":{"tx":0,"ty":196,"t":"total","o":1,"c":"v"},"ra4":{"x":110,"y":178,"w":210,"h":28,"o":1,"c":"box"},"a4":{"tx":120,"ty":196,"t":"$159.99","o":1,"c":""},"rb4":{"x":330,"y":178,"w":210,"h":28,"o":0.55,"c":"box o"},"b4":{"tx":340,"ty":196,"t":"$154.99","o":1,"c":""}},{"h1":{"tx":120,"ty":18,"t":"on the invoice","o":1,"c":"v"},"h2":{"tx":340,"ty":18,"t":"model output","o":1,"c":"v"},"n0":{"tx":0,"ty":52,"t":"vendor","o":1,"c":"v"},"ra0":{"x":110,"y":34,"w":210,"h":28,"o":1,"c":"box"},"a0":{"tx":120,"ty":52,"t":"Northwind Supplies","o":1,"c":""},"rb0":{"x":330,"y":34,"w":210,"h":28,"o":0.3,"c":"box g"},"b0":{"tx":340,"ty":52,"t":"Northwind Supplies","o":1,"c":""},"n1":{"tx":0,"ty":88,"t":"number","o":1,"c":"v"},"ra1":{"x":110,"y":70,"w":210,"h":28,"o":1,"c":"box"},"a1":{"tx":120,"ty":88,"t":"INV-54345","o":1,"c":""},"rb1":{"x":330,"y":70,"w":210,"h":28,"o":0.3,"c":"box g"},"b1":{"tx":340,"ty":88,"t":"INV-54345","o":1,"c":""},"n2":{"tx":0,"ty":124,"t":"date","o":1,"c":"v"},"ra2":{"x":110,"y":106,"w":210,"h":28,"o":1,"c":"box"},"a2":{"tx":120,"ty":124,"t":"2026-09-15","o":1,"c":""},"rb2":{"x":330,"y":106,"w":210,"h":28,"o":0.3,"c":"box g"},"b2":{"tx":340,"ty":124,"t":"2026-09-15","o":1,"c":""},"n3":{"tx":0,"ty":160,"t":"lines","o":1,"c":"v"},"ra3":{"x":110,"y":142,"w":210,"h":28,"o":1,"c":"box"},"a3":{"tx":120,"ty":160,"t":"3 lines","o":1,"c":""},"rb3":{"x":330,"y":142,"w":210,"h":28,"o":0.55,"c":"box o"},"b3":{"tx":340,"ty":160,"t":"2 lines","o":1,"c":""},"n4":{"tx":0,"ty":196,"t":"total","o":1,"c":"v"},"ra4":{"x":110,"y":178,"w":210,"h":28,"o":1,"c":"box"},"a4":{"tx":120,"ty":196,"t":"$129.48","o":1,"c":""},"rb4":{"x":330,"y":178,"w":210,"h":28,"o":0.3,"c":"box g"},"b4":{"tx":340,"ty":196,"t":"$129.48","o":1,"c":""}},{"h1":{"tx":120,"ty":18,"t":"on the invoice","o":1,"c":"v"},"h2":{"tx":340,"ty":18,"t":"model output","o":1,"c":"v"},"n0":{"tx":0,"ty":52,"t":"vendor","o":1,"c":"v"},"ra0":{"x":110,"y":34,"w":210,"h":28,"o":1,"c":"box"},"a0":{"tx":120,"ty":52,"t":"Tailspin Freight","o":1,"c":""},"rb0":{"x":330,"y":34,"w":210,"h":28,"o":0.3,"c":"box g"},"b0":{"tx":340,"ty":52,"t":"Tailspin Freight","o":1,"c":""},"n1":{"tx":0,"ty":88,"t":"number","o":1,"c":"v"},"ra1":{"x":110,"y":70,"w":210,"h":28,"o":1,"c":"box"},"a1":{"tx":120,"ty":88,"t":"INV-71637","o":1,"c":""},"rb1":{"x":330,"y":70,"w":210,"h":28,"o":0.3,"c":"box g"},"b1":{"tx":340,"ty":88,"t":"INV-71637","o":1,"c":""},"n2":{"tx":0,"ty":124,"t":"date","o":1,"c":"v"},"ra2":{"x":110,"y":106,"w":210,"h":28,"o":1,"c":"box"},"a2":{"tx":120,"ty":124,"t":"2026-07-11","o":1,"c":""},"rb2":{"x":330,"y":106,"w":210,"h":28,"o":0.55,"c":"box o"},"b2":{"tx":340,"ty":124,"t":"11/07/2026","o":1,"c":""},"n3":{"tx":0,"ty":160,"t":"lines","o":1,"c":"v"},"ra3":{"x":110,"y":142,"w":210,"h":28,"o":1,"c":"box"},"a3":{"tx":120,"ty":160,"t":"4 lines","o":1,"c":""},"rb3":{"x":330,"y":142,"w":210,"h":28,"o":0.3,"c":"box g"},"b3":{"tx":340,"ty":160,"t":"4 lines","o":1,"c":""},"n4":{"tx":0,"ty":196,"t":"total","o":1,"c":"v"},"ra4":{"x":110,"y":178,"w":210,"h":28,"o":1,"c":"box"},"a4":{"tx":120,"ty":196,"t":"$222.40","o":1,"c":""},"rb4":{"x":330,"y":178,"w":210,"h":28,"o":0.3,"c":"box g"},"b4":{"tx":340,"ty":196,"t":"$222.40","o":1,"c":""}},{"h1":{"tx":120,"ty":18,"t":"on the invoice","o":1,"c":"v"},"h2":{"tx":340,"ty":18,"t":"model output","o":1,"c":"v"},"n0":{"tx":0,"ty":52,"t":"vendor","o":1,"c":"v"},"ra0":{"x":110,"y":34,"w":210,"h":28,"o":1,"c":"box"},"a0":{"tx":120,"ty":52,"t":"Contoso Print","o":1,"c":""},"rb0":{"x":330,"y":34,"w":210,"h":28,"o":0.3,"c":"box g"},"b0":{"tx":340,"ty":52,"t":"Contoso Print","o":1,"c":""},"n1":{"tx":0,"ty":88,"t":"number","o":1,"c":"v"},"ra1":{"x":110,"y":70,"w":210,"h":28,"o":1,"c":"box"},"a1":{"tx":120,"ty":88,"t":"INV-34203","o":1,"c":""},"rb1":{"x":330,"y":70,"w":210,"h":28,"o":0.55,"c":"box o"},"b1":{"tx":340,"ty":88,"t":"(missing)","o":1,"c":""},"n2":{"tx":0,"ty":124,"t":"date","o":1,"c":"v"},"ra2":{"x":110,"y":106,"w":210,"h":28,"o":1,"c":"box"},"a2":{"tx":120,"ty":124,"t":"2026-09-20","o":1,"c":""},"rb2":{"x":330,"y":106,"w":210,"h":28,"o":0.3,"c":"box g"},"b2":{"tx":340,"ty":124,"t":"2026-09-20","o":1,"c":""},"n3":{"tx":0,"ty":160,"t":"lines","o":1,"c":"v"},"ra3":{"x":110,"y":142,"w":210,"h":28,"o":1,"c":"box"},"a3":{"tx":120,"ty":160,"t":"3 lines","o":1,"c":""},"rb3":{"x":330,"y":142,"w":210,"h":28,"o":0.3,"c":"box g"},"b3":{"tx":340,"ty":160,"t":"3 lines","o":1,"c":""},"n4":{"tx":0,"ty":196,"t":"total","o":1,"c":"v"},"ra4":{"x":110,"y":178,"w":210,"h":28,"o":1,"c":"box"},"a4":{"tx":120,"ty":196,"t":"$570.95","o":1,"c":""},"rb4":{"x":330,"y":178,"w":210,"h":28,"o":0.3,"c":"box g"},"b4":{"tx":340,"ty":196,"t":"$570.95","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>A different date format is not an error at all once the validator knows both formats: it is normalised and accepted.</li>
+    <li>A misread digit and a skipped line both break the sum check, so they reach a person instead of the accounts system.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why would schema validation alone not catch a misread total?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A misread total such as 154.99 instead of 159.99 is still a valid number of the right type. Only a check that relates fields, here lines against total, shows that it cannot be right.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why was the day/month/year date not counted as an error?</span><span class="chev"></span></summary>
+    <div class="ans"><p>It is the same date written differently. The validator knows both formats used on these invoices and converts both to one date value, so the accepted result matches the truth.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "Design an invoice extraction pipeline with an LLM."</span><span class="chev"></span></summary>
+    <div class="ans"><p>Use the text layer when there is one and a vision model for scans; extract into a schema with structured output; normalise formats in validators; cross-check fields (sums, dates, IDs, known vendors); auto-accept only what passes, route the rest to review with the reason and the field location; track accepted-but-wrong and review rates on a labelled set; and feed corrected reviews back into the evaluation set.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>The model reads; code decides what can be trusted.</p>
+  <ul>
+    <li>Images go into chat messages as content parts, often as base64 data URLs.</li>
+    <li>Validators normalise formats; cross-checks between fields catch errors that look valid.</li>
+    <li>Here: 23 of 40 raw outputs exactly right, 26 accepted with no errors, 14 sent to review.</li>
+    <li>Track "accepted but wrong" separately from "sent to review".</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>image embeddings</strong>. Putting images and text in one vector space, the CLIP way.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

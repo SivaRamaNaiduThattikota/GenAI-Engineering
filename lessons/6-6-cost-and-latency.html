@@ -31,7 +31,7 @@
   <ul>
     <li><strong>Cost</strong> ≈ calls × (input tokens × input price + output tokens × output price).</li>
     <li><strong>Latency</strong> ≈ fixed overhead + a little per input token + a lot per output token.</li>
-    <li><strong>Time to first token</strong> (how soon the user sees something) depends on overhead and prefill; streaming (lesson 3.5) shows the answer while the rest is written.</li>
+    <li><strong>Time to first token</strong> (how soon the user sees something) depends on overhead and prefill; streaming (lesson 3.4) shows the answer while the rest is written.</li>
   </ul>
   <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Prompt caching</strong> lets a provider reuse the processed form of a prompt prefix it has seen recently, so repeated prefixes (system prompt, examples, a long document) are billed at a fraction of the input price and skip most of the prefill. A <strong>response cache</strong> is your own store of finished answers, keyed by the question, so a repeated question makes no model call at all.</p></div></div>
 </section>

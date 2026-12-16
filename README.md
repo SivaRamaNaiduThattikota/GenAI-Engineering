@@ -57,6 +57,13 @@ Live site: https://sivaramanaiduthattikota.github.io/GenAI-Engineering/
 - 6.7 Deployment
 - 6.8 Monitoring
 - 6.9 Milestone: test, improve and deploy
+- 7.1 How models see images
+- 7.2 Vision-language tasks
+- 7.3 Image embeddings
+- 7.4 Speech
+- 7.5 Image generation
+- 7.6 Multimodal retrieval
+- 7.7 Milestone: from scans to data
 
 ## Running locally
 

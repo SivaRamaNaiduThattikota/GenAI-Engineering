@@ -1,0 +1,1097 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>7.5 · Image generation</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l7-5" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 7 · Multimodal models</span></div>
+  <h1>7.5 Image generation</h1>
+  <p>Language models generate one token at a time. Most image generators work differently: they start from pure noise and remove it step by step until a picture is left. This lesson builds a complete diffusion model in NumPy for 2D points instead of pixels, so every part is visible: the noise schedule, the network that predicts noise, the sampling loop, and classifier-free guidance, the trick that makes generators follow the prompt.</p>
+  <div class="chips"><span class="chip">~50 min</span><span class="chip">Stage 7</span><span class="chip">1 real run</span><span class="chip">NumPy</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="idea">
+  <h2><span class="n">1</span>Learning to remove noise</h2>
+  <p>Take a training example and add a little random noise, then a little more, for many steps, until nothing of the original is left. Undoing all of that at once is impossible, but undoing <em>one</em> small step is a learnable regression problem: given the noisy version and the step number, predict the noise that was added. A network that can do this for every step can start from pure noise and walk backwards to a new example that looks like the training data.</p>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 160" role="img" aria-label="Training points with growing amounts of noise at four steps">
+      <rect x="8" y="10" width="148" height="120" rx="10" class="box"/>
+      <circle cx="69.6" cy="73.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="37.9" cy="89.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="44.8" cy="49.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="70.1" cy="78.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="31.0" cy="80.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="70.8" cy="72.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="57.8" cy="50.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="69.1" cy="60.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="71.2" cy="64.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="42.4" cy="49.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="70.9" cy="65.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="70.6" cy="76.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="44.0" cy="90.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="51.6" cy="91.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="27.9" cy="62.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="49.3" cy="91.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="43.7" cy="48.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="58.0" cy="90.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="68.2" cy="80.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="66.0" cy="56.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="31.0" cy="79.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="27.7" cy="66.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="28.9" cy="61.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="34.4" cy="58.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="35.6" cy="54.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="69.3" cy="80.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="71.1" cy="65.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="61.8" cy="52.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="64.8" cy="85.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="30.6" cy="57.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="53.3" cy="92.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="54.6" cy="49.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="62.4" cy="53.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="72.8" cy="67.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="58.3" cy="50.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="28.3" cy="67.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="36.0" cy="87.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="61.4" cy="89.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="65.7" cy="55.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="32.9" cy="57.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="31.3" cy="80.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="30.0" cy="75.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="47.0" cy="48.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="29.2" cy="65.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="70.7" cy="75.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="33.9" cy="55.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="41.8" cy="90.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="68.0" cy="83.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="44.5" cy="90.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="69.8" cy="72.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="28.1" cy="72.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="31.7" cy="56.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="26.9" cy="73.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="32.5" cy="82.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="30.5" cy="79.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="71.3" cy="72.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="29.1" cy="64.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="49.2" cy="48.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="66.3" cy="56.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="54.8" cy="47.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="63.5" cy="85.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="65.2" cy="86.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="70.1" cy="76.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="69.7" cy="67.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="29.8" cy="79.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="29.3" cy="73.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="40.4" cy="89.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="46.4" cy="46.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="66.4" cy="81.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="45.6" cy="48.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="70.8" cy="69.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="31.2" cy="80.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="56.5" cy="89.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="67.3" cy="82.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="66.1" cy="83.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="59.9" cy="51.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="28.7" cy="76.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="67.9" cy="58.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="64.3" cy="53.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="55.1" cy="91.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="129.5" cy="70.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.3" cy="72.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="128.9" cy="70.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="115.5" cy="69.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="113.6" cy="65.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="134.0" cy="70.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="105.2" cy="68.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="94.3" cy="69.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="113.9" cy="82.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="99.6" cy="71.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.8" cy="88.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="111.4" cy="70.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="94.2" cy="68.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="115.1" cy="61.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="105.2" cy="69.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="96.3" cy="69.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="115.7" cy="86.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.2" cy="85.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="115.5" cy="69.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="113.1" cy="62.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="102.5" cy="69.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="102.7" cy="71.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="113.3" cy="70.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="115.0" cy="82.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.7" cy="90.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="129.4" cy="69.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.2" cy="72.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.0" cy="89.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="103.9" cy="70.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="113.3" cy="47.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="116.5" cy="69.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="100.1" cy="70.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.6" cy="55.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="101.0" cy="69.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="113.2" cy="67.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.1" cy="56.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.6" cy="76.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.6" cy="70.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="108.7" cy="69.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="113.4" cy="83.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="115.1" cy="64.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="109.1" cy="70.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="115.0" cy="71.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.4" cy="72.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="95.5" cy="71.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="113.1" cy="53.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.5" cy="69.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="113.6" cy="77.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="123.5" cy="70.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.2" cy="67.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.7" cy="75.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="113.1" cy="73.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="112.8" cy="51.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="99.5" cy="71.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="117.3" cy="69.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.5" cy="66.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="113.9" cy="62.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="95.7" cy="69.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="113.4" cy="79.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.3" cy="54.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="115.2" cy="56.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="115.7" cy="80.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.6" cy="75.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="128.0" cy="70.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="96.8" cy="69.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="96.2" cy="70.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="110.6" cy="70.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.1" cy="60.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="124.0" cy="69.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.9" cy="89.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.4" cy="49.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.5" cy="68.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.2" cy="70.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="114.5" cy="82.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="115.2" cy="84.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="113.0" cy="88.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="118.6" cy="71.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="98.0" cy="70.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="103.6" cy="68.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="119.5" cy="69.9" r="1.8" style="fill:var(--accent)"/>
+      <text x="82" y="148" style="text-anchor:middle;font-size:11.5px">t = 0: 1.00 signal</text>
+      <rect x="166" y="10" width="148" height="120" rx="10" class="box"/>
+      <circle cx="240.9" cy="66.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="200.5" cy="86.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="214.7" cy="46.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="229.1" cy="86.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="189.8" cy="84.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="224.5" cy="76.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="216.4" cy="53.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="232.9" cy="69.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="228.4" cy="52.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="201.9" cy="42.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="236.6" cy="57.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="233.7" cy="84.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="201.2" cy="92.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="201.0" cy="93.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="179.8" cy="72.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="209.9" cy="91.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="198.4" cy="54.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="213.5" cy="92.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="224.3" cy="79.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="221.6" cy="54.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="193.4" cy="76.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="183.5" cy="70.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="191.5" cy="63.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="193.5" cy="74.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="177.8" cy="52.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="229.5" cy="70.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="233.8" cy="64.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="220.5" cy="61.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="228.5" cy="89.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="192.6" cy="57.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="213.6" cy="86.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="210.4" cy="52.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="215.1" cy="56.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="241.6" cy="70.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="224.3" cy="45.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="192.5" cy="62.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="188.9" cy="84.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="229.8" cy="92.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="224.2" cy="59.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="194.1" cy="64.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="201.2" cy="82.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="179.5" cy="63.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="212.4" cy="46.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="192.3" cy="67.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="227.6" cy="71.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="199.1" cy="50.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="202.4" cy="92.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="225.6" cy="75.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="212.8" cy="92.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="225.2" cy="64.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="192.4" cy="68.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="182.7" cy="58.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="183.1" cy="72.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="181.0" cy="74.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="191.4" cy="76.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="222.3" cy="72.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="197.1" cy="74.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="210.2" cy="44.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="220.3" cy="52.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="211.5" cy="40.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="224.8" cy="82.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="236.4" cy="80.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="237.0" cy="83.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="224.0" cy="62.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="195.1" cy="79.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="193.6" cy="80.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="200.7" cy="96.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="207.4" cy="50.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="220.6" cy="80.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="216.0" cy="54.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="225.4" cy="62.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="187.8" cy="69.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="216.6" cy="87.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="227.4" cy="71.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="229.0" cy="80.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="220.1" cy="61.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="182.7" cy="66.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="231.1" cy="55.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="226.9" cy="57.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="216.1" cy="96.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="288.6" cy="74.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="269.8" cy="69.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="283.9" cy="66.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="275.6" cy="67.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="279.6" cy="75.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="280.1" cy="66.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="268.3" cy="56.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="257.3" cy="64.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="265.5" cy="77.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="261.4" cy="77.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="266.3" cy="89.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="269.8" cy="88.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="252.6" cy="68.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="271.3" cy="59.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="265.4" cy="75.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="256.3" cy="71.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="266.9" cy="85.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="280.7" cy="94.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="262.1" cy="79.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="283.0" cy="64.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="259.7" cy="74.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="254.4" cy="83.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="271.2" cy="68.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="259.4" cy="88.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="267.2" cy="90.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="287.1" cy="63.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="279.8" cy="66.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="279.3" cy="96.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="257.8" cy="63.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="272.3" cy="47.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="260.2" cy="81.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="261.9" cy="68.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="269.8" cy="59.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="248.1" cy="67.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="276.7" cy="56.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="271.9" cy="58.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="264.8" cy="68.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="282.7" cy="74.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="267.6" cy="68.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="266.9" cy="98.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="269.8" cy="61.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="257.1" cy="75.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="251.3" cy="62.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="274.9" cy="72.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="251.4" cy="75.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="270.1" cy="56.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="270.1" cy="69.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="271.6" cy="67.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="271.1" cy="69.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="267.1" cy="75.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="256.5" cy="71.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="264.0" cy="77.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="272.9" cy="59.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="256.8" cy="71.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="279.8" cy="63.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="266.0" cy="61.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="270.7" cy="62.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="251.7" cy="65.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="262.9" cy="78.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="278.9" cy="57.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="285.3" cy="61.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="274.1" cy="83.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="267.7" cy="81.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="281.1" cy="70.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="249.3" cy="64.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="263.7" cy="80.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="273.2" cy="69.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="272.9" cy="45.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="288.2" cy="67.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="273.4" cy="103.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="276.6" cy="55.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="272.8" cy="68.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="277.6" cy="58.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="277.6" cy="73.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="270.5" cy="81.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="275.1" cy="96.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="288.8" cy="75.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="247.6" cy="59.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="274.8" cy="73.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="273.2" cy="49.8" r="1.8" style="fill:var(--accent)"/>
+      <text x="240" y="148" style="text-anchor:middle;font-size:11.5px">t = 10: 0.97 signal</text>
+      <rect x="324" y="10" width="148" height="120" rx="10" class="box"/>
+      <circle cx="390.3" cy="105.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="353.1" cy="52.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="379.4" cy="41.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="409.1" cy="65.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="352.1" cy="104.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="396.5" cy="90.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="378.2" cy="25.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="396.8" cy="61.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="390.6" cy="53.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="382.2" cy="76.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="392.5" cy="37.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="401.6" cy="87.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="356.6" cy="120.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="361.2" cy="59.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="354.4" cy="77.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="362.9" cy="89.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="366.0" cy="58.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="366.5" cy="75.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="412.9" cy="87.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="376.3" cy="39.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="333.2" cy="87.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="349.4" cy="64.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="351.9" cy="78.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="365.7" cy="80.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="332.5" cy="91.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="400.3" cy="106.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="396.7" cy="55.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="395.6" cy="58.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="375.0" cy="81.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="347.1" cy="81.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="396.1" cy="102.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="406.4" cy="45.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="374.7" cy="49.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="411.2" cy="91.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="363.8" cy="71.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="358.5" cy="61.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="362.3" cy="95.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="372.8" cy="64.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="404.0" cy="56.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="337.4" cy="49.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="363.1" cy="73.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="385.7" cy="60.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="354.5" cy="69.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="379.6" cy="62.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="403.8" cy="76.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="344.4" cy="53.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="393.4" cy="79.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="369.6" cy="84.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="361.4" cy="82.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="406.8" cy="37.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="360.9" cy="77.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="361.2" cy="57.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="349.1" cy="71.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="360.5" cy="97.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="367.7" cy="81.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="375.0" cy="62.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="349.8" cy="34.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="381.8" cy="50.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="374.5" cy="65.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="392.2" cy="62.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="397.0" cy="115.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="389.4" cy="67.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="395.8" cy="73.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="406.4" cy="81.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="341.9" cy="74.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="377.6" cy="64.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="363.1" cy="79.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="378.5" cy="71.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="340.1" cy="94.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="345.6" cy="61.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="370.5" cy="82.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="366.3" cy="75.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="378.8" cy="56.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="379.7" cy="84.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="408.2" cy="98.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="354.9" cy="31.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="363.2" cy="63.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="398.8" cy="44.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="377.9" cy="56.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="360.1" cy="82.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="441.0" cy="76.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="436.2" cy="21.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="417.9" cy="54.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="442.2" cy="49.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="411.9" cy="44.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="451.7" cy="70.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="412.6" cy="63.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="426.0" cy="52.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="463.7" cy="83.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="424.7" cy="75.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="439.5" cy="80.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="413.3" cy="89.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="397.6" cy="63.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="451.3" cy="47.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="398.9" cy="75.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="412.1" cy="69.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="427.9" cy="68.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="428.5" cy="92.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="393.7" cy="73.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="395.9" cy="65.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="420.3" cy="90.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="412.5" cy="76.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="454.1" cy="63.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="392.3" cy="72.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="430.3" cy="90.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="428.1" cy="60.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="433.4" cy="66.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="405.5" cy="90.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="388.3" cy="96.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="412.1" cy="71.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="416.3" cy="30.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="418.7" cy="86.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="386.1" cy="74.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="387.7" cy="108.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="432.5" cy="77.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="426.1" cy="74.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="427.5" cy="76.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="403.0" cy="75.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="439.7" cy="87.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="399.2" cy="88.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="400.1" cy="72.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="430.1" cy="64.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="441.7" cy="77.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="420.9" cy="67.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="433.2" cy="89.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="443.3" cy="96.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="403.3" cy="64.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="423.5" cy="41.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="425.3" cy="85.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="425.7" cy="81.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="448.0" cy="45.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="434.3" cy="62.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="412.7" cy="53.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="412.7" cy="83.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="437.5" cy="55.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="419.4" cy="69.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="376.0" cy="50.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="420.7" cy="101.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="404.6" cy="73.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="452.6" cy="47.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="402.3" cy="47.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="445.9" cy="91.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="389.9" cy="54.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="399.7" cy="71.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="400.7" cy="49.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="445.3" cy="56.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="421.0" cy="58.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="441.3" cy="96.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="444.9" cy="91.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="428.1" cy="51.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="438.8" cy="51.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="460.3" cy="76.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="408.5" cy="77.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="413.3" cy="67.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="409.3" cy="81.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="443.0" cy="53.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="414.5" cy="46.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="437.1" cy="97.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="434.5" cy="66.2" r="1.8" style="fill:var(--accent)"/>
+      <text x="398" y="148" style="text-anchor:middle;font-size:11.5px">t = 30: 0.79 signal</text>
+      <rect x="482" y="10" width="148" height="120" rx="10" class="box"/>
+      <circle cx="547.8" cy="86.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="554.7" cy="60.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="561.5" cy="30.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="582.8" cy="85.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="532.7" cy="47.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="537.4" cy="64.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="568.0" cy="39.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="570.0" cy="29.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="543.9" cy="50.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="536.4" cy="62.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="559.6" cy="93.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="486.1" cy="43.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="564.0" cy="66.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="536.0" cy="79.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="565.3" cy="67.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="585.9" cy="67.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="532.1" cy="50.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="538.2" cy="64.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="507.3" cy="79.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="570.8" cy="85.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="552.3" cy="54.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="554.6" cy="20.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="545.9" cy="73.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="548.9" cy="121.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="512.0" cy="53.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="546.9" cy="32.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="553.8" cy="73.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="582.9" cy="60.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="598.6" cy="98.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="564.7" cy="50.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="569.6" cy="39.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="582.5" cy="66.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="540.5" cy="41.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="557.8" cy="42.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="592.0" cy="61.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="529.4" cy="74.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="575.6" cy="75.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="588.2" cy="68.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="560.7" cy="83.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="552.1" cy="37.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="545.5" cy="77.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="533.5" cy="47.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="514.7" cy="83.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="578.7" cy="29.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="551.1" cy="42.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="500.8" cy="46.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="562.6" cy="102.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="508.8" cy="82.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="561.8" cy="60.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="559.7" cy="47.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="572.4" cy="105.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="543.5" cy="81.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="581.0" cy="82.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="580.8" cy="67.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="616.7" cy="70.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="556.8" cy="71.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="541.4" cy="90.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="550.9" cy="49.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="528.7" cy="45.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="576.5" cy="74.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="549.2" cy="91.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="549.0" cy="90.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="589.7" cy="24.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="545.6" cy="70.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="502.0" cy="83.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="563.0" cy="63.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="557.6" cy="44.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="558.2" cy="80.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="597.3" cy="119.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="524.9" cy="89.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="533.4" cy="90.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="548.7" cy="89.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="553.9" cy="54.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="556.1" cy="67.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="529.6" cy="98.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="544.5" cy="45.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="565.3" cy="39.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="581.6" cy="38.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="532.6" cy="38.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="580.2" cy="14.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="574.5" cy="61.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="556.4" cy="65.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="514.6" cy="76.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="557.7" cy="42.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="542.6" cy="66.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="606.9" cy="83.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="579.8" cy="83.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="556.1" cy="58.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="581.3" cy="82.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="531.5" cy="30.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="563.5" cy="48.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="581.7" cy="49.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="551.9" cy="72.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="516.6" cy="64.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="544.9" cy="70.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="608.7" cy="52.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="560.2" cy="107.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="578.3" cy="29.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="536.8" cy="57.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="544.1" cy="73.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="548.2" cy="112.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="545.0" cy="112.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="595.6" cy="43.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="559.9" cy="63.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="561.4" cy="64.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="563.9" cy="76.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="554.3" cy="106.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="531.4" cy="85.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="564.2" cy="77.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="609.3" cy="74.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="548.2" cy="58.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="586.0" cy="19.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="583.6" cy="85.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="554.2" cy="41.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="565.7" cy="47.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="556.9" cy="27.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="597.2" cy="39.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="562.7" cy="111.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="523.4" cy="61.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="546.2" cy="39.0" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="584.3" cy="82.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="575.9" cy="68.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="552.0" cy="39.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="589.1" cy="81.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="534.4" cy="103.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="521.8" cy="34.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="609.3" cy="63.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="587.0" cy="86.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="557.6" cy="45.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="567.6" cy="70.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="515.6" cy="105.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="547.4" cy="83.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="557.8" cy="85.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="553.7" cy="67.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="573.0" cy="66.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="543.6" cy="76.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="583.1" cy="75.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="534.0" cy="94.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="566.9" cy="53.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="591.5" cy="78.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="595.4" cy="78.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="554.2" cy="84.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="571.7" cy="41.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="557.2" cy="82.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="518.5" cy="65.4" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="550.2" cy="73.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="543.3" cy="92.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="547.9" cy="59.1" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="584.2" cy="68.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="567.5" cy="74.5" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="555.7" cy="105.3" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="582.1" cy="54.8" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="597.1" cy="86.6" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="562.2" cy="94.9" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="565.6" cy="72.7" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="575.4" cy="73.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="575.0" cy="82.2" r="1.8" style="fill:var(--accent)"/>
+      <circle cx="575.0" cy="77.3" r="1.8" style="fill:var(--accent)"/>
+      <text x="556" y="148" style="text-anchor:middle;font-size:11.5px">t = 99: 0.07 signal</text>
+    </svg></div>
+    <figcaption>The forward process on the training points. At each step a little noise is added; by step 99 only 0.07 of the original signal is left and the points look like pure noise. The network learns to undo one step at a time.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> A <strong>diffusion model</strong> learns to reverse a fixed noising process. Training: pick an example <code>x0</code>, a step <code>t</code> and noise <code>ε</code>, form <code>x_t = √ᾱ_t · x0 + √(1 − ᾱ_t) · ε</code>, and train a network to predict <code>ε</code> from <code>x_t</code> and <code>t</code> (mean squared error). Sampling: start from noise and apply the learned denoising step <code>T</code> times. Text-to-image models add the prompt as a condition, usually as text-encoder vectors (lesson 7.3).</p></div></div>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">2</span>A diffusion model for points</h2>
+  <p>The "images" are points in 2D: class 0 lies on a ring on the left, class 1 on a cross on the right. A real image model does the same with every pixel value of an image, or with a compressed version of it (a "latent").</p>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">diffusion.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 99 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> numpy <span class="tk-k">as</span> np
+
+rng = np.random.default_rng(<span class="tk-n">0</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">data</span>(n, label):
+    <span class="tk-s">"""Class 0: points on a ring on the left. Class 1: points on a cross on the right."""</span>
+    <span class="tk-k">if</span> label == <span class="tk-n">0</span>:
+        a = rng.uniform(<span class="tk-n">0</span>, <span class="tk-n">2</span> * np.pi, n)
+        <span class="tk-k">return</span> np.c_[-<span class="tk-n">1.2</span> + <span class="tk-n">0.8</span> * np.cos(a), <span class="tk-n">0.8</span> * np.sin(a)] + rng.normal(<span class="tk-n">0</span>, <span class="tk-n">0.03</span>, (n, <span class="tk-n">2</span>))
+    u, horiz = rng.uniform(-<span class="tk-n">0.8</span>, <span class="tk-n">0.8</span>, n), rng.random(n) &lt; <span class="tk-n">0.5</span>
+    <span class="tk-k">return</span> np.c_[<span class="tk-n">1.2</span> + np.where(horiz, u, <span class="tk-n">0</span>), np.where(horiz, <span class="tk-n">0</span>, u)] + rng.normal(<span class="tk-n">0</span>, <span class="tk-n">0.03</span>, (n, <span class="tk-n">2</span>))
+
+
+T = <span class="tk-n">100</span>
+betas = np.linspace(<span class="tk-n">1e-4</span>, <span class="tk-n">0.1</span>, T)
+abar = np.cumprod(<span class="tk-n">1</span> - betas)                             <span class="tk-c"># how much of the original survives after t steps</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">features</span>(x, t, label):
+    <span class="tk-s">"""Network input: the noisy point, the step number as sines and cosines, and the class (2 = no class)."""</span>
+    k = np.arange(<span class="tk-n">4</span>)
+    ang = t[:, <span class="tk-k">None</span>] / T * np.pi * <span class="tk-n">2</span> ** k
+    <span class="tk-k">return</span> np.c_[x, np.sin(ang), np.cos(ang), np.eye(<span class="tk-n">3</span>)[label]]
+
+
+sizes = [<span class="tk-n">13</span>, <span class="tk-n">128</span>, <span class="tk-n">128</span>, <span class="tk-n">2</span>]
+W = [rng.normal(<span class="tk-n">0</span>, np.sqrt(<span class="tk-n">2</span> / a), (a, b)) <span class="tk-k">for</span> a, b <span class="tk-k">in</span> <span class="tk-f">zip</span>(sizes, sizes[<span class="tk-n">1</span>:])]
+bs = [np.zeros(b) <span class="tk-k">for</span> b <span class="tk-k">in</span> sizes[<span class="tk-n">1</span>:]]
+m = [np.zeros_like(w) <span class="tk-k">for</span> w <span class="tk-k">in</span> W + bs]
+v = [np.zeros_like(w) <span class="tk-k">for</span> w <span class="tk-k">in</span> W + bs]
+
+
+<span class="tk-k">def</span> <span class="tk-f">net</span>(h):
+    acts = [h]
+    <span class="tk-k">for</span> i, (w, b) <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(<span class="tk-f">zip</span>(W, bs)):
+        h = h @ w + b
+        <span class="tk-k">if</span> i &lt; <span class="tk-f">len</span>(W) - <span class="tk-n">1</span>:
+            h = np.maximum(h, <span class="tk-n">0</span>)
+        acts.append(h)
+    <span class="tk-k">return</span> h, acts
+
+
+<span class="tk-k">for</span> step <span class="tk-k">in</span> <span class="tk-f">range</span>(<span class="tk-n">1</span>, <span class="tk-n">6001</span>):
+    label = rng.integers(<span class="tk-n">0</span>, <span class="tk-n">2</span>, <span class="tk-n">256</span>)
+    x0 = np.where(label[:, <span class="tk-k">None</span>] == <span class="tk-n">0</span>, data(<span class="tk-n">256</span>, <span class="tk-n">0</span>), data(<span class="tk-n">256</span>, <span class="tk-n">1</span>))
+    t = rng.integers(<span class="tk-n">0</span>, T, <span class="tk-n">256</span>)
+    eps = rng.normal(size=(<span class="tk-n">256</span>, <span class="tk-n">2</span>))
+    xt = np.sqrt(abar[t])[:, <span class="tk-k">None</span>] * x0 + np.sqrt(<span class="tk-n">1</span> - abar[t])[:, <span class="tk-k">None</span>] * eps   <span class="tk-c"># forward process: add noise</span>
+    label = np.where(rng.random(<span class="tk-n">256</span>) &lt; <span class="tk-n">0.2</span>, <span class="tk-n">2</span>, label)    <span class="tk-c"># sometimes hide the class, for guidance later</span>
+    pred, acts = net(features(xt, t, label))
+    g = <span class="tk-n">2</span> * (pred - eps) / <span class="tk-f">len</span>(eps)                      <span class="tk-c"># the network learns to predict the noise that was added</span>
+    grads_W, grads_b = [], []
+    <span class="tk-k">for</span> i <span class="tk-k">in</span> <span class="tk-f">reversed</span>(<span class="tk-f">range</span>(<span class="tk-f">len</span>(W))):
+        grads_W.insert(<span class="tk-n">0</span>, acts[i].T @ g)
+        grads_b.insert(<span class="tk-n">0</span>, g.sum(<span class="tk-n">0</span>))
+        g = g @ W[i].T * (acts[i] &gt; <span class="tk-n">0</span>) <span class="tk-k">if</span> i <span class="tk-k">else</span> g
+    <span class="tk-k">for</span> j, (p, gr) <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(<span class="tk-f">zip</span>(W + bs, grads_W + grads_b)):  <span class="tk-c"># Adam</span>
+        m[j] = <span class="tk-n">0.9</span> * m[j] + <span class="tk-n">0.1</span> * gr
+        v[j] = <span class="tk-n">0.999</span> * v[j] + <span class="tk-n">0.001</span> * gr ** <span class="tk-n">2</span>
+        p -= <span class="tk-n">2e-3</span> * (m[j] / (<span class="tk-n">1</span> - <span class="tk-n">0.9</span> ** step)) / (np.sqrt(v[j] / (<span class="tk-n">1</span> - <span class="tk-n">0.999</span> ** step)) + <span class="tk-n">1e-8</span>)
+    <span class="tk-k">if</span> step % <span class="tk-n">2000</span> == <span class="tk-n">0</span>:
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">step </span>{step}<span class="tk-s">  noise-prediction loss </span>{np.mean((pred - eps) ** <span class="tk-n">2</span>):<span class="tk-s">.3f</span>}<span class="tk-s">"</span>)
+
+
+<span class="tk-k">def</span> <span class="tk-f">sample</span>(n, label, guidance=<span class="tk-n">0.0</span>, keep=()):
+    <span class="tk-s">"""Start from pure noise and remove a little predicted noise at each of the T steps."""</span>
+    x = rng.normal(size=(n, <span class="tk-n">2</span>))
+    path = {}
+    <span class="tk-k">for</span> t <span class="tk-k">in</span> <span class="tk-f">reversed</span>(<span class="tk-f">range</span>(T)):
+        tt = np.full(n, t)
+        e = net(features(x, tt, np.full(n, label)))[<span class="tk-n">0</span>]
+        <span class="tk-k">if</span> guidance:
+            e_free = net(features(x, tt, np.full(n, <span class="tk-n">2</span>)))[<span class="tk-n">0</span>]
+            e = e_free + (<span class="tk-n">1</span> + guidance) * (e - e_free)   <span class="tk-c"># classifier-free guidance</span>
+        x = (x - betas[t] / np.sqrt(<span class="tk-n">1</span> - abar[t]) * e) / np.sqrt(<span class="tk-n">1</span> - betas[t])
+        <span class="tk-k">if</span> t:
+            x += np.sqrt(betas[t]) * rng.normal(size=x.shape)
+        <span class="tk-k">if</span> t <span class="tk-k">in</span> keep:
+            path[t] = x.copy()
+    <span class="tk-k">return</span> x, path
+
+
+<span class="tk-k">def</span> <span class="tk-f">on_shape</span>(x, label, tol=<span class="tk-n">0.15</span>):
+    <span class="tk-k">if</span> label == <span class="tk-n">0</span>:
+        <span class="tk-k">return</span> np.abs(np.hypot(x[:, <span class="tk-n">0</span>] + <span class="tk-n">1.2</span>, x[:, <span class="tk-n">1</span>]) - <span class="tk-n">0.8</span>) &lt; tol
+    near_h = (np.abs(x[:, <span class="tk-n">1</span>]) &lt; tol) &amp; (np.abs(x[:, <span class="tk-n">0</span>] - <span class="tk-n">1.2</span>) &lt; <span class="tk-n">0.8</span> + tol)
+    near_v = (np.abs(x[:, <span class="tk-n">0</span>] - <span class="tk-n">1.2</span>) &lt; tol) &amp; (np.abs(x[:, <span class="tk-n">1</span>]) &lt; <span class="tk-n">0.8</span> + tol)
+    <span class="tk-k">return</span> near_h | near_v
+
+
+noise = rng.normal(size=(<span class="tk-n">500</span>, <span class="tk-n">2</span>))
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\npure noise on the ring: </span>{on_shape(noise, <span class="tk-n">0</span>).mean():<span class="tk-s">.0%</span>}<span class="tk-s">   on the cross: </span>{on_shape(noise, <span class="tk-n">1</span>).mean():<span class="tk-s">.0%</span>}<span class="tk-s">"</span>)
+<span class="tk-k">for</span> label, name <span class="tk-k">in</span> [(<span class="tk-n">0</span>, <span class="tk-s">"ring"</span>), (<span class="tk-n">1</span>, <span class="tk-s">"cross"</span>)]:
+    <span class="tk-k">for</span> w <span class="tk-k">in</span> (<span class="tk-n">0.0</span>, <span class="tk-n">2.0</span>):
+        x, _ = sample(<span class="tk-n">500</span>, label, w)
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">asked for the </span>{name:<span class="tk-s">5s</span>}<span class="tk-s"> guidance </span>{w:<span class="tk-s">.0f</span>}<span class="tk-s">: on the </span>{name}<span class="tk-s"> </span>{on_shape(x, label).mean():<span class="tk-s">4.0%</span>}<span class="tk-s">, on the other shape </span>{on_shape(x, <span class="tk-n">1</span> - label).mean():<span class="tk-s">3.0%</span>}<span class="tk-s">"</span>)
+x, _ = sample(<span class="tk-n">500</span>, <span class="tk-n">2</span>)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">no class given: ring </span>{on_shape(x, <span class="tk-n">0</span>).mean():<span class="tk-s">.0%</span>}<span class="tk-s">, cross </span>{on_shape(x, <span class="tk-n">1</span>).mean():<span class="tk-s">.0%</span>}<span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>step 2000  noise-prediction loss 0.249
+step 4000  noise-prediction loss 0.213
+step 6000  noise-prediction loss 0.250
+
+pure noise on the ring: 11%   on the cross: 7%
+asked for the ring  guidance 0: on the ring  93%, on the other shape  0%
+asked for the ring  guidance 2: on the ring  94%, on the other shape  0%
+asked for the cross guidance 0: on the cross  89%, on the other shape  0%
+asked for the cross guidance 2: on the cross  97%, on the other shape  0%
+no class given: ring 32%, cross 42%</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>betas</code></strong> is the noise schedule: how much noise each of the 100 steps adds, growing from 0.0001 to 0.1. <code>abar</code>, the running product of <code>1 − beta</code>, says how much of the original survives after <code>t</code> steps; it ends near 0.006.</li>
+    <li><strong><code>features</code></strong> builds the network input: the noisy point, the step number as sines and cosines at four speeds (the same trick as positions in lesson 2.4), and a one-hot class, where class 2 means "no class given".</li>
+    <li><strong>The network</strong> is a plain MLP, 13 → 128 → 128 → 2 with ReLU, trained with Adam; the backward loop applies the chain rule layer by layer.</li>
+    <li><strong>Each training step</strong> draws points, steps and noise, forms <code>xt</code> in one line (no need to loop through the steps), and regresses the noise. In 20% of examples the class is replaced by "none", so the same network also learns to denoise without a condition.</li>
+    <li><strong><code>sample</code></strong> runs the reverse process: predict the noise, remove the right fraction of it, rescale, and add a little fresh noise except at the last step (the DDPM update rule).</li>
+    <li><strong>Classifier-free guidance</strong> predicts the noise twice, with and without the class, and moves further in the direction of the difference: <code>e_free + (1 + w)(e − e_free)</code>. With <code>w = 0</code> it is plain conditional sampling.</li>
+    <li><strong><code>on_shape</code></strong> measures quality: the share of generated points within 0.15 of the requested shape.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>The loss stays around 0.2 to 0.25 and never reaches 0,</strong> because at high noise levels the added noise genuinely cannot be told apart from the signal. That is expected: the network only has to be right on average.</li>
+    <li><strong>Pure noise lands on the shapes 11% and 7% of the time</strong> by chance. Generated points land on the requested shape 89% to 97% of the time, and never on the other shape.</li>
+    <li><strong>Guidance sharpens the result:</strong> the cross goes from 89% to 97% with <code>w = 2</code>. In image models, higher guidance gives pictures that follow the prompt more closely but with less variety and, at high values, oversaturated colours.</li>
+    <li><strong>Without a class</strong> the model produces both shapes, 32% ring and 42% cross: it learned the whole data distribution, and the condition picks a part of it.</li>
+  </ul>
+</section>
+
+<section class="sec" id="real">
+  <h2><span class="n">3</span>From points to pictures</h2>
+  <ul>
+    <li><strong>Latent diffusion:</strong> denoising a 1024 × 1024 × 3 image directly is expensive, so most models first compress images with an autoencoder into a small "latent" grid and run diffusion there (Stable Diffusion's approach).</li>
+    <li><strong>The network</strong> is a U-Net or, in newer models, a transformer over latent patches (a diffusion transformer), conditioned on text vectors through attention.</li>
+    <li><strong>Fewer steps:</strong> better samplers and distillation cut the hundreds of steps down to 20, 4 or even 1, which is most of the speed difference between models.</li>
+    <li><strong>Editing:</strong> start from a noised version of an existing image instead of pure noise ("image to image"), or denoise only a masked region ("inpainting").</li>
+    <li><strong>Other approaches:</strong> some models generate image tokens autoregressively like text, and some chat models produce images natively; flow matching is a close relative of diffusion used by many recent models.</li>
+  </ul>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Most products call a hosted image API or run an open model. The engineering work is around it: prompt templates and style guides, content filters on prompts and outputs, a record of which model and seed produced each image, human review for anything published, and checks on licences and on the rights to any reference images. Evaluate with people rating prompt adherence and quality on a fixed prompt set, since automatic scores capture only part of it.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Move the slider from step 99 to step 0 and watch the noise turn into the requested shape.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 240" role="img" aria-label="Sampling: from noise to a cross">
+      <rect x="356.0" y="71.19999999999999" width="144.0" height="89.60000000000001" rx="8" style="fill:none;stroke:var(--sep);stroke-dasharray:4 4"/>
+      <text x="428.0" y="178.8" style="text-anchor:middle;font-size:11px">where the cross is</text>
+      <circle data-k="p0" class="box a" style="opacity:1;cx:229.0px;cy:62.2px;r:3px"/>
+      <circle data-k="p1" class="box a" style="opacity:1;cx:266.5px;cy:103.4px;r:3px"/>
+      <circle data-k="p2" class="box a" style="opacity:1;cx:343.0px;cy:106.9px;r:3px"/>
+      <circle data-k="p3" class="box a" style="opacity:1;cx:302.3px;cy:100.4px;r:3px"/>
+      <circle data-k="p4" class="box a" style="opacity:1;cx:295.1px;cy:222.4px;r:3px"/>
+      <circle data-k="p5" class="box a" style="opacity:1;cx:252.2px;cy:89.1px;r:3px"/>
+      <circle data-k="p6" class="box a" style="opacity:1;cx:468.7px;cy:9.6px;r:3px"/>
+      <circle data-k="p7" class="box a" style="opacity:1;cx:346.0px;cy:138.3px;r:3px"/>
+      <circle data-k="p8" class="box a" style="opacity:1;cx:377.6px;cy:59.4px;r:3px"/>
+      <circle data-k="p9" class="box a" style="opacity:1;cx:462.6px;cy:124.8px;r:3px"/>
+      <circle data-k="p10" class="box a" style="opacity:1;cx:528.7px;cy:138.5px;r:3px"/>
+      <circle data-k="p11" class="box a" style="opacity:1;cx:133.1px;cy:222.4px;r:3px"/>
+      <circle data-k="p12" class="box a" style="opacity:1;cx:315.5px;cy:69.4px;r:3px"/>
+      <circle data-k="p13" class="box a" style="opacity:1;cx:362.7px;cy:31.7px;r:3px"/>
+      <circle data-k="p14" class="box a" style="opacity:1;cx:561.9px;cy:180.7px;r:3px"/>
+      <circle data-k="p15" class="box a" style="opacity:1;cx:530.9px;cy:219.9px;r:3px"/>
+      <circle data-k="p16" class="box a" style="opacity:1;cx:188.2px;cy:197.3px;r:3px"/>
+      <circle data-k="p17" class="box a" style="opacity:1;cx:308.0px;cy:87.9px;r:3px"/>
+      <circle data-k="p18" class="box a" style="opacity:1;cx:196.4px;cy:52.0px;r:3px"/>
+      <circle data-k="p19" class="box a" style="opacity:1;cx:75.0px;cy:161.9px;r:3px"/>
+      <circle data-k="p20" class="box a" style="opacity:1;cx:238.0px;cy:90.6px;r:3px"/>
+      <circle data-k="p21" class="box a" style="opacity:1;cx:380.9px;cy:97.5px;r:3px"/>
+      <circle data-k="p22" class="box a" style="opacity:1;cx:262.1px;cy:81.4px;r:3px"/>
+      <circle data-k="p23" class="box a" style="opacity:1;cx:184.0px;cy:65.6px;r:3px"/>
+      <circle data-k="p24" class="box a" style="opacity:1;cx:462.2px;cy:150.4px;r:3px"/>
+      <circle data-k="p25" class="box a" style="opacity:1;cx:347.7px;cy:9.6px;r:3px"/>
+      <circle data-k="p26" class="box a" style="opacity:1;cx:223.1px;cy:57.1px;r:3px"/>
+      <circle data-k="p27" class="box a" style="opacity:1;cx:339.4px;cy:115.5px;r:3px"/>
+      <circle data-k="p28" class="box a" style="opacity:1;cx:390.2px;cy:200.9px;r:3px"/>
+      <circle data-k="p29" class="box a" style="opacity:1;cx:272.4px;cy:149.2px;r:3px"/>
+      <circle data-k="p30" class="box a" style="opacity:1;cx:356.8px;cy:89.1px;r:3px"/>
+      <circle data-k="p31" class="box a" style="opacity:1;cx:333.0px;cy:100.9px;r:3px"/>
+      <circle data-k="p32" class="box a" style="opacity:1;cx:335.0px;cy:202.4px;r:3px"/>
+      <circle data-k="p33" class="box a" style="opacity:1;cx:325.4px;cy:25.2px;r:3px"/>
+      <circle data-k="p34" class="box a" style="opacity:1;cx:527.4px;cy:166.6px;r:3px"/>
+      <circle data-k="p35" class="box a" style="opacity:1;cx:312.3px;cy:38.5px;r:3px"/>
+      <circle data-k="p36" class="box a" style="opacity:1;cx:455.5px;cy:87.2px;r:3px"/>
+      <circle data-k="p37" class="box a" style="opacity:1;cx:352.4px;cy:166.1px;r:3px"/>
+      <circle data-k="p38" class="box a" style="opacity:1;cx:352.4px;cy:119.0px;r:3px"/>
+      <circle data-k="p39" class="box a" style="opacity:1;cx:344.5px;cy:162.2px;r:3px"/>
+      <circle data-k="p40" class="box a" style="opacity:1;cx:431.5px;cy:151.4px;r:3px"/>
+      <circle data-k="p41" class="box a" style="opacity:1;cx:393.4px;cy:172.5px;r:3px"/>
+      <circle data-k="p42" class="box a" style="opacity:1;cx:318.7px;cy:167.2px;r:3px"/>
+      <circle data-k="p43" class="box a" style="opacity:1;cx:300.5px;cy:127.9px;r:3px"/>
+      <circle data-k="p44" class="box a" style="opacity:1;cx:316.5px;cy:91.3px;r:3px"/>
+      <circle data-k="p45" class="box a" style="opacity:1;cx:334.7px;cy:197.6px;r:3px"/>
+      <circle data-k="p46" class="box a" style="opacity:1;cx:290.7px;cy:170.4px;r:3px"/>
+      <circle data-k="p47" class="box a" style="opacity:1;cx:335.4px;cy:208.0px;r:3px"/>
+      <circle data-k="p48" class="box a" style="opacity:1;cx:290.2px;cy:89.8px;r:3px"/>
+      <circle data-k="p49" class="box a" style="opacity:1;cx:329.9px;cy:152.5px;r:3px"/>
+      <circle data-k="p50" class="box a" style="opacity:1;cx:323.5px;cy:82.3px;r:3px"/>
+      <circle data-k="p51" class="box a" style="opacity:1;cx:304.0px;cy:154.4px;r:3px"/>
+      <circle data-k="p52" class="box a" style="opacity:1;cx:388.9px;cy:122.8px;r:3px"/>
+      <circle data-k="p53" class="box a" style="opacity:1;cx:330.5px;cy:126.2px;r:3px"/>
+      <circle data-k="p54" class="box a" style="opacity:1;cx:339.8px;cy:184.9px;r:3px"/>
+      <circle data-k="p55" class="box a" style="opacity:1;cx:179.2px;cy:85.6px;r:3px"/>
+      <circle data-k="p56" class="box a" style="opacity:1;cx:331.7px;cy:222.4px;r:3px"/>
+      <circle data-k="p57" class="box a" style="opacity:1;cx:385.8px;cy:87.2px;r:3px"/>
+      <circle data-k="p58" class="box a" style="opacity:1;cx:182.8px;cy:96.7px;r:3px"/>
+      <circle data-k="p59" class="box a" style="opacity:1;cx:321.2px;cy:187.5px;r:3px"/>
+      <circle data-k="p60" class="box a" style="opacity:1;cx:432.1px;cy:189.8px;r:3px"/>
+      <circle data-k="p61" class="box a" style="opacity:1;cx:274.0px;cy:121.8px;r:3px"/>
+      <circle data-k="p62" class="box a" style="opacity:1;cx:354.1px;cy:164.8px;r:3px"/>
+      <circle data-k="p63" class="box a" style="opacity:1;cx:389.8px;cy:91.1px;r:3px"/>
+      <circle data-k="p64" class="box a" style="opacity:1;cx:357.7px;cy:179.9px;r:3px"/>
+      <circle data-k="p65" class="box a" style="opacity:1;cx:345.2px;cy:101.2px;r:3px"/>
+      <circle data-k="p66" class="box a" style="opacity:1;cx:247.6px;cy:137.0px;r:3px"/>
+      <circle data-k="p67" class="box a" style="opacity:1;cx:230.5px;cy:135.7px;r:3px"/>
+      <circle data-k="p68" class="box a" style="opacity:1;cx:276.2px;cy:186.8px;r:3px"/>
+      <circle data-k="p69" class="box a" style="opacity:1;cx:210.2px;cy:71.3px;r:3px"/>
+      <circle data-k="p70" class="box a" style="opacity:1;cx:243.4px;cy:71.4px;r:3px"/>
+      <circle data-k="p71" class="box a" style="opacity:1;cx:421.1px;cy:222.4px;r:3px"/>
+      <circle data-k="p72" class="box a" style="opacity:1;cx:344.8px;cy:42.2px;r:3px"/>
+      <circle data-k="p73" class="box a" style="opacity:1;cx:470.1px;cy:36.9px;r:3px"/>
+      <circle data-k="p74" class="box a" style="opacity:1;cx:393.9px;cy:112.7px;r:3px"/>
+      <circle data-k="p75" class="box a" style="opacity:1;cx:214.2px;cy:213.5px;r:3px"/>
+      <circle data-k="p76" class="box a" style="opacity:1;cx:449.2px;cy:101.3px;r:3px"/>
+      <circle data-k="p77" class="box a" style="opacity:1;cx:371.4px;cy:110.0px;r:3px"/>
+      <circle data-k="p78" class="box a" style="opacity:1;cx:129.1px;cy:102.1px;r:3px"/>
+      <circle data-k="p79" class="box a" style="opacity:1;cx:235.5px;cy:128.2px;r:3px"/>
+      <circle data-k="p80" class="box a" style="opacity:1;cx:437.1px;cy:120.9px;r:3px"/>
+      <circle data-k="p81" class="box a" style="opacity:1;cx:348.6px;cy:137.6px;r:3px"/>
+      <circle data-k="p82" class="box a" style="opacity:1;cx:151.1px;cy:74.8px;r:3px"/>
+      <circle data-k="p83" class="box a" style="opacity:1;cx:184.2px;cy:80.7px;r:3px"/>
+      <circle data-k="p84" class="box a" style="opacity:1;cx:345.6px;cy:32.7px;r:3px"/>
+      <circle data-k="p85" class="box a" style="opacity:1;cx:372.2px;cy:46.6px;r:3px"/>
+      <circle data-k="p86" class="box a" style="opacity:1;cx:339.0px;cy:144.7px;r:3px"/>
+      <circle data-k="p87" class="box a" style="opacity:1;cx:311.9px;cy:179.3px;r:3px"/>
+      <circle data-k="p88" class="box a" style="opacity:1;cx:287.3px;cy:187.7px;r:3px"/>
+      <circle data-k="p89" class="box a" style="opacity:1;cx:277.5px;cy:138.2px;r:3px"/>
+      <circle data-k="p90" class="box a" style="opacity:1;cx:324.5px;cy:54.2px;r:3px"/>
+      <circle data-k="p91" class="box a" style="opacity:1;cx:267.2px;cy:71.3px;r:3px"/>
+      <circle data-k="p92" class="box a" style="opacity:1;cx:313.7px;cy:134.7px;r:3px"/>
+      <circle data-k="p93" class="box a" style="opacity:1;cx:329.1px;cy:140.1px;r:3px"/>
+      <circle data-k="p94" class="box a" style="opacity:1;cx:377.3px;cy:124.3px;r:3px"/>
+      <circle data-k="p95" class="box a" style="opacity:1;cx:164.0px;cy:136.9px;r:3px"/>
+      <circle data-k="p96" class="box a" style="opacity:1;cx:285.5px;cy:189.8px;r:3px"/>
+      <circle data-k="p97" class="box a" style="opacity:1;cx:372.5px;cy:73.6px;r:3px"/>
+      <circle data-k="p98" class="box a" style="opacity:1;cx:364.8px;cy:127.4px;r:3px"/>
+      <circle data-k="p99" class="box a" style="opacity:1;cx:219.4px;cy:219.3px;r:3px"/>
+      <circle data-k="p100" class="box a" style="opacity:1;cx:297.8px;cy:134.1px;r:3px"/>
+      <circle data-k="p101" class="box a" style="opacity:1;cx:322.7px;cy:9.6px;r:3px"/>
+      <circle data-k="p102" class="box a" style="opacity:1;cx:269.9px;cy:107.3px;r:3px"/>
+      <circle data-k="p103" class="box a" style="opacity:1;cx:357.7px;cy:60.7px;r:3px"/>
+      <circle data-k="p104" class="box a" style="opacity:1;cx:392.3px;cy:69.1px;r:3px"/>
+      <circle data-k="p105" class="box a" style="opacity:1;cx:280.9px;cy:110.7px;r:3px"/>
+      <circle data-k="p106" class="box a" style="opacity:1;cx:338.1px;cy:100.7px;r:3px"/>
+      <circle data-k="p107" class="box a" style="opacity:1;cx:338.6px;cy:114.2px;r:3px"/>
+      <circle data-k="p108" class="box a" style="opacity:1;cx:396.7px;cy:14.9px;r:3px"/>
+      <circle data-k="p109" class="box a" style="opacity:1;cx:217.2px;cy:31.6px;r:3px"/>
+      <circle data-k="p110" class="box a" style="opacity:1;cx:417.2px;cy:34.8px;r:3px"/>
+      <circle data-k="p111" class="box a" style="opacity:1;cx:424.1px;cy:222.4px;r:3px"/>
+      <circle data-k="p112" class="box a" style="opacity:1;cx:332.6px;cy:29.0px;r:3px"/>
+      <circle data-k="p113" class="box a" style="opacity:1;cx:262.6px;cy:141.8px;r:3px"/>
+      <circle data-k="p114" class="box a" style="opacity:1;cx:277.5px;cy:27.1px;r:3px"/>
+      <circle data-k="p115" class="box a" style="opacity:1;cx:438.6px;cy:130.4px;r:3px"/>
+      <circle data-k="p116" class="box a" style="opacity:1;cx:220.0px;cy:140.2px;r:3px"/>
+      <circle data-k="p117" class="box a" style="opacity:1;cx:229.8px;cy:145.9px;r:3px"/>
+      <circle data-k="p118" class="box a" style="opacity:1;cx:316.7px;cy:176.5px;r:3px"/>
+      <circle data-k="p119" class="box a" style="opacity:1;cx:396.8px;cy:106.8px;r:3px"/>
+      <circle data-k="p120" class="box a" style="opacity:1;cx:305.9px;cy:135.2px;r:3px"/>
+      <circle data-k="p121" class="box a" style="opacity:1;cx:255.3px;cy:195.0px;r:3px"/>
+      <circle data-k="p122" class="box a" style="opacity:1;cx:395.6px;cy:194.8px;r:3px"/>
+      <circle data-k="p123" class="box a" style="opacity:1;cx:363.4px;cy:147.1px;r:3px"/>
+      <circle data-k="p124" class="box a" style="opacity:1;cx:324.6px;cy:222.4px;r:3px"/>
+      <circle data-k="p125" class="box a" style="opacity:1;cx:428.5px;cy:34.1px;r:3px"/>
+      <circle data-k="p126" class="box a" style="opacity:1;cx:306.1px;cy:96.8px;r:3px"/>
+      <circle data-k="p127" class="box a" style="opacity:1;cx:275.6px;cy:9.6px;r:3px"/>
+      <circle data-k="p128" class="box a" style="opacity:1;cx:199.1px;cy:179.5px;r:3px"/>
+      <circle data-k="p129" class="box a" style="opacity:1;cx:375.9px;cy:92.5px;r:3px"/>
+      <circle data-k="p130" class="box a" style="opacity:1;cx:295.9px;cy:87.0px;r:3px"/>
+      <circle data-k="p131" class="box a" style="opacity:1;cx:211.9px;cy:105.6px;r:3px"/>
+      <circle data-k="p132" class="box a" style="opacity:1;cx:314.3px;cy:11.4px;r:3px"/>
+      <circle data-k="p133" class="box a" style="opacity:1;cx:330.9px;cy:128.4px;r:3px"/>
+      <circle data-k="p134" class="box a" style="opacity:1;cx:317.4px;cy:150.6px;r:3px"/>
+      <circle data-k="p135" class="box a" style="opacity:1;cx:324.9px;cy:194.9px;r:3px"/>
+      <circle data-k="p136" class="box a" style="opacity:1;cx:424.2px;cy:117.5px;r:3px"/>
+      <circle data-k="p137" class="box a" style="opacity:1;cx:334.8px;cy:186.5px;r:3px"/>
+      <circle data-k="p138" class="box a" style="opacity:1;cx:385.3px;cy:218.9px;r:3px"/>
+      <circle data-k="p139" class="box a" style="opacity:1;cx:195.1px;cy:185.2px;r:3px"/>
+      <circle data-k="p140" class="box a" style="opacity:1;cx:157.4px;cy:41.1px;r:3px"/>
+      <circle data-k="p141" class="box a" style="opacity:1;cx:275.5px;cy:165.7px;r:3px"/>
+      <circle data-k="p142" class="box a" style="opacity:1;cx:92.7px;cy:169.2px;r:3px"/>
+      <circle data-k="p143" class="box a" style="opacity:1;cx:201.6px;cy:207.9px;r:3px"/>
+      <circle data-k="p144" class="box a" style="opacity:1;cx:397.5px;cy:134.1px;r:3px"/>
+      <circle data-k="p145" class="box a" style="opacity:1;cx:350.2px;cy:75.1px;r:3px"/>
+      <circle data-k="p146" class="box a" style="opacity:1;cx:301.4px;cy:162.3px;r:3px"/>
+      <circle data-k="p147" class="box a" style="opacity:1;cx:127.8px;cy:176.3px;r:3px"/>
+      <circle data-k="p148" class="box a" style="opacity:1;cx:285.6px;cy:222.4px;r:3px"/>
+      <circle data-k="p149" class="box a" style="opacity:1;cx:421.9px;cy:111.2px;r:3px"/>
+      <circle data-k="p150" class="box a" style="opacity:1;cx:300.1px;cy:99.4px;r:3px"/>
+      <circle data-k="p151" class="box a" style="opacity:1;cx:272.4px;cy:189.1px;r:3px"/>
+      <circle data-k="p152" class="box a" style="opacity:1;cx:288.2px;cy:61.8px;r:3px"/>
+      <circle data-k="p153" class="box a" style="opacity:1;cx:332.0px;cy:121.0px;r:3px"/>
+      <circle data-k="p154" class="box a" style="opacity:1;cx:345.1px;cy:128.9px;r:3px"/>
+      <circle data-k="p155" class="box a" style="opacity:1;cx:465.7px;cy:102.6px;r:3px"/>
+      <circle data-k="p156" class="box a" style="opacity:1;cx:346.5px;cy:9.6px;r:3px"/>
+      <circle data-k="p157" class="box a" style="opacity:1;cx:316.5px;cy:79.7px;r:3px"/>
+      <circle data-k="p158" class="box a" style="opacity:1;cx:364.6px;cy:94.5px;r:3px"/>
+      <circle data-k="p159" class="box a" style="opacity:1;cx:282.4px;cy:189.2px;r:3px"/>
+      <circle data-k="p160" class="box a" style="opacity:1;cx:273.3px;cy:155.8px;r:3px"/>
+      <circle data-k="p161" class="box a" style="opacity:1;cx:364.1px;cy:193.8px;r:3px"/>
+      <circle data-k="p162" class="box a" style="opacity:1;cx:229.7px;cy:189.9px;r:3px"/>
+      <circle data-k="p163" class="box a" style="opacity:1;cx:418.5px;cy:195.8px;r:3px"/>
+      <circle data-k="p164" class="box a" style="opacity:1;cx:407.2px;cy:34.8px;r:3px"/>
+      <circle data-k="p165" class="box a" style="opacity:1;cx:240.3px;cy:93.2px;r:3px"/>
+      <circle data-k="p166" class="box a" style="opacity:1;cx:302.9px;cy:113.4px;r:3px"/>
+      <circle data-k="p167" class="box a" style="opacity:1;cx:212.5px;cy:52.0px;r:3px"/>
+      <circle data-k="p168" class="box a" style="opacity:1;cx:216.6px;cy:69.1px;r:3px"/>
+      <circle data-k="p169" class="box a" style="opacity:1;cx:416.5px;cy:121.9px;r:3px"/>
+      <circle data-k="p170" class="box a" style="opacity:1;cx:410.3px;cy:112.2px;r:3px"/>
+      <circle data-k="p171" class="box a" style="opacity:1;cx:501.6px;cy:101.6px;r:3px"/>
+      <circle data-k="p172" class="box a" style="opacity:1;cx:301.5px;cy:91.2px;r:3px"/>
+      <circle data-k="p173" class="box a" style="opacity:1;cx:420.9px;cy:180.2px;r:3px"/>
+      <circle data-k="p174" class="box a" style="opacity:1;cx:458.8px;cy:54.3px;r:3px"/>
+      <circle data-k="p175" class="box a" style="opacity:1;cx:153.2px;cy:61.6px;r:3px"/>
+      <circle data-k="p176" class="box a" style="opacity:1;cx:326.3px;cy:130.8px;r:3px"/>
+      <circle data-k="p177" class="box a" style="opacity:1;cx:544.8px;cy:116.2px;r:3px"/>
+      <circle data-k="p178" class="box a" style="opacity:1;cx:438.7px;cy:79.6px;r:3px"/>
+      <circle data-k="p179" class="box a" style="opacity:1;cx:512.4px;cy:63.9px;r:3px"/>
+      <circle data-k="p180" class="box a" style="opacity:1;cx:171.6px;cy:168.0px;r:3px"/>
+      <circle data-k="p181" class="box a" style="opacity:1;cx:424.6px;cy:104.2px;r:3px"/>
+      <circle data-k="p182" class="box a" style="opacity:1;cx:240.6px;cy:105.8px;r:3px"/>
+      <circle data-k="p183" class="box a" style="opacity:1;cx:244.2px;cy:64.5px;r:3px"/>
+      <circle data-k="p184" class="box a" style="opacity:1;cx:138.1px;cy:149.2px;r:3px"/>
+      <circle data-k="p185" class="box a" style="opacity:1;cx:289.2px;cy:133.3px;r:3px"/>
+      <circle data-k="p186" class="box a" style="opacity:1;cx:494.9px;cy:98.8px;r:3px"/>
+      <circle data-k="p187" class="box a" style="opacity:1;cx:318.9px;cy:141.4px;r:3px"/>
+      <circle data-k="p188" class="box a" style="opacity:1;cx:241.3px;cy:76.5px;r:3px"/>
+      <circle data-k="p189" class="box a" style="opacity:1;cx:446.2px;cy:70.1px;r:3px"/>
+      <circle data-k="p190" class="box a" style="opacity:1;cx:324.5px;cy:24.6px;r:3px"/>
+      <circle data-k="p191" class="box a" style="opacity:1;cx:302.9px;cy:58.8px;r:3px"/>
+      <circle data-k="p192" class="box a" style="opacity:1;cx:172.1px;cy:122.1px;r:3px"/>
+      <circle data-k="p193" class="box a" style="opacity:1;cx:472.9px;cy:194.2px;r:3px"/>
+      <circle data-k="p194" class="box a" style="opacity:1;cx:220.4px;cy:213.4px;r:3px"/>
+      <circle data-k="p195" class="box a" style="opacity:1;cx:457.9px;cy:115.6px;r:3px"/>
+      <circle data-k="p196" class="box a" style="opacity:1;cx:400.9px;cy:203.0px;r:3px"/>
+      <circle data-k="p197" class="box a" style="opacity:1;cx:354.8px;cy:111.6px;r:3px"/>
+      <circle data-k="p198" class="box a" style="opacity:1;cx:366.1px;cy:74.6px;r:3px"/>
+      <circle data-k="p199" class="box a" style="opacity:1;cx:375.0px;cy:145.3px;r:3px"/>
+      <circle data-k="p200" class="box a" style="opacity:1;cx:298.6px;cy:85.6px;r:3px"/>
+      <circle data-k="p201" class="box a" style="opacity:1;cx:308.0px;cy:133.5px;r:3px"/>
+      <circle data-k="p202" class="box a" style="opacity:1;cx:493.9px;cy:106.5px;r:3px"/>
+      <circle data-k="p203" class="box a" style="opacity:1;cx:339.8px;cy:103.2px;r:3px"/>
+      <circle data-k="p204" class="box a" style="opacity:1;cx:213.3px;cy:97.3px;r:3px"/>
+      <circle data-k="p205" class="box a" style="opacity:1;cx:384.7px;cy:196.6px;r:3px"/>
+      <circle data-k="p206" class="box a" style="opacity:1;cx:366.0px;cy:98.2px;r:3px"/>
+      <circle data-k="p207" class="box a" style="opacity:1;cx:263.7px;cy:175.9px;r:3px"/>
+      <circle data-k="p208" class="box a" style="opacity:1;cx:239.6px;cy:151.3px;r:3px"/>
+      <circle data-k="p209" class="box a" style="opacity:1;cx:317.4px;cy:80.9px;r:3px"/>
+      <circle data-k="p210" class="box a" style="opacity:1;cx:319.6px;cy:163.6px;r:3px"/>
+      <circle data-k="p211" class="box a" style="opacity:1;cx:358.8px;cy:219.0px;r:3px"/>
+      <circle data-k="p212" class="box a" style="opacity:1;cx:314.9px;cy:147.5px;r:3px"/>
+      <circle data-k="p213" class="box a" style="opacity:1;cx:210.0px;cy:84.5px;r:3px"/>
+      <circle data-k="p214" class="box a" style="opacity:1;cx:312.9px;cy:89.1px;r:3px"/>
+      <circle data-k="p215" class="box a" style="opacity:1;cx:476.8px;cy:102.9px;r:3px"/>
+      <circle data-k="p216" class="box a" style="opacity:1;cx:324.3px;cy:101.5px;r:3px"/>
+      <circle data-k="p217" class="box a" style="opacity:1;cx:258.9px;cy:73.3px;r:3px"/>
+      <circle data-k="p218" class="box a" style="opacity:1;cx:261.3px;cy:141.3px;r:3px"/>
+      <circle data-k="p219" class="box a" style="opacity:1;cx:275.4px;cy:128.4px;r:3px"/>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real samples from the trained network in diffusion.py, asked for class 1 (the cross) with guidance 2.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["step 99","step 80","step 60","step 40","step 20","step 0"],"interval":1300,"start":0,"notes":["After denoising down to step <b>99<\/b>: 7% of the points are on the cross.","After denoising down to step <b>80<\/b>: 14% of the points are on the cross.","After denoising down to step <b>60<\/b>: 20% of the points are on the cross.","After denoising down to step <b>40<\/b>: 27% of the points are on the cross.","After denoising down to step <b>20<\/b>: 35% of the points are on the cross.","After denoising down to step <b>0<\/b>: 99% of the points are on the cross."],"frames":[{"p0":{"cx":229.0,"cy":62.2,"r":3,"o":1,"c":"box a"},"p1":{"cx":266.5,"cy":103.4,"r":3,"o":1,"c":"box a"},"p2":{"cx":343.0,"cy":106.9,"r":3,"o":1,"c":"box a"},"p3":{"cx":302.3,"cy":100.4,"r":3,"o":1,"c":"box a"},"p4":{"cx":295.1,"cy":222.4,"r":3,"o":1,"c":"box a"},"p5":{"cx":252.2,"cy":89.1,"r":3,"o":1,"c":"box a"},"p6":{"cx":468.7,"cy":9.6,"r":3,"o":1,"c":"box a"},"p7":{"cx":346.0,"cy":138.3,"r":3,"o":1,"c":"box a"},"p8":{"cx":377.6,"cy":59.4,"r":3,"o":1,"c":"box a"},"p9":{"cx":462.6,"cy":124.8,"r":3,"o":1,"c":"box a"},"p10":{"cx":528.7,"cy":138.5,"r":3,"o":1,"c":"box a"},"p11":{"cx":133.1,"cy":222.4,"r":3,"o":1,"c":"box a"},"p12":{"cx":315.5,"cy":69.4,"r":3,"o":1,"c":"box a"},"p13":{"cx":362.7,"cy":31.7,"r":3,"o":1,"c":"box a"},"p14":{"cx":561.9,"cy":180.7,"r":3,"o":1,"c":"box a"},"p15":{"cx":530.9,"cy":219.9,"r":3,"o":1,"c":"box a"},"p16":{"cx":188.2,"cy":197.3,"r":3,"o":1,"c":"box a"},"p17":{"cx":308.0,"cy":87.9,"r":3,"o":1,"c":"box a"},"p18":{"cx":196.4,"cy":52.0,"r":3,"o":1,"c":"box a"},"p19":{"cx":75.0,"cy":161.9,"r":3,"o":1,"c":"box a"},"p20":{"cx":238.0,"cy":90.6,"r":3,"o":1,"c":"box a"},"p21":{"cx":380.9,"cy":97.5,"r":3,"o":1,"c":"box a"},"p22":{"cx":262.1,"cy":81.4,"r":3,"o":1,"c":"box a"},"p23":{"cx":184.0,"cy":65.6,"r":3,"o":1,"c":"box a"},"p24":{"cx":462.2,"cy":150.4,"r":3,"o":1,"c":"box a"},"p25":{"cx":347.7,"cy":9.6,"r":3,"o":1,"c":"box a"},"p26":{"cx":223.1,"cy":57.1,"r":3,"o":1,"c":"box a"},"p27":{"cx":339.4,"cy":115.5,"r":3,"o":1,"c":"box a"},"p28":{"cx":390.2,"cy":200.9,"r":3,"o":1,"c":"box a"},"p29":{"cx":272.4,"cy":149.2,"r":3,"o":1,"c":"box a"},"p30":{"cx":356.8,"cy":89.1,"r":3,"o":1,"c":"box a"},"p31":{"cx":333.0,"cy":100.9,"r":3,"o":1,"c":"box a"},"p32":{"cx":335.0,"cy":202.4,"r":3,"o":1,"c":"box a"},"p33":{"cx":325.4,"cy":25.2,"r":3,"o":1,"c":"box a"},"p34":{"cx":527.4,"cy":166.6,"r":3,"o":1,"c":"box a"},"p35":{"cx":312.3,"cy":38.5,"r":3,"o":1,"c":"box a"},"p36":{"cx":455.5,"cy":87.2,"r":3,"o":1,"c":"box a"},"p37":{"cx":352.4,"cy":166.1,"r":3,"o":1,"c":"box a"},"p38":{"cx":352.4,"cy":119.0,"r":3,"o":1,"c":"box a"},"p39":{"cx":344.5,"cy":162.2,"r":3,"o":1,"c":"box a"},"p40":{"cx":431.5,"cy":151.4,"r":3,"o":1,"c":"box a"},"p41":{"cx":393.4,"cy":172.5,"r":3,"o":1,"c":"box a"},"p42":{"cx":318.7,"cy":167.2,"r":3,"o":1,"c":"box a"},"p43":{"cx":300.5,"cy":127.9,"r":3,"o":1,"c":"box a"},"p44":{"cx":316.5,"cy":91.3,"r":3,"o":1,"c":"box a"},"p45":{"cx":334.7,"cy":197.6,"r":3,"o":1,"c":"box a"},"p46":{"cx":290.7,"cy":170.4,"r":3,"o":1,"c":"box a"},"p47":{"cx":335.4,"cy":208.0,"r":3,"o":1,"c":"box a"},"p48":{"cx":290.2,"cy":89.8,"r":3,"o":1,"c":"box a"},"p49":{"cx":329.9,"cy":152.5,"r":3,"o":1,"c":"box a"},"p50":{"cx":323.5,"cy":82.3,"r":3,"o":1,"c":"box a"},"p51":{"cx":304.0,"cy":154.4,"r":3,"o":1,"c":"box a"},"p52":{"cx":388.9,"cy":122.8,"r":3,"o":1,"c":"box a"},"p53":{"cx":330.5,"cy":126.2,"r":3,"o":1,"c":"box a"},"p54":{"cx":339.8,"cy":184.9,"r":3,"o":1,"c":"box a"},"p55":{"cx":179.2,"cy":85.6,"r":3,"o":1,"c":"box a"},"p56":{"cx":331.7,"cy":222.4,"r":3,"o":1,"c":"box a"},"p57":{"cx":385.8,"cy":87.2,"r":3,"o":1,"c":"box a"},"p58":{"cx":182.8,"cy":96.7,"r":3,"o":1,"c":"box a"},"p59":{"cx":321.2,"cy":187.5,"r":3,"o":1,"c":"box a"},"p60":{"cx":432.1,"cy":189.8,"r":3,"o":1,"c":"box a"},"p61":{"cx":274.0,"cy":121.8,"r":3,"o":1,"c":"box a"},"p62":{"cx":354.1,"cy":164.8,"r":3,"o":1,"c":"box a"},"p63":{"cx":389.8,"cy":91.1,"r":3,"o":1,"c":"box a"},"p64":{"cx":357.7,"cy":179.9,"r":3,"o":1,"c":"box a"},"p65":{"cx":345.2,"cy":101.2,"r":3,"o":1,"c":"box a"},"p66":{"cx":247.6,"cy":137.0,"r":3,"o":1,"c":"box a"},"p67":{"cx":230.5,"cy":135.7,"r":3,"o":1,"c":"box a"},"p68":{"cx":276.2,"cy":186.8,"r":3,"o":1,"c":"box a"},"p69":{"cx":210.2,"cy":71.3,"r":3,"o":1,"c":"box a"},"p70":{"cx":243.4,"cy":71.4,"r":3,"o":1,"c":"box a"},"p71":{"cx":421.1,"cy":222.4,"r":3,"o":1,"c":"box a"},"p72":{"cx":344.8,"cy":42.2,"r":3,"o":1,"c":"box a"},"p73":{"cx":470.1,"cy":36.9,"r":3,"o":1,"c":"box a"},"p74":{"cx":393.9,"cy":112.7,"r":3,"o":1,"c":"box a"},"p75":{"cx":214.2,"cy":213.5,"r":3,"o":1,"c":"box a"},"p76":{"cx":449.2,"cy":101.3,"r":3,"o":1,"c":"box a"},"p77":{"cx":371.4,"cy":110.0,"r":3,"o":1,"c":"box a"},"p78":{"cx":129.1,"cy":102.1,"r":3,"o":1,"c":"box a"},"p79":{"cx":235.5,"cy":128.2,"r":3,"o":1,"c":"box a"},"p80":{"cx":437.1,"cy":120.9,"r":3,"o":1,"c":"box a"},"p81":{"cx":348.6,"cy":137.6,"r":3,"o":1,"c":"box a"},"p82":{"cx":151.1,"cy":74.8,"r":3,"o":1,"c":"box a"},"p83":{"cx":184.2,"cy":80.7,"r":3,"o":1,"c":"box a"},"p84":{"cx":345.6,"cy":32.7,"r":3,"o":1,"c":"box a"},"p85":{"cx":372.2,"cy":46.6,"r":3,"o":1,"c":"box a"},"p86":{"cx":339.0,"cy":144.7,"r":3,"o":1,"c":"box a"},"p87":{"cx":311.9,"cy":179.3,"r":3,"o":1,"c":"box a"},"p88":{"cx":287.3,"cy":187.7,"r":3,"o":1,"c":"box a"},"p89":{"cx":277.5,"cy":138.2,"r":3,"o":1,"c":"box a"},"p90":{"cx":324.5,"cy":54.2,"r":3,"o":1,"c":"box a"},"p91":{"cx":267.2,"cy":71.3,"r":3,"o":1,"c":"box a"},"p92":{"cx":313.7,"cy":134.7,"r":3,"o":1,"c":"box a"},"p93":{"cx":329.1,"cy":140.1,"r":3,"o":1,"c":"box a"},"p94":{"cx":377.3,"cy":124.3,"r":3,"o":1,"c":"box a"},"p95":{"cx":164.0,"cy":136.9,"r":3,"o":1,"c":"box a"},"p96":{"cx":285.5,"cy":189.8,"r":3,"o":1,"c":"box a"},"p97":{"cx":372.5,"cy":73.6,"r":3,"o":1,"c":"box a"},"p98":{"cx":364.8,"cy":127.4,"r":3,"o":1,"c":"box a"},"p99":{"cx":219.4,"cy":219.3,"r":3,"o":1,"c":"box a"},"p100":{"cx":297.8,"cy":134.1,"r":3,"o":1,"c":"box a"},"p101":{"cx":322.7,"cy":9.6,"r":3,"o":1,"c":"box a"},"p102":{"cx":269.9,"cy":107.3,"r":3,"o":1,"c":"box a"},"p103":{"cx":357.7,"cy":60.7,"r":3,"o":1,"c":"box a"},"p104":{"cx":392.3,"cy":69.1,"r":3,"o":1,"c":"box a"},"p105":{"cx":280.9,"cy":110.7,"r":3,"o":1,"c":"box a"},"p106":{"cx":338.1,"cy":100.7,"r":3,"o":1,"c":"box a"},"p107":{"cx":338.6,"cy":114.2,"r":3,"o":1,"c":"box a"},"p108":{"cx":396.7,"cy":14.9,"r":3,"o":1,"c":"box a"},"p109":{"cx":217.2,"cy":31.6,"r":3,"o":1,"c":"box a"},"p110":{"cx":417.2,"cy":34.8,"r":3,"o":1,"c":"box a"},"p111":{"cx":424.1,"cy":222.4,"r":3,"o":1,"c":"box a"},"p112":{"cx":332.6,"cy":29.0,"r":3,"o":1,"c":"box a"},"p113":{"cx":262.6,"cy":141.8,"r":3,"o":1,"c":"box a"},"p114":{"cx":277.5,"cy":27.1,"r":3,"o":1,"c":"box a"},"p115":{"cx":438.6,"cy":130.4,"r":3,"o":1,"c":"box a"},"p116":{"cx":220.0,"cy":140.2,"r":3,"o":1,"c":"box a"},"p117":{"cx":229.8,"cy":145.9,"r":3,"o":1,"c":"box a"},"p118":{"cx":316.7,"cy":176.5,"r":3,"o":1,"c":"box a"},"p119":{"cx":396.8,"cy":106.8,"r":3,"o":1,"c":"box a"},"p120":{"cx":305.9,"cy":135.2,"r":3,"o":1,"c":"box a"},"p121":{"cx":255.3,"cy":195.0,"r":3,"o":1,"c":"box a"},"p122":{"cx":395.6,"cy":194.8,"r":3,"o":1,"c":"box a"},"p123":{"cx":363.4,"cy":147.1,"r":3,"o":1,"c":"box a"},"p124":{"cx":324.6,"cy":222.4,"r":3,"o":1,"c":"box a"},"p125":{"cx":428.5,"cy":34.1,"r":3,"o":1,"c":"box a"},"p126":{"cx":306.1,"cy":96.8,"r":3,"o":1,"c":"box a"},"p127":{"cx":275.6,"cy":9.6,"r":3,"o":1,"c":"box a"},"p128":{"cx":199.1,"cy":179.5,"r":3,"o":1,"c":"box a"},"p129":{"cx":375.9,"cy":92.5,"r":3,"o":1,"c":"box a"},"p130":{"cx":295.9,"cy":87.0,"r":3,"o":1,"c":"box a"},"p131":{"cx":211.9,"cy":105.6,"r":3,"o":1,"c":"box a"},"p132":{"cx":314.3,"cy":11.4,"r":3,"o":1,"c":"box a"},"p133":{"cx":330.9,"cy":128.4,"r":3,"o":1,"c":"box a"},"p134":{"cx":317.4,"cy":150.6,"r":3,"o":1,"c":"box a"},"p135":{"cx":324.9,"cy":194.9,"r":3,"o":1,"c":"box a"},"p136":{"cx":424.2,"cy":117.5,"r":3,"o":1,"c":"box a"},"p137":{"cx":334.8,"cy":186.5,"r":3,"o":1,"c":"box a"},"p138":{"cx":385.3,"cy":218.9,"r":3,"o":1,"c":"box a"},"p139":{"cx":195.1,"cy":185.2,"r":3,"o":1,"c":"box a"},"p140":{"cx":157.4,"cy":41.1,"r":3,"o":1,"c":"box a"},"p141":{"cx":275.5,"cy":165.7,"r":3,"o":1,"c":"box a"},"p142":{"cx":92.7,"cy":169.2,"r":3,"o":1,"c":"box a"},"p143":{"cx":201.6,"cy":207.9,"r":3,"o":1,"c":"box a"},"p144":{"cx":397.5,"cy":134.1,"r":3,"o":1,"c":"box a"},"p145":{"cx":350.2,"cy":75.1,"r":3,"o":1,"c":"box a"},"p146":{"cx":301.4,"cy":162.3,"r":3,"o":1,"c":"box a"},"p147":{"cx":127.8,"cy":176.3,"r":3,"o":1,"c":"box a"},"p148":{"cx":285.6,"cy":222.4,"r":3,"o":1,"c":"box a"},"p149":{"cx":421.9,"cy":111.2,"r":3,"o":1,"c":"box a"},"p150":{"cx":300.1,"cy":99.4,"r":3,"o":1,"c":"box a"},"p151":{"cx":272.4,"cy":189.1,"r":3,"o":1,"c":"box a"},"p152":{"cx":288.2,"cy":61.8,"r":3,"o":1,"c":"box a"},"p153":{"cx":332.0,"cy":121.0,"r":3,"o":1,"c":"box a"},"p154":{"cx":345.1,"cy":128.9,"r":3,"o":1,"c":"box a"},"p155":{"cx":465.7,"cy":102.6,"r":3,"o":1,"c":"box a"},"p156":{"cx":346.5,"cy":9.6,"r":3,"o":1,"c":"box a"},"p157":{"cx":316.5,"cy":79.7,"r":3,"o":1,"c":"box a"},"p158":{"cx":364.6,"cy":94.5,"r":3,"o":1,"c":"box a"},"p159":{"cx":282.4,"cy":189.2,"r":3,"o":1,"c":"box a"},"p160":{"cx":273.3,"cy":155.8,"r":3,"o":1,"c":"box a"},"p161":{"cx":364.1,"cy":193.8,"r":3,"o":1,"c":"box a"},"p162":{"cx":229.7,"cy":189.9,"r":3,"o":1,"c":"box a"},"p163":{"cx":418.5,"cy":195.8,"r":3,"o":1,"c":"box a"},"p164":{"cx":407.2,"cy":34.8,"r":3,"o":1,"c":"box a"},"p165":{"cx":240.3,"cy":93.2,"r":3,"o":1,"c":"box a"},"p166":{"cx":302.9,"cy":113.4,"r":3,"o":1,"c":"box a"},"p167":{"cx":212.5,"cy":52.0,"r":3,"o":1,"c":"box a"},"p168":{"cx":216.6,"cy":69.1,"r":3,"o":1,"c":"box a"},"p169":{"cx":416.5,"cy":121.9,"r":3,"o":1,"c":"box a"},"p170":{"cx":410.3,"cy":112.2,"r":3,"o":1,"c":"box a"},"p171":{"cx":501.6,"cy":101.6,"r":3,"o":1,"c":"box a"},"p172":{"cx":301.5,"cy":91.2,"r":3,"o":1,"c":"box a"},"p173":{"cx":420.9,"cy":180.2,"r":3,"o":1,"c":"box a"},"p174":{"cx":458.8,"cy":54.3,"r":3,"o":1,"c":"box a"},"p175":{"cx":153.2,"cy":61.6,"r":3,"o":1,"c":"box a"},"p176":{"cx":326.3,"cy":130.8,"r":3,"o":1,"c":"box a"},"p177":{"cx":544.8,"cy":116.2,"r":3,"o":1,"c":"box a"},"p178":{"cx":438.7,"cy":79.6,"r":3,"o":1,"c":"box a"},"p179":{"cx":512.4,"cy":63.9,"r":3,"o":1,"c":"box a"},"p180":{"cx":171.6,"cy":168.0,"r":3,"o":1,"c":"box a"},"p181":{"cx":424.6,"cy":104.2,"r":3,"o":1,"c":"box a"},"p182":{"cx":240.6,"cy":105.8,"r":3,"o":1,"c":"box a"},"p183":{"cx":244.2,"cy":64.5,"r":3,"o":1,"c":"box a"},"p184":{"cx":138.1,"cy":149.2,"r":3,"o":1,"c":"box a"},"p185":{"cx":289.2,"cy":133.3,"r":3,"o":1,"c":"box a"},"p186":{"cx":494.9,"cy":98.8,"r":3,"o":1,"c":"box a"},"p187":{"cx":318.9,"cy":141.4,"r":3,"o":1,"c":"box a"},"p188":{"cx":241.3,"cy":76.5,"r":3,"o":1,"c":"box a"},"p189":{"cx":446.2,"cy":70.1,"r":3,"o":1,"c":"box a"},"p190":{"cx":324.5,"cy":24.6,"r":3,"o":1,"c":"box a"},"p191":{"cx":302.9,"cy":58.8,"r":3,"o":1,"c":"box a"},"p192":{"cx":172.1,"cy":122.1,"r":3,"o":1,"c":"box a"},"p193":{"cx":472.9,"cy":194.2,"r":3,"o":1,"c":"box a"},"p194":{"cx":220.4,"cy":213.4,"r":3,"o":1,"c":"box a"},"p195":{"cx":457.9,"cy":115.6,"r":3,"o":1,"c":"box a"},"p196":{"cx":400.9,"cy":203.0,"r":3,"o":1,"c":"box a"},"p197":{"cx":354.8,"cy":111.6,"r":3,"o":1,"c":"box a"},"p198":{"cx":366.1,"cy":74.6,"r":3,"o":1,"c":"box a"},"p199":{"cx":375.0,"cy":145.3,"r":3,"o":1,"c":"box a"},"p200":{"cx":298.6,"cy":85.6,"r":3,"o":1,"c":"box a"},"p201":{"cx":308.0,"cy":133.5,"r":3,"o":1,"c":"box a"},"p202":{"cx":493.9,"cy":106.5,"r":3,"o":1,"c":"box a"},"p203":{"cx":339.8,"cy":103.2,"r":3,"o":1,"c":"box a"},"p204":{"cx":213.3,"cy":97.3,"r":3,"o":1,"c":"box a"},"p205":{"cx":384.7,"cy":196.6,"r":3,"o":1,"c":"box a"},"p206":{"cx":366.0,"cy":98.2,"r":3,"o":1,"c":"box a"},"p207":{"cx":263.7,"cy":175.9,"r":3,"o":1,"c":"box a"},"p208":{"cx":239.6,"cy":151.3,"r":3,"o":1,"c":"box a"},"p209":{"cx":317.4,"cy":80.9,"r":3,"o":1,"c":"box a"},"p210":{"cx":319.6,"cy":163.6,"r":3,"o":1,"c":"box a"},"p211":{"cx":358.8,"cy":219.0,"r":3,"o":1,"c":"box a"},"p212":{"cx":314.9,"cy":147.5,"r":3,"o":1,"c":"box a"},"p213":{"cx":210.0,"cy":84.5,"r":3,"o":1,"c":"box a"},"p214":{"cx":312.9,"cy":89.1,"r":3,"o":1,"c":"box a"},"p215":{"cx":476.8,"cy":102.9,"r":3,"o":1,"c":"box a"},"p216":{"cx":324.3,"cy":101.5,"r":3,"o":1,"c":"box a"},"p217":{"cx":258.9,"cy":73.3,"r":3,"o":1,"c":"box a"},"p218":{"cx":261.3,"cy":141.3,"r":3,"o":1,"c":"box a"},"p219":{"cx":275.4,"cy":128.4,"r":3,"o":1,"c":"box a"}},{"p0":{"cx":466.8,"cy":123.0,"r":3,"o":1,"c":"box a"},"p1":{"cx":424.1,"cy":194.1,"r":3,"o":1,"c":"box a"},"p2":{"cx":308.5,"cy":96.4,"r":3,"o":1,"c":"box a"},"p3":{"cx":265.1,"cy":141.1,"r":3,"o":1,"c":"box a"},"p4":{"cx":343.3,"cy":196.1,"r":3,"o":1,"c":"box a"},"p5":{"cx":424.8,"cy":97.4,"r":3,"o":1,"c":"box a"},"p6":{"cx":384.5,"cy":61.9,"r":3,"o":1,"c":"box a"},"p7":{"cx":452.2,"cy":97.4,"r":3,"o":1,"c":"box a"},"p8":{"cx":505.6,"cy":131.1,"r":3,"o":1,"c":"box a"},"p9":{"cx":495.3,"cy":52.5,"r":3,"o":1,"c":"box a"},"p10":{"cx":372.2,"cy":109.9,"r":3,"o":1,"c":"box a"},"p11":{"cx":259.0,"cy":127.8,"r":3,"o":1,"c":"box a"},"p12":{"cx":347.7,"cy":91.7,"r":3,"o":1,"c":"box a"},"p13":{"cx":234.5,"cy":59.6,"r":3,"o":1,"c":"box a"},"p14":{"cx":509.7,"cy":85.1,"r":3,"o":1,"c":"box a"},"p15":{"cx":494.3,"cy":181.0,"r":3,"o":1,"c":"box a"},"p16":{"cx":357.4,"cy":180.3,"r":3,"o":1,"c":"box a"},"p17":{"cx":428.8,"cy":82.5,"r":3,"o":1,"c":"box a"},"p18":{"cx":398.6,"cy":98.3,"r":3,"o":1,"c":"box a"},"p19":{"cx":321.3,"cy":66.1,"r":3,"o":1,"c":"box a"},"p20":{"cx":207.0,"cy":137.7,"r":3,"o":1,"c":"box a"},"p21":{"cx":393.0,"cy":113.1,"r":3,"o":1,"c":"box a"},"p22":{"cx":318.3,"cy":166.8,"r":3,"o":1,"c":"box a"},"p23":{"cx":312.9,"cy":119.3,"r":3,"o":1,"c":"box a"},"p24":{"cx":345.4,"cy":116.6,"r":3,"o":1,"c":"box a"},"p25":{"cx":333.1,"cy":81.1,"r":3,"o":1,"c":"box a"},"p26":{"cx":491.6,"cy":82.3,"r":3,"o":1,"c":"box a"},"p27":{"cx":435.6,"cy":166.3,"r":3,"o":1,"c":"box a"},"p28":{"cx":336.5,"cy":110.3,"r":3,"o":1,"c":"box a"},"p29":{"cx":283.9,"cy":48.6,"r":3,"o":1,"c":"box a"},"p30":{"cx":339.7,"cy":145.3,"r":3,"o":1,"c":"box a"},"p31":{"cx":430.3,"cy":168.4,"r":3,"o":1,"c":"box a"},"p32":{"cx":495.2,"cy":160.2,"r":3,"o":1,"c":"box a"},"p33":{"cx":400.5,"cy":9.6,"r":3,"o":1,"c":"box a"},"p34":{"cx":498.9,"cy":120.1,"r":3,"o":1,"c":"box a"},"p35":{"cx":404.4,"cy":49.0,"r":3,"o":1,"c":"box a"},"p36":{"cx":562.8,"cy":107.8,"r":3,"o":1,"c":"box a"},"p37":{"cx":368.4,"cy":222.4,"r":3,"o":1,"c":"box a"},"p38":{"cx":422.3,"cy":86.1,"r":3,"o":1,"c":"box a"},"p39":{"cx":246.8,"cy":180.6,"r":3,"o":1,"c":"box a"},"p40":{"cx":334.6,"cy":97.1,"r":3,"o":1,"c":"box a"},"p41":{"cx":456.6,"cy":78.6,"r":3,"o":1,"c":"box a"},"p42":{"cx":424.1,"cy":155.7,"r":3,"o":1,"c":"box a"},"p43":{"cx":344.9,"cy":128.9,"r":3,"o":1,"c":"box a"},"p44":{"cx":418.1,"cy":117.6,"r":3,"o":1,"c":"box a"},"p45":{"cx":326.7,"cy":74.9,"r":3,"o":1,"c":"box a"},"p46":{"cx":245.6,"cy":222.4,"r":3,"o":1,"c":"box a"},"p47":{"cx":314.6,"cy":174.4,"r":3,"o":1,"c":"box a"},"p48":{"cx":346.6,"cy":78.3,"r":3,"o":1,"c":"box a"},"p49":{"cx":352.7,"cy":115.7,"r":3,"o":1,"c":"box a"},"p50":{"cx":378.7,"cy":162.0,"r":3,"o":1,"c":"box a"},"p51":{"cx":416.5,"cy":22.6,"r":3,"o":1,"c":"box a"},"p52":{"cx":341.0,"cy":114.2,"r":3,"o":1,"c":"box a"},"p53":{"cx":432.7,"cy":160.7,"r":3,"o":1,"c":"box a"},"p54":{"cx":461.2,"cy":119.0,"r":3,"o":1,"c":"box a"},"p55":{"cx":216.1,"cy":55.6,"r":3,"o":1,"c":"box a"},"p56":{"cx":441.0,"cy":106.9,"r":3,"o":1,"c":"box a"},"p57":{"cx":351.0,"cy":169.3,"r":3,"o":1,"c":"box a"},"p58":{"cx":235.0,"cy":171.3,"r":3,"o":1,"c":"box a"},"p59":{"cx":366.3,"cy":154.8,"r":3,"o":1,"c":"box a"},"p60":{"cx":428.3,"cy":207.3,"r":3,"o":1,"c":"box a"},"p61":{"cx":335.5,"cy":126.5,"r":3,"o":1,"c":"box a"},"p62":{"cx":403.5,"cy":138.9,"r":3,"o":1,"c":"box a"},"p63":{"cx":356.3,"cy":192.8,"r":3,"o":1,"c":"box a"},"p64":{"cx":356.3,"cy":140.0,"r":3,"o":1,"c":"box a"},"p65":{"cx":349.2,"cy":9.6,"r":3,"o":1,"c":"box a"},"p66":{"cx":319.1,"cy":120.6,"r":3,"o":1,"c":"box a"},"p67":{"cx":332.4,"cy":154.8,"r":3,"o":1,"c":"box a"},"p68":{"cx":448.4,"cy":97.7,"r":3,"o":1,"c":"box a"},"p69":{"cx":382.6,"cy":117.0,"r":3,"o":1,"c":"box a"},"p70":{"cx":347.6,"cy":130.9,"r":3,"o":1,"c":"box a"},"p71":{"cx":474.7,"cy":173.6,"r":3,"o":1,"c":"box a"},"p72":{"cx":388.0,"cy":25.1,"r":3,"o":1,"c":"box a"},"p73":{"cx":524.8,"cy":45.2,"r":3,"o":1,"c":"box a"},"p74":{"cx":471.7,"cy":131.6,"r":3,"o":1,"c":"box a"},"p75":{"cx":238.4,"cy":205.7,"r":3,"o":1,"c":"box a"},"p76":{"cx":515.8,"cy":161.1,"r":3,"o":1,"c":"box a"},"p77":{"cx":373.4,"cy":146.2,"r":3,"o":1,"c":"box a"},"p78":{"cx":334.7,"cy":62.1,"r":3,"o":1,"c":"box a"},"p79":{"cx":309.0,"cy":55.8,"r":3,"o":1,"c":"box a"},"p80":{"cx":416.4,"cy":60.6,"r":3,"o":1,"c":"box a"},"p81":{"cx":298.4,"cy":210.1,"r":3,"o":1,"c":"box a"},"p82":{"cx":365.1,"cy":222.4,"r":3,"o":1,"c":"box a"},"p83":{"cx":280.6,"cy":185.2,"r":3,"o":1,"c":"box a"},"p84":{"cx":468.4,"cy":12.7,"r":3,"o":1,"c":"box a"},"p85":{"cx":469.5,"cy":173.3,"r":3,"o":1,"c":"box a"},"p86":{"cx":332.2,"cy":107.8,"r":3,"o":1,"c":"box a"},"p87":{"cx":416.4,"cy":131.8,"r":3,"o":1,"c":"box a"},"p88":{"cx":346.0,"cy":162.7,"r":3,"o":1,"c":"box a"},"p89":{"cx":360.1,"cy":91.3,"r":3,"o":1,"c":"box a"},"p90":{"cx":355.5,"cy":9.6,"r":3,"o":1,"c":"box a"},"p91":{"cx":247.1,"cy":108.6,"r":3,"o":1,"c":"box a"},"p92":{"cx":472.5,"cy":122.7,"r":3,"o":1,"c":"box a"},"p93":{"cx":351.9,"cy":143.8,"r":3,"o":1,"c":"box a"},"p94":{"cx":323.0,"cy":116.9,"r":3,"o":1,"c":"box a"},"p95":{"cx":493.0,"cy":125.4,"r":3,"o":1,"c":"box a"},"p96":{"cx":469.2,"cy":192.9,"r":3,"o":1,"c":"box a"},"p97":{"cx":384.3,"cy":123.6,"r":3,"o":1,"c":"box a"},"p98":{"cx":419.6,"cy":104.6,"r":3,"o":1,"c":"box a"},"p99":{"cx":327.9,"cy":205.1,"r":3,"o":1,"c":"box a"},"p100":{"cx":387.7,"cy":96.2,"r":3,"o":1,"c":"box a"},"p101":{"cx":285.2,"cy":32.4,"r":3,"o":1,"c":"box a"},"p102":{"cx":324.3,"cy":134.1,"r":3,"o":1,"c":"box a"},"p103":{"cx":425.9,"cy":92.4,"r":3,"o":1,"c":"box a"},"p104":{"cx":153.1,"cy":9.6,"r":3,"o":1,"c":"box a"},"p105":{"cx":318.7,"cy":135.8,"r":3,"o":1,"c":"box a"},"p106":{"cx":199.2,"cy":115.8,"r":3,"o":1,"c":"box a"},"p107":{"cx":413.8,"cy":153.6,"r":3,"o":1,"c":"box a"},"p108":{"cx":475.4,"cy":34.5,"r":3,"o":1,"c":"box a"},"p109":{"cx":310.2,"cy":110.2,"r":3,"o":1,"c":"box a"},"p110":{"cx":437.4,"cy":61.9,"r":3,"o":1,"c":"box a"},"p111":{"cx":300.4,"cy":121.9,"r":3,"o":1,"c":"box a"},"p112":{"cx":285.1,"cy":85.3,"r":3,"o":1,"c":"box a"},"p113":{"cx":342.4,"cy":134.1,"r":3,"o":1,"c":"box a"},"p114":{"cx":393.4,"cy":122.1,"r":3,"o":1,"c":"box a"},"p115":{"cx":424.8,"cy":139.3,"r":3,"o":1,"c":"box a"},"p116":{"cx":267.7,"cy":12.0,"r":3,"o":1,"c":"box a"},"p117":{"cx":225.6,"cy":133.9,"r":3,"o":1,"c":"box a"},"p118":{"cx":332.4,"cy":135.7,"r":3,"o":1,"c":"box a"},"p119":{"cx":466.2,"cy":162.2,"r":3,"o":1,"c":"box a"},"p120":{"cx":393.1,"cy":96.2,"r":3,"o":1,"c":"box a"},"p121":{"cx":273.1,"cy":202.2,"r":3,"o":1,"c":"box a"},"p122":{"cx":321.4,"cy":143.7,"r":3,"o":1,"c":"box a"},"p123":{"cx":366.7,"cy":60.0,"r":3,"o":1,"c":"box a"},"p124":{"cx":300.2,"cy":156.9,"r":3,"o":1,"c":"box a"},"p125":{"cx":367.4,"cy":100.6,"r":3,"o":1,"c":"box a"},"p126":{"cx":452.5,"cy":37.3,"r":3,"o":1,"c":"box a"},"p127":{"cx":187.8,"cy":74.9,"r":3,"o":1,"c":"box a"},"p128":{"cx":247.9,"cy":100.7,"r":3,"o":1,"c":"box a"},"p129":{"cx":333.3,"cy":163.6,"r":3,"o":1,"c":"box a"},"p130":{"cx":339.2,"cy":114.7,"r":3,"o":1,"c":"box a"},"p131":{"cx":391.2,"cy":57.2,"r":3,"o":1,"c":"box a"},"p132":{"cx":313.5,"cy":113.3,"r":3,"o":1,"c":"box a"},"p133":{"cx":571.8,"cy":143.8,"r":3,"o":1,"c":"box a"},"p134":{"cx":448.5,"cy":28.2,"r":3,"o":1,"c":"box a"},"p135":{"cx":245.8,"cy":180.4,"r":3,"o":1,"c":"box a"},"p136":{"cx":506.9,"cy":188.5,"r":3,"o":1,"c":"box a"},"p137":{"cx":286.7,"cy":152.7,"r":3,"o":1,"c":"box a"},"p138":{"cx":365.1,"cy":178.5,"r":3,"o":1,"c":"box a"},"p139":{"cx":313.7,"cy":147.7,"r":3,"o":1,"c":"box a"},"p140":{"cx":287.7,"cy":69.2,"r":3,"o":1,"c":"box a"},"p141":{"cx":415.8,"cy":104.1,"r":3,"o":1,"c":"box a"},"p142":{"cx":339.8,"cy":71.2,"r":3,"o":1,"c":"box a"},"p143":{"cx":438.8,"cy":213.8,"r":3,"o":1,"c":"box a"},"p144":{"cx":521.6,"cy":125.4,"r":3,"o":1,"c":"box a"},"p145":{"cx":468.3,"cy":90.6,"r":3,"o":1,"c":"box a"},"p146":{"cx":377.0,"cy":94.3,"r":3,"o":1,"c":"box a"},"p147":{"cx":275.9,"cy":222.4,"r":3,"o":1,"c":"box a"},"p148":{"cx":265.7,"cy":172.6,"r":3,"o":1,"c":"box a"},"p149":{"cx":317.0,"cy":129.8,"r":3,"o":1,"c":"box a"},"p150":{"cx":418.9,"cy":150.1,"r":3,"o":1,"c":"box a"},"p151":{"cx":268.8,"cy":158.6,"r":3,"o":1,"c":"box a"},"p152":{"cx":456.8,"cy":121.1,"r":3,"o":1,"c":"box a"},"p153":{"cx":475.2,"cy":178.0,"r":3,"o":1,"c":"box a"},"p154":{"cx":355.6,"cy":191.5,"r":3,"o":1,"c":"box a"},"p155":{"cx":384.0,"cy":26.2,"r":3,"o":1,"c":"box a"},"p156":{"cx":284.8,"cy":69.1,"r":3,"o":1,"c":"box a"},"p157":{"cx":353.6,"cy":138.9,"r":3,"o":1,"c":"box a"},"p158":{"cx":397.5,"cy":171.1,"r":3,"o":1,"c":"box a"},"p159":{"cx":200.7,"cy":136.8,"r":3,"o":1,"c":"box a"},"p160":{"cx":390.1,"cy":128.6,"r":3,"o":1,"c":"box a"},"p161":{"cx":510.4,"cy":128.9,"r":3,"o":1,"c":"box a"},"p162":{"cx":386.5,"cy":159.3,"r":3,"o":1,"c":"box a"},"p163":{"cx":444.1,"cy":142.1,"r":3,"o":1,"c":"box a"},"p164":{"cx":526.1,"cy":91.5,"r":3,"o":1,"c":"box a"},"p165":{"cx":241.9,"cy":39.2,"r":3,"o":1,"c":"box a"},"p166":{"cx":397.2,"cy":201.3,"r":3,"o":1,"c":"box a"},"p167":{"cx":222.6,"cy":154.4,"r":3,"o":1,"c":"box a"},"p168":{"cx":486.4,"cy":36.8,"r":3,"o":1,"c":"box a"},"p169":{"cx":402.4,"cy":94.9,"r":3,"o":1,"c":"box a"},"p170":{"cx":530.2,"cy":80.9,"r":3,"o":1,"c":"box a"},"p171":{"cx":384.0,"cy":91.6,"r":3,"o":1,"c":"box a"},"p172":{"cx":310.6,"cy":121.1,"r":3,"o":1,"c":"box a"},"p173":{"cx":429.6,"cy":116.2,"r":3,"o":1,"c":"box a"},"p174":{"cx":291.1,"cy":134.6,"r":3,"o":1,"c":"box a"},"p175":{"cx":278.6,"cy":134.6,"r":3,"o":1,"c":"box a"},"p176":{"cx":516.2,"cy":101.3,"r":3,"o":1,"c":"box a"},"p177":{"cx":515.5,"cy":97.1,"r":3,"o":1,"c":"box a"},"p178":{"cx":389.5,"cy":165.6,"r":3,"o":1,"c":"box a"},"p179":{"cx":294.7,"cy":82.2,"r":3,"o":1,"c":"box a"},"p180":{"cx":251.0,"cy":180.0,"r":3,"o":1,"c":"box a"},"p181":{"cx":371.9,"cy":171.2,"r":3,"o":1,"c":"box a"},"p182":{"cx":355.1,"cy":156.7,"r":3,"o":1,"c":"box a"},"p183":{"cx":390.7,"cy":149.0,"r":3,"o":1,"c":"box a"},"p184":{"cx":232.3,"cy":119.3,"r":3,"o":1,"c":"box a"},"p185":{"cx":294.5,"cy":136.4,"r":3,"o":1,"c":"box a"},"p186":{"cx":528.1,"cy":44.5,"r":3,"o":1,"c":"box a"},"p187":{"cx":500.5,"cy":38.2,"r":3,"o":1,"c":"box a"},"p188":{"cx":289.7,"cy":116.4,"r":3,"o":1,"c":"box a"},"p189":{"cx":416.0,"cy":130.8,"r":3,"o":1,"c":"box a"},"p190":{"cx":383.5,"cy":89.6,"r":3,"o":1,"c":"box a"},"p191":{"cx":409.3,"cy":68.1,"r":3,"o":1,"c":"box a"},"p192":{"cx":235.4,"cy":112.1,"r":3,"o":1,"c":"box a"},"p193":{"cx":349.6,"cy":149.6,"r":3,"o":1,"c":"box a"},"p194":{"cx":386.8,"cy":196.4,"r":3,"o":1,"c":"box a"},"p195":{"cx":617.0,"cy":89.9,"r":3,"o":1,"c":"box a"},"p196":{"cx":401.2,"cy":133.1,"r":3,"o":1,"c":"box a"},"p197":{"cx":380.9,"cy":70.6,"r":3,"o":1,"c":"box a"},"p198":{"cx":316.2,"cy":175.0,"r":3,"o":1,"c":"box a"},"p199":{"cx":407.9,"cy":90.6,"r":3,"o":1,"c":"box a"},"p200":{"cx":492.3,"cy":108.2,"r":3,"o":1,"c":"box a"},"p201":{"cx":474.9,"cy":48.2,"r":3,"o":1,"c":"box a"},"p202":{"cx":254.2,"cy":31.3,"r":3,"o":1,"c":"box a"},"p203":{"cx":346.1,"cy":127.7,"r":3,"o":1,"c":"box a"},"p204":{"cx":448.8,"cy":152.7,"r":3,"o":1,"c":"box a"},"p205":{"cx":326.3,"cy":106.5,"r":3,"o":1,"c":"box a"},"p206":{"cx":481.3,"cy":104.5,"r":3,"o":1,"c":"box a"},"p207":{"cx":447.2,"cy":145.2,"r":3,"o":1,"c":"box a"},"p208":{"cx":350.9,"cy":195.3,"r":3,"o":1,"c":"box a"},"p209":{"cx":278.2,"cy":100.4,"r":3,"o":1,"c":"box a"},"p210":{"cx":448.5,"cy":169.3,"r":3,"o":1,"c":"box a"},"p211":{"cx":512.4,"cy":172.0,"r":3,"o":1,"c":"box a"},"p212":{"cx":431.6,"cy":194.9,"r":3,"o":1,"c":"box a"},"p213":{"cx":388.5,"cy":157.4,"r":3,"o":1,"c":"box a"},"p214":{"cx":508.8,"cy":125.4,"r":3,"o":1,"c":"box a"},"p215":{"cx":352.4,"cy":28.8,"r":3,"o":1,"c":"box a"},"p216":{"cx":473.3,"cy":9.6,"r":3,"o":1,"c":"box a"},"p217":{"cx":403.0,"cy":113.7,"r":3,"o":1,"c":"box a"},"p218":{"cx":294.1,"cy":67.9,"r":3,"o":1,"c":"box a"},"p219":{"cx":265.8,"cy":30.6,"r":3,"o":1,"c":"box a"}},{"p0":{"cx":433.5,"cy":166.6,"r":3,"o":1,"c":"box a"},"p1":{"cx":370.1,"cy":108.3,"r":3,"o":1,"c":"box a"},"p2":{"cx":371.5,"cy":113.1,"r":3,"o":1,"c":"box a"},"p3":{"cx":352.4,"cy":132.6,"r":3,"o":1,"c":"box a"},"p4":{"cx":348.4,"cy":79.0,"r":3,"o":1,"c":"box a"},"p5":{"cx":483.4,"cy":165.7,"r":3,"o":1,"c":"box a"},"p6":{"cx":356.7,"cy":9.6,"r":3,"o":1,"c":"box a"},"p7":{"cx":518.8,"cy":139.3,"r":3,"o":1,"c":"box a"},"p8":{"cx":445.8,"cy":101.4,"r":3,"o":1,"c":"box a"},"p9":{"cx":436.1,"cy":74.2,"r":3,"o":1,"c":"box a"},"p10":{"cx":428.4,"cy":15.3,"r":3,"o":1,"c":"box a"},"p11":{"cx":437.1,"cy":197.7,"r":3,"o":1,"c":"box a"},"p12":{"cx":468.6,"cy":79.2,"r":3,"o":1,"c":"box a"},"p13":{"cx":372.7,"cy":31.1,"r":3,"o":1,"c":"box a"},"p14":{"cx":418.6,"cy":33.9,"r":3,"o":1,"c":"box a"},"p15":{"cx":501.1,"cy":152.3,"r":3,"o":1,"c":"box a"},"p16":{"cx":402.1,"cy":190.0,"r":3,"o":1,"c":"box a"},"p17":{"cx":362.3,"cy":135.0,"r":3,"o":1,"c":"box a"},"p18":{"cx":481.7,"cy":132.1,"r":3,"o":1,"c":"box a"},"p19":{"cx":301.6,"cy":152.3,"r":3,"o":1,"c":"box a"},"p20":{"cx":400.7,"cy":161.0,"r":3,"o":1,"c":"box a"},"p21":{"cx":362.0,"cy":82.3,"r":3,"o":1,"c":"box a"},"p22":{"cx":373.8,"cy":79.5,"r":3,"o":1,"c":"box a"},"p23":{"cx":477.7,"cy":75.9,"r":3,"o":1,"c":"box a"},"p24":{"cx":466.4,"cy":100.6,"r":3,"o":1,"c":"box a"},"p25":{"cx":420.7,"cy":173.3,"r":3,"o":1,"c":"box a"},"p26":{"cx":474.6,"cy":82.3,"r":3,"o":1,"c":"box a"},"p27":{"cx":424.8,"cy":125.0,"r":3,"o":1,"c":"box a"},"p28":{"cx":343.7,"cy":159.9,"r":3,"o":1,"c":"box a"},"p29":{"cx":456.5,"cy":143.3,"r":3,"o":1,"c":"box a"},"p30":{"cx":445.2,"cy":86.3,"r":3,"o":1,"c":"box a"},"p31":{"cx":414.1,"cy":119.1,"r":3,"o":1,"c":"box a"},"p32":{"cx":505.4,"cy":149.8,"r":3,"o":1,"c":"box a"},"p33":{"cx":464.8,"cy":93.7,"r":3,"o":1,"c":"box a"},"p34":{"cx":539.2,"cy":117.0,"r":3,"o":1,"c":"box a"},"p35":{"cx":403.8,"cy":40.5,"r":3,"o":1,"c":"box a"},"p36":{"cx":529.3,"cy":88.8,"r":3,"o":1,"c":"box a"},"p37":{"cx":489.7,"cy":129.2,"r":3,"o":1,"c":"box a"},"p38":{"cx":461.3,"cy":60.1,"r":3,"o":1,"c":"box a"},"p39":{"cx":415.8,"cy":118.3,"r":3,"o":1,"c":"box a"},"p40":{"cx":513.3,"cy":118.1,"r":3,"o":1,"c":"box a"},"p41":{"cx":342.7,"cy":72.3,"r":3,"o":1,"c":"box a"},"p42":{"cx":498.2,"cy":101.6,"r":3,"o":1,"c":"box a"},"p43":{"cx":457.0,"cy":76.6,"r":3,"o":1,"c":"box a"},"p44":{"cx":367.3,"cy":83.1,"r":3,"o":1,"c":"box a"},"p45":{"cx":394.4,"cy":107.8,"r":3,"o":1,"c":"box a"},"p46":{"cx":305.8,"cy":151.1,"r":3,"o":1,"c":"box a"},"p47":{"cx":388.0,"cy":90.4,"r":3,"o":1,"c":"box a"},"p48":{"cx":421.4,"cy":94.5,"r":3,"o":1,"c":"box a"},"p49":{"cx":388.1,"cy":156.0,"r":3,"o":1,"c":"box a"},"p50":{"cx":301.9,"cy":76.8,"r":3,"o":1,"c":"box a"},"p51":{"cx":524.7,"cy":157.6,"r":3,"o":1,"c":"box a"},"p52":{"cx":346.3,"cy":110.0,"r":3,"o":1,"c":"box a"},"p53":{"cx":482.8,"cy":222.4,"r":3,"o":1,"c":"box a"},"p54":{"cx":405.6,"cy":95.3,"r":3,"o":1,"c":"box a"},"p55":{"cx":356.9,"cy":72.3,"r":3,"o":1,"c":"box a"},"p56":{"cx":451.7,"cy":40.4,"r":3,"o":1,"c":"box a"},"p57":{"cx":372.8,"cy":118.5,"r":3,"o":1,"c":"box a"},"p58":{"cx":376.7,"cy":184.3,"r":3,"o":1,"c":"box a"},"p59":{"cx":485.1,"cy":92.3,"r":3,"o":1,"c":"box a"},"p60":{"cx":518.9,"cy":138.6,"r":3,"o":1,"c":"box a"},"p61":{"cx":506.4,"cy":118.9,"r":3,"o":1,"c":"box a"},"p62":{"cx":409.4,"cy":140.0,"r":3,"o":1,"c":"box a"},"p63":{"cx":339.2,"cy":117.4,"r":3,"o":1,"c":"box a"},"p64":{"cx":464.4,"cy":133.1,"r":3,"o":1,"c":"box a"},"p65":{"cx":345.4,"cy":9.6,"r":3,"o":1,"c":"box a"},"p66":{"cx":370.9,"cy":118.5,"r":3,"o":1,"c":"box a"},"p67":{"cx":496.6,"cy":123.1,"r":3,"o":1,"c":"box a"},"p68":{"cx":517.6,"cy":75.5,"r":3,"o":1,"c":"box a"},"p69":{"cx":295.6,"cy":109.8,"r":3,"o":1,"c":"box a"},"p70":{"cx":511.8,"cy":140.2,"r":3,"o":1,"c":"box a"},"p71":{"cx":518.8,"cy":149.1,"r":3,"o":1,"c":"box a"},"p72":{"cx":426.8,"cy":121.2,"r":3,"o":1,"c":"box a"},"p73":{"cx":450.8,"cy":172.7,"r":3,"o":1,"c":"box a"},"p74":{"cx":421.2,"cy":99.4,"r":3,"o":1,"c":"box a"},"p75":{"cx":457.3,"cy":154.6,"r":3,"o":1,"c":"box a"},"p76":{"cx":556.4,"cy":144.9,"r":3,"o":1,"c":"box a"},"p77":{"cx":345.7,"cy":86.5,"r":3,"o":1,"c":"box a"},"p78":{"cx":384.2,"cy":79.6,"r":3,"o":1,"c":"box a"},"p79":{"cx":570.6,"cy":122.0,"r":3,"o":1,"c":"box a"},"p80":{"cx":535.0,"cy":45.1,"r":3,"o":1,"c":"box a"},"p81":{"cx":491.1,"cy":160.5,"r":3,"o":1,"c":"box a"},"p82":{"cx":305.0,"cy":138.8,"r":3,"o":1,"c":"box a"},"p83":{"cx":349.7,"cy":180.6,"r":3,"o":1,"c":"box a"},"p84":{"cx":413.1,"cy":124.7,"r":3,"o":1,"c":"box a"},"p85":{"cx":444.2,"cy":171.9,"r":3,"o":1,"c":"box a"},"p86":{"cx":395.3,"cy":154.4,"r":3,"o":1,"c":"box a"},"p87":{"cx":500.2,"cy":120.3,"r":3,"o":1,"c":"box a"},"p88":{"cx":423.9,"cy":166.5,"r":3,"o":1,"c":"box a"},"p89":{"cx":513.8,"cy":72.6,"r":3,"o":1,"c":"box a"},"p90":{"cx":348.2,"cy":66.1,"r":3,"o":1,"c":"box a"},"p91":{"cx":310.6,"cy":109.9,"r":3,"o":1,"c":"box a"},"p92":{"cx":438.2,"cy":108.2,"r":3,"o":1,"c":"box a"},"p93":{"cx":441.7,"cy":81.3,"r":3,"o":1,"c":"box a"},"p94":{"cx":448.5,"cy":136.5,"r":3,"o":1,"c":"box a"},"p95":{"cx":466.9,"cy":124.2,"r":3,"o":1,"c":"box a"},"p96":{"cx":527.1,"cy":176.1,"r":3,"o":1,"c":"box a"},"p97":{"cx":514.5,"cy":141.7,"r":3,"o":1,"c":"box a"},"p98":{"cx":494.5,"cy":63.9,"r":3,"o":1,"c":"box a"},"p99":{"cx":357.0,"cy":27.8,"r":3,"o":1,"c":"box a"},"p100":{"cx":440.4,"cy":89.6,"r":3,"o":1,"c":"box a"},"p101":{"cx":431.2,"cy":93.5,"r":3,"o":1,"c":"box a"},"p102":{"cx":386.1,"cy":170.0,"r":3,"o":1,"c":"box a"},"p103":{"cx":395.8,"cy":75.4,"r":3,"o":1,"c":"box a"},"p104":{"cx":421.5,"cy":9.6,"r":3,"o":1,"c":"box a"},"p105":{"cx":363.1,"cy":168.1,"r":3,"o":1,"c":"box a"},"p106":{"cx":441.7,"cy":74.4,"r":3,"o":1,"c":"box a"},"p107":{"cx":476.4,"cy":195.2,"r":3,"o":1,"c":"box a"},"p108":{"cx":349.7,"cy":108.7,"r":3,"o":1,"c":"box a"},"p109":{"cx":417.9,"cy":198.7,"r":3,"o":1,"c":"box a"},"p110":{"cx":412.6,"cy":39.9,"r":3,"o":1,"c":"box a"},"p111":{"cx":455.3,"cy":51.7,"r":3,"o":1,"c":"box a"},"p112":{"cx":349.1,"cy":88.3,"r":3,"o":1,"c":"box a"},"p113":{"cx":427.3,"cy":127.9,"r":3,"o":1,"c":"box a"},"p114":{"cx":357.0,"cy":92.8,"r":3,"o":1,"c":"box a"},"p115":{"cx":405.8,"cy":182.0,"r":3,"o":1,"c":"box a"},"p116":{"cx":427.4,"cy":101.7,"r":3,"o":1,"c":"box a"},"p117":{"cx":306.9,"cy":188.2,"r":3,"o":1,"c":"box a"},"p118":{"cx":404.3,"cy":134.5,"r":3,"o":1,"c":"box a"},"p119":{"cx":482.9,"cy":128.5,"r":3,"o":1,"c":"box a"},"p120":{"cx":431.8,"cy":141.7,"r":3,"o":1,"c":"box a"},"p121":{"cx":304.1,"cy":177.2,"r":3,"o":1,"c":"box a"},"p122":{"cx":374.1,"cy":92.5,"r":3,"o":1,"c":"box a"},"p123":{"cx":366.9,"cy":134.2,"r":3,"o":1,"c":"box a"},"p124":{"cx":386.4,"cy":174.5,"r":3,"o":1,"c":"box a"},"p125":{"cx":447.4,"cy":133.1,"r":3,"o":1,"c":"box a"},"p126":{"cx":403.8,"cy":82.3,"r":3,"o":1,"c":"box a"},"p127":{"cx":290.4,"cy":149.4,"r":3,"o":1,"c":"box a"},"p128":{"cx":244.6,"cy":109.4,"r":3,"o":1,"c":"box a"},"p129":{"cx":365.9,"cy":173.0,"r":3,"o":1,"c":"box a"},"p130":{"cx":466.0,"cy":103.0,"r":3,"o":1,"c":"box a"},"p131":{"cx":534.1,"cy":182.0,"r":3,"o":1,"c":"box a"},"p132":{"cx":281.7,"cy":55.4,"r":3,"o":1,"c":"box a"},"p133":{"cx":494.7,"cy":108.4,"r":3,"o":1,"c":"box a"},"p134":{"cx":399.9,"cy":93.3,"r":3,"o":1,"c":"box a"},"p135":{"cx":476.4,"cy":155.2,"r":3,"o":1,"c":"box a"},"p136":{"cx":507.4,"cy":143.0,"r":3,"o":1,"c":"box a"},"p137":{"cx":321.9,"cy":115.5,"r":3,"o":1,"c":"box a"},"p138":{"cx":393.4,"cy":126.7,"r":3,"o":1,"c":"box a"},"p139":{"cx":407.0,"cy":93.3,"r":3,"o":1,"c":"box a"},"p140":{"cx":373.2,"cy":96.9,"r":3,"o":1,"c":"box a"},"p141":{"cx":456.4,"cy":141.8,"r":3,"o":1,"c":"box a"},"p142":{"cx":363.4,"cy":50.9,"r":3,"o":1,"c":"box a"},"p143":{"cx":425.3,"cy":183.0,"r":3,"o":1,"c":"box a"},"p144":{"cx":484.3,"cy":166.0,"r":3,"o":1,"c":"box a"},"p145":{"cx":445.1,"cy":72.5,"r":3,"o":1,"c":"box a"},"p146":{"cx":377.0,"cy":105.2,"r":3,"o":1,"c":"box a"},"p147":{"cx":434.1,"cy":218.2,"r":3,"o":1,"c":"box a"},"p148":{"cx":521.4,"cy":149.9,"r":3,"o":1,"c":"box a"},"p149":{"cx":475.8,"cy":186.4,"r":3,"o":1,"c":"box a"},"p150":{"cx":508.5,"cy":102.6,"r":3,"o":1,"c":"box a"},"p151":{"cx":409.6,"cy":157.9,"r":3,"o":1,"c":"box a"},"p152":{"cx":514.7,"cy":68.3,"r":3,"o":1,"c":"box a"},"p153":{"cx":411.5,"cy":222.4,"r":3,"o":1,"c":"box a"},"p154":{"cx":412.6,"cy":222.4,"r":3,"o":1,"c":"box a"},"p155":{"cx":406.7,"cy":89.7,"r":3,"o":1,"c":"box a"},"p156":{"cx":515.3,"cy":60.6,"r":3,"o":1,"c":"box a"},"p157":{"cx":485.6,"cy":128.8,"r":3,"o":1,"c":"box a"},"p158":{"cx":414.1,"cy":214.7,"r":3,"o":1,"c":"box a"},"p159":{"cx":453.3,"cy":184.9,"r":3,"o":1,"c":"box a"},"p160":{"cx":524.4,"cy":148.4,"r":3,"o":1,"c":"box a"},"p161":{"cx":481.9,"cy":123.8,"r":3,"o":1,"c":"box a"},"p162":{"cx":384.9,"cy":132.2,"r":3,"o":1,"c":"box a"},"p163":{"cx":452.3,"cy":32.5,"r":3,"o":1,"c":"box a"},"p164":{"cx":456.5,"cy":67.3,"r":3,"o":1,"c":"box a"},"p165":{"cx":468.7,"cy":77.9,"r":3,"o":1,"c":"box a"},"p166":{"cx":460.6,"cy":103.6,"r":3,"o":1,"c":"box a"},"p167":{"cx":377.2,"cy":103.6,"r":3,"o":1,"c":"box a"},"p168":{"cx":550.1,"cy":97.9,"r":3,"o":1,"c":"box a"},"p169":{"cx":353.7,"cy":222.4,"r":3,"o":1,"c":"box a"},"p170":{"cx":493.2,"cy":117.2,"r":3,"o":1,"c":"box a"},"p171":{"cx":479.2,"cy":74.6,"r":3,"o":1,"c":"box a"},"p172":{"cx":385.3,"cy":40.0,"r":3,"o":1,"c":"box a"},"p173":{"cx":447.4,"cy":67.0,"r":3,"o":1,"c":"box a"},"p174":{"cx":404.6,"cy":67.3,"r":3,"o":1,"c":"box a"},"p175":{"cx":397.5,"cy":145.7,"r":3,"o":1,"c":"box a"},"p176":{"cx":419.6,"cy":60.9,"r":3,"o":1,"c":"box a"},"p177":{"cx":397.0,"cy":93.6,"r":3,"o":1,"c":"box a"},"p178":{"cx":462.6,"cy":141.8,"r":3,"o":1,"c":"box a"},"p179":{"cx":418.0,"cy":76.6,"r":3,"o":1,"c":"box a"},"p180":{"cx":352.5,"cy":126.0,"r":3,"o":1,"c":"box a"},"p181":{"cx":441.0,"cy":222.4,"r":3,"o":1,"c":"box a"},"p182":{"cx":431.9,"cy":138.3,"r":3,"o":1,"c":"box a"},"p183":{"cx":464.5,"cy":82.0,"r":3,"o":1,"c":"box a"},"p184":{"cx":430.0,"cy":81.1,"r":3,"o":1,"c":"box a"},"p185":{"cx":442.6,"cy":82.2,"r":3,"o":1,"c":"box a"},"p186":{"cx":539.0,"cy":30.5,"r":3,"o":1,"c":"box a"},"p187":{"cx":474.8,"cy":77.6,"r":3,"o":1,"c":"box a"},"p188":{"cx":478.4,"cy":121.4,"r":3,"o":1,"c":"box a"},"p189":{"cx":354.4,"cy":74.2,"r":3,"o":1,"c":"box a"},"p190":{"cx":340.4,"cy":196.9,"r":3,"o":1,"c":"box a"},"p191":{"cx":448.4,"cy":178.0,"r":3,"o":1,"c":"box a"},"p192":{"cx":418.2,"cy":102.4,"r":3,"o":1,"c":"box a"},"p193":{"cx":492.7,"cy":112.9,"r":3,"o":1,"c":"box a"},"p194":{"cx":379.8,"cy":164.8,"r":3,"o":1,"c":"box a"},"p195":{"cx":617.0,"cy":149.6,"r":3,"o":1,"c":"box a"},"p196":{"cx":493.6,"cy":142.5,"r":3,"o":1,"c":"box a"},"p197":{"cx":408.9,"cy":140.9,"r":3,"o":1,"c":"box a"},"p198":{"cx":402.6,"cy":108.0,"r":3,"o":1,"c":"box a"},"p199":{"cx":497.1,"cy":111.3,"r":3,"o":1,"c":"box a"},"p200":{"cx":489.5,"cy":184.9,"r":3,"o":1,"c":"box a"},"p201":{"cx":561.6,"cy":60.2,"r":3,"o":1,"c":"box a"},"p202":{"cx":395.1,"cy":110.9,"r":3,"o":1,"c":"box a"},"p203":{"cx":431.5,"cy":72.5,"r":3,"o":1,"c":"box a"},"p204":{"cx":372.4,"cy":151.7,"r":3,"o":1,"c":"box a"},"p205":{"cx":539.4,"cy":116.0,"r":3,"o":1,"c":"box a"},"p206":{"cx":437.4,"cy":106.1,"r":3,"o":1,"c":"box a"},"p207":{"cx":518.1,"cy":133.2,"r":3,"o":1,"c":"box a"},"p208":{"cx":487.1,"cy":167.0,"r":3,"o":1,"c":"box a"},"p209":{"cx":330.4,"cy":161.0,"r":3,"o":1,"c":"box a"},"p210":{"cx":377.4,"cy":87.3,"r":3,"o":1,"c":"box a"},"p211":{"cx":586.6,"cy":168.8,"r":3,"o":1,"c":"box a"},"p212":{"cx":393.8,"cy":154.4,"r":3,"o":1,"c":"box a"},"p213":{"cx":440.4,"cy":130.3,"r":3,"o":1,"c":"box a"},"p214":{"cx":506.5,"cy":168.2,"r":3,"o":1,"c":"box a"},"p215":{"cx":474.8,"cy":120.4,"r":3,"o":1,"c":"box a"},"p216":{"cx":416.7,"cy":149.3,"r":3,"o":1,"c":"box a"},"p217":{"cx":367.5,"cy":108.8,"r":3,"o":1,"c":"box a"},"p218":{"cx":378.8,"cy":139.2,"r":3,"o":1,"c":"box a"},"p219":{"cx":304.7,"cy":74.2,"r":3,"o":1,"c":"box a"}},{"p0":{"cx":544.0,"cy":141.2,"r":3,"o":1,"c":"box a"},"p1":{"cx":515.5,"cy":87.1,"r":3,"o":1,"c":"box a"},"p2":{"cx":456.0,"cy":97.4,"r":3,"o":1,"c":"box a"},"p3":{"cx":436.1,"cy":205.9,"r":3,"o":1,"c":"box a"},"p4":{"cx":493.7,"cy":133.7,"r":3,"o":1,"c":"box a"},"p5":{"cx":463.7,"cy":154.3,"r":3,"o":1,"c":"box a"},"p6":{"cx":448.3,"cy":45.7,"r":3,"o":1,"c":"box a"},"p7":{"cx":550.4,"cy":116.4,"r":3,"o":1,"c":"box a"},"p8":{"cx":375.5,"cy":164.0,"r":3,"o":1,"c":"box a"},"p9":{"cx":423.7,"cy":98.8,"r":3,"o":1,"c":"box a"},"p10":{"cx":451.7,"cy":32.7,"r":3,"o":1,"c":"box a"},"p11":{"cx":399.8,"cy":145.0,"r":3,"o":1,"c":"box a"},"p12":{"cx":337.5,"cy":146.7,"r":3,"o":1,"c":"box a"},"p13":{"cx":406.2,"cy":75.1,"r":3,"o":1,"c":"box a"},"p14":{"cx":477.2,"cy":9.6,"r":3,"o":1,"c":"box a"},"p15":{"cx":404.3,"cy":97.3,"r":3,"o":1,"c":"box a"},"p16":{"cx":387.9,"cy":142.7,"r":3,"o":1,"c":"box a"},"p17":{"cx":423.3,"cy":98.0,"r":3,"o":1,"c":"box a"},"p18":{"cx":391.5,"cy":83.4,"r":3,"o":1,"c":"box a"},"p19":{"cx":465.3,"cy":111.1,"r":3,"o":1,"c":"box a"},"p20":{"cx":459.5,"cy":66.7,"r":3,"o":1,"c":"box a"},"p21":{"cx":394.4,"cy":106.5,"r":3,"o":1,"c":"box a"},"p22":{"cx":499.9,"cy":75.4,"r":3,"o":1,"c":"box a"},"p23":{"cx":520.2,"cy":123.2,"r":3,"o":1,"c":"box a"},"p24":{"cx":495.7,"cy":137.0,"r":3,"o":1,"c":"box a"},"p25":{"cx":496.9,"cy":153.9,"r":3,"o":1,"c":"box a"},"p26":{"cx":463.7,"cy":33.0,"r":3,"o":1,"c":"box a"},"p27":{"cx":458.8,"cy":105.3,"r":3,"o":1,"c":"box a"},"p28":{"cx":463.2,"cy":118.7,"r":3,"o":1,"c":"box a"},"p29":{"cx":410.8,"cy":191.4,"r":3,"o":1,"c":"box a"},"p30":{"cx":495.8,"cy":46.7,"r":3,"o":1,"c":"box a"},"p31":{"cx":427.3,"cy":84.6,"r":3,"o":1,"c":"box a"},"p32":{"cx":367.9,"cy":143.6,"r":3,"o":1,"c":"box a"},"p33":{"cx":419.1,"cy":44.4,"r":3,"o":1,"c":"box a"},"p34":{"cx":466.2,"cy":139.8,"r":3,"o":1,"c":"box a"},"p35":{"cx":459.5,"cy":39.7,"r":3,"o":1,"c":"box a"},"p36":{"cx":496.3,"cy":142.5,"r":3,"o":1,"c":"box a"},"p37":{"cx":502.5,"cy":42.1,"r":3,"o":1,"c":"box a"},"p38":{"cx":508.3,"cy":106.6,"r":3,"o":1,"c":"box a"},"p39":{"cx":312.9,"cy":207.3,"r":3,"o":1,"c":"box a"},"p40":{"cx":473.3,"cy":110.6,"r":3,"o":1,"c":"box a"},"p41":{"cx":463.5,"cy":92.1,"r":3,"o":1,"c":"box a"},"p42":{"cx":531.1,"cy":54.7,"r":3,"o":1,"c":"box a"},"p43":{"cx":357.4,"cy":111.4,"r":3,"o":1,"c":"box a"},"p44":{"cx":412.4,"cy":31.6,"r":3,"o":1,"c":"box a"},"p45":{"cx":363.6,"cy":118.4,"r":3,"o":1,"c":"box a"},"p46":{"cx":465.1,"cy":48.2,"r":3,"o":1,"c":"box a"},"p47":{"cx":387.2,"cy":71.8,"r":3,"o":1,"c":"box a"},"p48":{"cx":542.3,"cy":165.7,"r":3,"o":1,"c":"box a"},"p49":{"cx":446.2,"cy":134.1,"r":3,"o":1,"c":"box a"},"p50":{"cx":415.0,"cy":162.9,"r":3,"o":1,"c":"box a"},"p51":{"cx":419.7,"cy":156.0,"r":3,"o":1,"c":"box a"},"p52":{"cx":341.0,"cy":131.4,"r":3,"o":1,"c":"box a"},"p53":{"cx":430.9,"cy":220.9,"r":3,"o":1,"c":"box a"},"p54":{"cx":480.7,"cy":56.4,"r":3,"o":1,"c":"box a"},"p55":{"cx":511.8,"cy":112.4,"r":3,"o":1,"c":"box a"},"p56":{"cx":397.6,"cy":51.2,"r":3,"o":1,"c":"box a"},"p57":{"cx":439.5,"cy":94.9,"r":3,"o":1,"c":"box a"},"p58":{"cx":404.7,"cy":124.3,"r":3,"o":1,"c":"box a"},"p59":{"cx":476.1,"cy":136.7,"r":3,"o":1,"c":"box a"},"p60":{"cx":550.2,"cy":102.9,"r":3,"o":1,"c":"box a"},"p61":{"cx":403.3,"cy":144.7,"r":3,"o":1,"c":"box a"},"p62":{"cx":415.7,"cy":111.6,"r":3,"o":1,"c":"box a"},"p63":{"cx":439.5,"cy":150.5,"r":3,"o":1,"c":"box a"},"p64":{"cx":417.5,"cy":157.8,"r":3,"o":1,"c":"box a"},"p65":{"cx":448.1,"cy":33.6,"r":3,"o":1,"c":"box a"},"p66":{"cx":445.2,"cy":124.0,"r":3,"o":1,"c":"box a"},"p67":{"cx":435.7,"cy":105.6,"r":3,"o":1,"c":"box a"},"p68":{"cx":553.5,"cy":88.3,"r":3,"o":1,"c":"box a"},"p69":{"cx":398.7,"cy":125.7,"r":3,"o":1,"c":"box a"},"p70":{"cx":474.5,"cy":144.7,"r":3,"o":1,"c":"box a"},"p71":{"cx":418.9,"cy":93.5,"r":3,"o":1,"c":"box a"},"p72":{"cx":431.6,"cy":136.8,"r":3,"o":1,"c":"box a"},"p73":{"cx":383.4,"cy":163.5,"r":3,"o":1,"c":"box a"},"p74":{"cx":566.6,"cy":48.4,"r":3,"o":1,"c":"box a"},"p75":{"cx":471.6,"cy":91.4,"r":3,"o":1,"c":"box a"},"p76":{"cx":392.8,"cy":213.8,"r":3,"o":1,"c":"box a"},"p77":{"cx":357.7,"cy":9.6,"r":3,"o":1,"c":"box a"},"p78":{"cx":414.5,"cy":151.0,"r":3,"o":1,"c":"box a"},"p79":{"cx":614.3,"cy":147.3,"r":3,"o":1,"c":"box a"},"p80":{"cx":519.4,"cy":128.1,"r":3,"o":1,"c":"box a"},"p81":{"cx":590.4,"cy":112.5,"r":3,"o":1,"c":"box a"},"p82":{"cx":441.2,"cy":156.4,"r":3,"o":1,"c":"box a"},"p83":{"cx":458.1,"cy":188.7,"r":3,"o":1,"c":"box a"},"p84":{"cx":401.1,"cy":82.6,"r":3,"o":1,"c":"box a"},"p85":{"cx":499.9,"cy":53.4,"r":3,"o":1,"c":"box a"},"p86":{"cx":417.9,"cy":64.5,"r":3,"o":1,"c":"box a"},"p87":{"cx":438.9,"cy":168.7,"r":3,"o":1,"c":"box a"},"p88":{"cx":446.8,"cy":166.0,"r":3,"o":1,"c":"box a"},"p89":{"cx":536.9,"cy":37.0,"r":3,"o":1,"c":"box a"},"p90":{"cx":359.7,"cy":97.5,"r":3,"o":1,"c":"box a"},"p91":{"cx":453.7,"cy":112.8,"r":3,"o":1,"c":"box a"},"p92":{"cx":493.1,"cy":178.1,"r":3,"o":1,"c":"box a"},"p93":{"cx":477.2,"cy":130.0,"r":3,"o":1,"c":"box a"},"p94":{"cx":501.7,"cy":82.4,"r":3,"o":1,"c":"box a"},"p95":{"cx":585.9,"cy":104.5,"r":3,"o":1,"c":"box a"},"p96":{"cx":534.8,"cy":107.2,"r":3,"o":1,"c":"box a"},"p97":{"cx":373.4,"cy":119.5,"r":3,"o":1,"c":"box a"},"p98":{"cx":513.8,"cy":126.2,"r":3,"o":1,"c":"box a"},"p99":{"cx":516.7,"cy":60.0,"r":3,"o":1,"c":"box a"},"p100":{"cx":409.0,"cy":80.1,"r":3,"o":1,"c":"box a"},"p101":{"cx":518.8,"cy":76.4,"r":3,"o":1,"c":"box a"},"p102":{"cx":524.5,"cy":109.4,"r":3,"o":1,"c":"box a"},"p103":{"cx":573.5,"cy":111.5,"r":3,"o":1,"c":"box a"},"p104":{"cx":487.9,"cy":61.3,"r":3,"o":1,"c":"box a"},"p105":{"cx":388.7,"cy":90.3,"r":3,"o":1,"c":"box a"},"p106":{"cx":524.6,"cy":67.2,"r":3,"o":1,"c":"box a"},"p107":{"cx":466.1,"cy":170.2,"r":3,"o":1,"c":"box a"},"p108":{"cx":557.7,"cy":131.5,"r":3,"o":1,"c":"box a"},"p109":{"cx":429.5,"cy":120.5,"r":3,"o":1,"c":"box a"},"p110":{"cx":438.2,"cy":77.9,"r":3,"o":1,"c":"box a"},"p111":{"cx":537.6,"cy":107.3,"r":3,"o":1,"c":"box a"},"p112":{"cx":419.5,"cy":77.9,"r":3,"o":1,"c":"box a"},"p113":{"cx":407.4,"cy":147.8,"r":3,"o":1,"c":"box a"},"p114":{"cx":395.4,"cy":87.8,"r":3,"o":1,"c":"box a"},"p115":{"cx":450.2,"cy":151.2,"r":3,"o":1,"c":"box a"},"p116":{"cx":472.6,"cy":112.0,"r":3,"o":1,"c":"box a"},"p117":{"cx":410.8,"cy":218.2,"r":3,"o":1,"c":"box a"},"p118":{"cx":479.7,"cy":144.8,"r":3,"o":1,"c":"box a"},"p119":{"cx":454.0,"cy":148.7,"r":3,"o":1,"c":"box a"},"p120":{"cx":497.3,"cy":122.0,"r":3,"o":1,"c":"box a"},"p121":{"cx":464.8,"cy":144.7,"r":3,"o":1,"c":"box a"},"p122":{"cx":500.0,"cy":104.5,"r":3,"o":1,"c":"box a"},"p123":{"cx":452.0,"cy":153.6,"r":3,"o":1,"c":"box a"},"p124":{"cx":440.3,"cy":100.6,"r":3,"o":1,"c":"box a"},"p125":{"cx":432.8,"cy":133.4,"r":3,"o":1,"c":"box a"},"p126":{"cx":453.7,"cy":119.2,"r":3,"o":1,"c":"box a"},"p127":{"cx":396.1,"cy":132.8,"r":3,"o":1,"c":"box a"},"p128":{"cx":439.3,"cy":99.2,"r":3,"o":1,"c":"box a"},"p129":{"cx":365.3,"cy":138.0,"r":3,"o":1,"c":"box a"},"p130":{"cx":470.1,"cy":123.4,"r":3,"o":1,"c":"box a"},"p131":{"cx":448.3,"cy":135.9,"r":3,"o":1,"c":"box a"},"p132":{"cx":406.8,"cy":70.4,"r":3,"o":1,"c":"box a"},"p133":{"cx":453.7,"cy":111.1,"r":3,"o":1,"c":"box a"},"p134":{"cx":444.8,"cy":109.9,"r":3,"o":1,"c":"box a"},"p135":{"cx":523.5,"cy":167.0,"r":3,"o":1,"c":"box a"},"p136":{"cx":476.7,"cy":133.6,"r":3,"o":1,"c":"box a"},"p137":{"cx":423.3,"cy":101.2,"r":3,"o":1,"c":"box a"},"p138":{"cx":543.7,"cy":119.7,"r":3,"o":1,"c":"box a"},"p139":{"cx":385.9,"cy":102.1,"r":3,"o":1,"c":"box a"},"p140":{"cx":393.0,"cy":105.5,"r":3,"o":1,"c":"box a"},"p141":{"cx":516.6,"cy":103.1,"r":3,"o":1,"c":"box a"},"p142":{"cx":343.7,"cy":75.5,"r":3,"o":1,"c":"box a"},"p143":{"cx":469.0,"cy":127.8,"r":3,"o":1,"c":"box a"},"p144":{"cx":446.7,"cy":119.1,"r":3,"o":1,"c":"box a"},"p145":{"cx":548.4,"cy":115.0,"r":3,"o":1,"c":"box a"},"p146":{"cx":479.9,"cy":110.8,"r":3,"o":1,"c":"box a"},"p147":{"cx":376.7,"cy":118.5,"r":3,"o":1,"c":"box a"},"p148":{"cx":477.2,"cy":158.5,"r":3,"o":1,"c":"box a"},"p149":{"cx":529.6,"cy":157.1,"r":3,"o":1,"c":"box a"},"p150":{"cx":421.8,"cy":192.5,"r":3,"o":1,"c":"box a"},"p151":{"cx":492.3,"cy":130.3,"r":3,"o":1,"c":"box a"},"p152":{"cx":396.5,"cy":23.1,"r":3,"o":1,"c":"box a"},"p153":{"cx":420.3,"cy":157.0,"r":3,"o":1,"c":"box a"},"p154":{"cx":470.1,"cy":93.6,"r":3,"o":1,"c":"box a"},"p155":{"cx":375.2,"cy":73.2,"r":3,"o":1,"c":"box a"},"p156":{"cx":488.1,"cy":87.3,"r":3,"o":1,"c":"box a"},"p157":{"cx":405.6,"cy":79.2,"r":3,"o":1,"c":"box a"},"p158":{"cx":451.3,"cy":116.7,"r":3,"o":1,"c":"box a"},"p159":{"cx":463.8,"cy":117.0,"r":3,"o":1,"c":"box a"},"p160":{"cx":448.4,"cy":197.1,"r":3,"o":1,"c":"box a"},"p161":{"cx":396.9,"cy":116.5,"r":3,"o":1,"c":"box a"},"p162":{"cx":423.5,"cy":93.0,"r":3,"o":1,"c":"box a"},"p163":{"cx":370.9,"cy":74.7,"r":3,"o":1,"c":"box a"},"p164":{"cx":439.9,"cy":147.1,"r":3,"o":1,"c":"box a"},"p165":{"cx":441.2,"cy":88.1,"r":3,"o":1,"c":"box a"},"p166":{"cx":589.7,"cy":95.6,"r":3,"o":1,"c":"box a"},"p167":{"cx":475.3,"cy":121.6,"r":3,"o":1,"c":"box a"},"p168":{"cx":411.8,"cy":177.9,"r":3,"o":1,"c":"box a"},"p169":{"cx":390.2,"cy":125.7,"r":3,"o":1,"c":"box a"},"p170":{"cx":543.5,"cy":138.0,"r":3,"o":1,"c":"box a"},"p171":{"cx":454.6,"cy":37.1,"r":3,"o":1,"c":"box a"},"p172":{"cx":491.1,"cy":136.3,"r":3,"o":1,"c":"box a"},"p173":{"cx":457.4,"cy":90.5,"r":3,"o":1,"c":"box a"},"p174":{"cx":466.8,"cy":135.5,"r":3,"o":1,"c":"box a"},"p175":{"cx":452.7,"cy":133.4,"r":3,"o":1,"c":"box a"},"p176":{"cx":382.4,"cy":66.5,"r":3,"o":1,"c":"box a"},"p177":{"cx":564.0,"cy":79.3,"r":3,"o":1,"c":"box a"},"p178":{"cx":438.2,"cy":192.1,"r":3,"o":1,"c":"box a"},"p179":{"cx":417.8,"cy":171.8,"r":3,"o":1,"c":"box a"},"p180":{"cx":398.6,"cy":136.9,"r":3,"o":1,"c":"box a"},"p181":{"cx":542.9,"cy":154.8,"r":3,"o":1,"c":"box a"},"p182":{"cx":442.7,"cy":131.1,"r":3,"o":1,"c":"box a"},"p183":{"cx":518.7,"cy":29.7,"r":3,"o":1,"c":"box a"},"p184":{"cx":456.2,"cy":55.7,"r":3,"o":1,"c":"box a"},"p185":{"cx":402.6,"cy":86.2,"r":3,"o":1,"c":"box a"},"p186":{"cx":533.5,"cy":155.1,"r":3,"o":1,"c":"box a"},"p187":{"cx":484.4,"cy":72.6,"r":3,"o":1,"c":"box a"},"p188":{"cx":534.5,"cy":118.3,"r":3,"o":1,"c":"box a"},"p189":{"cx":516.0,"cy":9.6,"r":3,"o":1,"c":"box a"},"p190":{"cx":446.8,"cy":130.1,"r":3,"o":1,"c":"box a"},"p191":{"cx":505.9,"cy":127.3,"r":3,"o":1,"c":"box a"},"p192":{"cx":439.3,"cy":70.0,"r":3,"o":1,"c":"box a"},"p193":{"cx":529.9,"cy":161.1,"r":3,"o":1,"c":"box a"},"p194":{"cx":392.6,"cy":110.6,"r":3,"o":1,"c":"box a"},"p195":{"cx":449.4,"cy":121.6,"r":3,"o":1,"c":"box a"},"p196":{"cx":434.4,"cy":106.8,"r":3,"o":1,"c":"box a"},"p197":{"cx":428.2,"cy":152.5,"r":3,"o":1,"c":"box a"},"p198":{"cx":356.6,"cy":135.9,"r":3,"o":1,"c":"box a"},"p199":{"cx":436.6,"cy":122.6,"r":3,"o":1,"c":"box a"},"p200":{"cx":430.9,"cy":103.3,"r":3,"o":1,"c":"box a"},"p201":{"cx":482.4,"cy":160.0,"r":3,"o":1,"c":"box a"},"p202":{"cx":431.1,"cy":112.1,"r":3,"o":1,"c":"box a"},"p203":{"cx":479.7,"cy":45.6,"r":3,"o":1,"c":"box a"},"p204":{"cx":425.4,"cy":177.4,"r":3,"o":1,"c":"box a"},"p205":{"cx":476.1,"cy":135.8,"r":3,"o":1,"c":"box a"},"p206":{"cx":473.9,"cy":86.5,"r":3,"o":1,"c":"box a"},"p207":{"cx":413.3,"cy":129.3,"r":3,"o":1,"c":"box a"},"p208":{"cx":492.7,"cy":68.4,"r":3,"o":1,"c":"box a"},"p209":{"cx":371.7,"cy":98.7,"r":3,"o":1,"c":"box a"},"p210":{"cx":394.4,"cy":113.4,"r":3,"o":1,"c":"box a"},"p211":{"cx":337.7,"cy":164.3,"r":3,"o":1,"c":"box a"},"p212":{"cx":418.3,"cy":83.6,"r":3,"o":1,"c":"box a"},"p213":{"cx":494.7,"cy":112.5,"r":3,"o":1,"c":"box a"},"p214":{"cx":563.8,"cy":146.3,"r":3,"o":1,"c":"box a"},"p215":{"cx":470.7,"cy":107.4,"r":3,"o":1,"c":"box a"},"p216":{"cx":377.6,"cy":157.1,"r":3,"o":1,"c":"box a"},"p217":{"cx":378.5,"cy":42.7,"r":3,"o":1,"c":"box a"},"p218":{"cx":451.8,"cy":147.3,"r":3,"o":1,"c":"box a"},"p219":{"cx":499.3,"cy":38.4,"r":3,"o":1,"c":"box a"}},{"p0":{"cx":460.9,"cy":120.5,"r":3,"o":1,"c":"box a"},"p1":{"cx":476.7,"cy":121.6,"r":3,"o":1,"c":"box a"},"p2":{"cx":460.5,"cy":60.6,"r":3,"o":1,"c":"box a"},"p3":{"cx":447.2,"cy":125.0,"r":3,"o":1,"c":"box a"},"p4":{"cx":435.0,"cy":90.2,"r":3,"o":1,"c":"box a"},"p5":{"cx":463.6,"cy":120.5,"r":3,"o":1,"c":"box a"},"p6":{"cx":480.1,"cy":63.8,"r":3,"o":1,"c":"box a"},"p7":{"cx":467.0,"cy":126.0,"r":3,"o":1,"c":"box a"},"p8":{"cx":400.4,"cy":151.3,"r":3,"o":1,"c":"box a"},"p9":{"cx":429.5,"cy":59.0,"r":3,"o":1,"c":"box a"},"p10":{"cx":421.6,"cy":24.5,"r":3,"o":1,"c":"box a"},"p11":{"cx":404.1,"cy":69.0,"r":3,"o":1,"c":"box a"},"p12":{"cx":359.2,"cy":126.8,"r":3,"o":1,"c":"box a"},"p13":{"cx":446.7,"cy":142.1,"r":3,"o":1,"c":"box a"},"p14":{"cx":385.7,"cy":102.7,"r":3,"o":1,"c":"box a"},"p15":{"cx":452.1,"cy":132.9,"r":3,"o":1,"c":"box a"},"p16":{"cx":416.7,"cy":125.4,"r":3,"o":1,"c":"box a"},"p17":{"cx":422.3,"cy":98.2,"r":3,"o":1,"c":"box a"},"p18":{"cx":418.4,"cy":60.2,"r":3,"o":1,"c":"box a"},"p19":{"cx":388.7,"cy":111.4,"r":3,"o":1,"c":"box a"},"p20":{"cx":398.5,"cy":87.7,"r":3,"o":1,"c":"box a"},"p21":{"cx":373.4,"cy":80.2,"r":3,"o":1,"c":"box a"},"p22":{"cx":412.4,"cy":73.6,"r":3,"o":1,"c":"box a"},"p23":{"cx":502.0,"cy":161.0,"r":3,"o":1,"c":"box a"},"p24":{"cx":371.7,"cy":112.0,"r":3,"o":1,"c":"box a"},"p25":{"cx":423.5,"cy":138.3,"r":3,"o":1,"c":"box a"},"p26":{"cx":397.8,"cy":101.8,"r":3,"o":1,"c":"box a"},"p27":{"cx":479.4,"cy":77.4,"r":3,"o":1,"c":"box a"},"p28":{"cx":488.2,"cy":103.0,"r":3,"o":1,"c":"box a"},"p29":{"cx":369.8,"cy":131.7,"r":3,"o":1,"c":"box a"},"p30":{"cx":459.6,"cy":97.5,"r":3,"o":1,"c":"box a"},"p31":{"cx":463.6,"cy":148.4,"r":3,"o":1,"c":"box a"},"p32":{"cx":472.0,"cy":160.5,"r":3,"o":1,"c":"box a"},"p33":{"cx":465.9,"cy":100.4,"r":3,"o":1,"c":"box a"},"p34":{"cx":402.7,"cy":145.4,"r":3,"o":1,"c":"box a"},"p35":{"cx":446.3,"cy":91.1,"r":3,"o":1,"c":"box a"},"p36":{"cx":459.9,"cy":139.6,"r":3,"o":1,"c":"box a"},"p37":{"cx":421.7,"cy":69.4,"r":3,"o":1,"c":"box a"},"p38":{"cx":455.6,"cy":150.1,"r":3,"o":1,"c":"box a"},"p39":{"cx":418.1,"cy":142.6,"r":3,"o":1,"c":"box a"},"p40":{"cx":414.9,"cy":146.5,"r":3,"o":1,"c":"box a"},"p41":{"cx":463.1,"cy":117.2,"r":3,"o":1,"c":"box a"},"p42":{"cx":444.2,"cy":104.8,"r":3,"o":1,"c":"box a"},"p43":{"cx":373.0,"cy":177.6,"r":3,"o":1,"c":"box a"},"p44":{"cx":352.9,"cy":93.9,"r":3,"o":1,"c":"box a"},"p45":{"cx":428.8,"cy":163.6,"r":3,"o":1,"c":"box a"},"p46":{"cx":481.8,"cy":95.5,"r":3,"o":1,"c":"box a"},"p47":{"cx":400.5,"cy":127.3,"r":3,"o":1,"c":"box a"},"p48":{"cx":507.7,"cy":119.4,"r":3,"o":1,"c":"box a"},"p49":{"cx":405.8,"cy":183.4,"r":3,"o":1,"c":"box a"},"p50":{"cx":381.5,"cy":143.6,"r":3,"o":1,"c":"box a"},"p51":{"cx":435.4,"cy":122.2,"r":3,"o":1,"c":"box a"},"p52":{"cx":394.9,"cy":167.2,"r":3,"o":1,"c":"box a"},"p53":{"cx":438.8,"cy":112.3,"r":3,"o":1,"c":"box a"},"p54":{"cx":413.3,"cy":119.7,"r":3,"o":1,"c":"box a"},"p55":{"cx":418.6,"cy":114.6,"r":3,"o":1,"c":"box a"},"p56":{"cx":476.4,"cy":62.7,"r":3,"o":1,"c":"box a"},"p57":{"cx":523.5,"cy":99.9,"r":3,"o":1,"c":"box a"},"p58":{"cx":450.7,"cy":120.2,"r":3,"o":1,"c":"box a"},"p59":{"cx":418.0,"cy":144.0,"r":3,"o":1,"c":"box a"},"p60":{"cx":512.1,"cy":133.1,"r":3,"o":1,"c":"box a"},"p61":{"cx":478.7,"cy":154.5,"r":3,"o":1,"c":"box a"},"p62":{"cx":450.2,"cy":87.9,"r":3,"o":1,"c":"box a"},"p63":{"cx":426.2,"cy":109.7,"r":3,"o":1,"c":"box a"},"p64":{"cx":409.1,"cy":111.9,"r":3,"o":1,"c":"box a"},"p65":{"cx":388.5,"cy":38.0,"r":3,"o":1,"c":"box a"},"p66":{"cx":500.1,"cy":104.4,"r":3,"o":1,"c":"box a"},"p67":{"cx":470.6,"cy":100.8,"r":3,"o":1,"c":"box a"},"p68":{"cx":492.9,"cy":131.8,"r":3,"o":1,"c":"box a"},"p69":{"cx":340.1,"cy":112.4,"r":3,"o":1,"c":"box a"},"p70":{"cx":407.8,"cy":117.1,"r":3,"o":1,"c":"box a"},"p71":{"cx":367.8,"cy":121.4,"r":3,"o":1,"c":"box a"},"p72":{"cx":404.3,"cy":125.9,"r":3,"o":1,"c":"box a"},"p73":{"cx":425.5,"cy":91.1,"r":3,"o":1,"c":"box a"},"p74":{"cx":464.0,"cy":94.4,"r":3,"o":1,"c":"box a"},"p75":{"cx":446.8,"cy":126.2,"r":3,"o":1,"c":"box a"},"p76":{"cx":499.3,"cy":175.7,"r":3,"o":1,"c":"box a"},"p77":{"cx":406.5,"cy":63.9,"r":3,"o":1,"c":"box a"},"p78":{"cx":400.1,"cy":112.9,"r":3,"o":1,"c":"box a"},"p79":{"cx":473.8,"cy":133.0,"r":3,"o":1,"c":"box a"},"p80":{"cx":403.9,"cy":143.0,"r":3,"o":1,"c":"box a"},"p81":{"cx":555.0,"cy":145.2,"r":3,"o":1,"c":"box a"},"p82":{"cx":376.7,"cy":159.1,"r":3,"o":1,"c":"box a"},"p83":{"cx":433.6,"cy":151.6,"r":3,"o":1,"c":"box a"},"p84":{"cx":330.2,"cy":106.7,"r":3,"o":1,"c":"box a"},"p85":{"cx":533.2,"cy":112.0,"r":3,"o":1,"c":"box a"},"p86":{"cx":413.1,"cy":77.6,"r":3,"o":1,"c":"box a"},"p87":{"cx":450.8,"cy":120.2,"r":3,"o":1,"c":"box a"},"p88":{"cx":496.7,"cy":117.1,"r":3,"o":1,"c":"box a"},"p89":{"cx":386.3,"cy":81.7,"r":3,"o":1,"c":"box a"},"p90":{"cx":409.7,"cy":76.6,"r":3,"o":1,"c":"box a"},"p91":{"cx":461.8,"cy":169.2,"r":3,"o":1,"c":"box a"},"p92":{"cx":393.9,"cy":165.7,"r":3,"o":1,"c":"box a"},"p93":{"cx":360.2,"cy":119.2,"r":3,"o":1,"c":"box a"},"p94":{"cx":431.3,"cy":132.6,"r":3,"o":1,"c":"box a"},"p95":{"cx":481.9,"cy":93.2,"r":3,"o":1,"c":"box a"},"p96":{"cx":491.1,"cy":135.0,"r":3,"o":1,"c":"box a"},"p97":{"cx":438.0,"cy":108.1,"r":3,"o":1,"c":"box a"},"p98":{"cx":510.7,"cy":115.5,"r":3,"o":1,"c":"box a"},"p99":{"cx":494.1,"cy":101.1,"r":3,"o":1,"c":"box a"},"p100":{"cx":380.5,"cy":101.9,"r":3,"o":1,"c":"box a"},"p101":{"cx":491.7,"cy":113.7,"r":3,"o":1,"c":"box a"},"p102":{"cx":464.0,"cy":92.0,"r":3,"o":1,"c":"box a"},"p103":{"cx":449.3,"cy":126.8,"r":3,"o":1,"c":"box a"},"p104":{"cx":449.5,"cy":70.5,"r":3,"o":1,"c":"box a"},"p105":{"cx":379.2,"cy":104.3,"r":3,"o":1,"c":"box a"},"p106":{"cx":494.2,"cy":136.8,"r":3,"o":1,"c":"box a"},"p107":{"cx":415.9,"cy":150.4,"r":3,"o":1,"c":"box a"},"p108":{"cx":478.4,"cy":112.2,"r":3,"o":1,"c":"box a"},"p109":{"cx":414.8,"cy":155.0,"r":3,"o":1,"c":"box a"},"p110":{"cx":402.5,"cy":16.7,"r":3,"o":1,"c":"box a"},"p111":{"cx":423.2,"cy":156.7,"r":3,"o":1,"c":"box a"},"p112":{"cx":454.1,"cy":104.8,"r":3,"o":1,"c":"box a"},"p113":{"cx":432.8,"cy":145.1,"r":3,"o":1,"c":"box a"},"p114":{"cx":422.4,"cy":89.1,"r":3,"o":1,"c":"box a"},"p115":{"cx":413.7,"cy":78.0,"r":3,"o":1,"c":"box a"},"p116":{"cx":475.4,"cy":65.1,"r":3,"o":1,"c":"box a"},"p117":{"cx":439.7,"cy":160.7,"r":3,"o":1,"c":"box a"},"p118":{"cx":456.5,"cy":141.9,"r":3,"o":1,"c":"box a"},"p119":{"cx":399.1,"cy":140.0,"r":3,"o":1,"c":"box a"},"p120":{"cx":584.4,"cy":89.0,"r":3,"o":1,"c":"box a"},"p121":{"cx":363.6,"cy":146.8,"r":3,"o":1,"c":"box a"},"p122":{"cx":451.5,"cy":80.2,"r":3,"o":1,"c":"box a"},"p123":{"cx":551.1,"cy":136.7,"r":3,"o":1,"c":"box a"},"p124":{"cx":515.7,"cy":51.8,"r":3,"o":1,"c":"box a"},"p125":{"cx":435.9,"cy":149.5,"r":3,"o":1,"c":"box a"},"p126":{"cx":393.7,"cy":151.1,"r":3,"o":1,"c":"box a"},"p127":{"cx":366.3,"cy":118.6,"r":3,"o":1,"c":"box a"},"p128":{"cx":421.6,"cy":129.5,"r":3,"o":1,"c":"box a"},"p129":{"cx":437.1,"cy":137.3,"r":3,"o":1,"c":"box a"},"p130":{"cx":468.1,"cy":98.9,"r":3,"o":1,"c":"box a"},"p131":{"cx":423.6,"cy":166.1,"r":3,"o":1,"c":"box a"},"p132":{"cx":400.6,"cy":56.7,"r":3,"o":1,"c":"box a"},"p133":{"cx":436.2,"cy":130.6,"r":3,"o":1,"c":"box a"},"p134":{"cx":426.4,"cy":160.3,"r":3,"o":1,"c":"box a"},"p135":{"cx":399.2,"cy":141.9,"r":3,"o":1,"c":"box a"},"p136":{"cx":363.8,"cy":132.3,"r":3,"o":1,"c":"box a"},"p137":{"cx":402.6,"cy":92.1,"r":3,"o":1,"c":"box a"},"p138":{"cx":478.0,"cy":73.1,"r":3,"o":1,"c":"box a"},"p139":{"cx":348.8,"cy":126.6,"r":3,"o":1,"c":"box a"},"p140":{"cx":359.3,"cy":116.9,"r":3,"o":1,"c":"box a"},"p141":{"cx":398.5,"cy":97.5,"r":3,"o":1,"c":"box a"},"p142":{"cx":379.8,"cy":106.5,"r":3,"o":1,"c":"box a"},"p143":{"cx":451.2,"cy":87.0,"r":3,"o":1,"c":"box a"},"p144":{"cx":415.0,"cy":147.6,"r":3,"o":1,"c":"box a"},"p145":{"cx":417.8,"cy":153.4,"r":3,"o":1,"c":"box a"},"p146":{"cx":411.6,"cy":116.8,"r":3,"o":1,"c":"box a"},"p147":{"cx":465.6,"cy":100.0,"r":3,"o":1,"c":"box a"},"p148":{"cx":476.5,"cy":156.2,"r":3,"o":1,"c":"box a"},"p149":{"cx":454.1,"cy":153.0,"r":3,"o":1,"c":"box a"},"p150":{"cx":377.7,"cy":140.9,"r":3,"o":1,"c":"box a"},"p151":{"cx":466.8,"cy":138.1,"r":3,"o":1,"c":"box a"},"p152":{"cx":408.3,"cy":28.7,"r":3,"o":1,"c":"box a"},"p153":{"cx":445.8,"cy":123.3,"r":3,"o":1,"c":"box a"},"p154":{"cx":450.2,"cy":112.4,"r":3,"o":1,"c":"box a"},"p155":{"cx":400.6,"cy":31.7,"r":3,"o":1,"c":"box a"},"p156":{"cx":449.1,"cy":134.0,"r":3,"o":1,"c":"box a"},"p157":{"cx":431.9,"cy":95.2,"r":3,"o":1,"c":"box a"},"p158":{"cx":529.9,"cy":164.9,"r":3,"o":1,"c":"box a"},"p159":{"cx":481.7,"cy":82.7,"r":3,"o":1,"c":"box a"},"p160":{"cx":482.9,"cy":130.7,"r":3,"o":1,"c":"box a"},"p161":{"cx":358.1,"cy":116.0,"r":3,"o":1,"c":"box a"},"p162":{"cx":374.0,"cy":132.0,"r":3,"o":1,"c":"box a"},"p163":{"cx":464.0,"cy":63.2,"r":3,"o":1,"c":"box a"},"p164":{"cx":429.6,"cy":191.3,"r":3,"o":1,"c":"box a"},"p165":{"cx":511.3,"cy":104.1,"r":3,"o":1,"c":"box a"},"p166":{"cx":498.0,"cy":153.8,"r":3,"o":1,"c":"box a"},"p167":{"cx":411.4,"cy":166.8,"r":3,"o":1,"c":"box a"},"p168":{"cx":426.4,"cy":126.5,"r":3,"o":1,"c":"box a"},"p169":{"cx":393.7,"cy":110.3,"r":3,"o":1,"c":"box a"},"p170":{"cx":472.4,"cy":119.7,"r":3,"o":1,"c":"box a"},"p171":{"cx":428.5,"cy":72.3,"r":3,"o":1,"c":"box a"},"p172":{"cx":432.9,"cy":169.8,"r":3,"o":1,"c":"box a"},"p173":{"cx":398.2,"cy":112.2,"r":3,"o":1,"c":"box a"},"p174":{"cx":433.9,"cy":127.4,"r":3,"o":1,"c":"box a"},"p175":{"cx":442.1,"cy":131.9,"r":3,"o":1,"c":"box a"},"p176":{"cx":411.0,"cy":129.7,"r":3,"o":1,"c":"box a"},"p177":{"cx":418.2,"cy":83.1,"r":3,"o":1,"c":"box a"},"p178":{"cx":395.8,"cy":166.1,"r":3,"o":1,"c":"box a"},"p179":{"cx":417.7,"cy":178.1,"r":3,"o":1,"c":"box a"},"p180":{"cx":398.2,"cy":111.1,"r":3,"o":1,"c":"box a"},"p181":{"cx":432.8,"cy":182.3,"r":3,"o":1,"c":"box a"},"p182":{"cx":484.2,"cy":112.2,"r":3,"o":1,"c":"box a"},"p183":{"cx":495.9,"cy":66.0,"r":3,"o":1,"c":"box a"},"p184":{"cx":366.4,"cy":102.9,"r":3,"o":1,"c":"box a"},"p185":{"cx":426.6,"cy":133.6,"r":3,"o":1,"c":"box a"},"p186":{"cx":447.6,"cy":142.1,"r":3,"o":1,"c":"box a"},"p187":{"cx":449.2,"cy":122.6,"r":3,"o":1,"c":"box a"},"p188":{"cx":366.6,"cy":148.1,"r":3,"o":1,"c":"box a"},"p189":{"cx":474.7,"cy":81.6,"r":3,"o":1,"c":"box a"},"p190":{"cx":396.5,"cy":125.6,"r":3,"o":1,"c":"box a"},"p191":{"cx":458.1,"cy":122.6,"r":3,"o":1,"c":"box a"},"p192":{"cx":380.4,"cy":96.5,"r":3,"o":1,"c":"box a"},"p193":{"cx":402.3,"cy":121.3,"r":3,"o":1,"c":"box a"},"p194":{"cx":464.5,"cy":100.3,"r":3,"o":1,"c":"box a"},"p195":{"cx":372.2,"cy":125.1,"r":3,"o":1,"c":"box a"},"p196":{"cx":412.2,"cy":97.8,"r":3,"o":1,"c":"box a"},"p197":{"cx":411.8,"cy":149.5,"r":3,"o":1,"c":"box a"},"p198":{"cx":365.8,"cy":134.7,"r":3,"o":1,"c":"box a"},"p199":{"cx":506.4,"cy":140.3,"r":3,"o":1,"c":"box a"},"p200":{"cx":468.5,"cy":122.1,"r":3,"o":1,"c":"box a"},"p201":{"cx":539.8,"cy":83.4,"r":3,"o":1,"c":"box a"},"p202":{"cx":388.3,"cy":58.1,"r":3,"o":1,"c":"box a"},"p203":{"cx":449.1,"cy":62.8,"r":3,"o":1,"c":"box a"},"p204":{"cx":397.2,"cy":123.1,"r":3,"o":1,"c":"box a"},"p205":{"cx":453.1,"cy":157.8,"r":3,"o":1,"c":"box a"},"p206":{"cx":405.5,"cy":119.4,"r":3,"o":1,"c":"box a"},"p207":{"cx":418.1,"cy":120.2,"r":3,"o":1,"c":"box a"},"p208":{"cx":510.0,"cy":150.0,"r":3,"o":1,"c":"box a"},"p209":{"cx":425.8,"cy":118.9,"r":3,"o":1,"c":"box a"},"p210":{"cx":410.2,"cy":143.4,"r":3,"o":1,"c":"box a"},"p211":{"cx":394.1,"cy":168.3,"r":3,"o":1,"c":"box a"},"p212":{"cx":422.3,"cy":131.7,"r":3,"o":1,"c":"box a"},"p213":{"cx":497.3,"cy":65.0,"r":3,"o":1,"c":"box a"},"p214":{"cx":505.6,"cy":132.5,"r":3,"o":1,"c":"box a"},"p215":{"cx":443.3,"cy":129.7,"r":3,"o":1,"c":"box a"},"p216":{"cx":427.0,"cy":138.8,"r":3,"o":1,"c":"box a"},"p217":{"cx":414.1,"cy":46.9,"r":3,"o":1,"c":"box a"},"p218":{"cx":432.6,"cy":134.8,"r":3,"o":1,"c":"box a"},"p219":{"cx":454.3,"cy":40.8,"r":3,"o":1,"c":"box a"}},{"p0":{"cx":396.1,"cy":116.3,"r":3,"o":1,"c":"box a"},"p1":{"cx":456.8,"cy":111.3,"r":3,"o":1,"c":"box a"},"p2":{"cx":499.3,"cy":113.8,"r":3,"o":1,"c":"box a"},"p3":{"cx":427.9,"cy":149.2,"r":3,"o":1,"c":"box a"},"p4":{"cx":435.2,"cy":142.1,"r":3,"o":1,"c":"box a"},"p5":{"cx":460.1,"cy":115.6,"r":3,"o":1,"c":"box a"},"p6":{"cx":464.4,"cy":115.9,"r":3,"o":1,"c":"box a"},"p7":{"cx":430.8,"cy":111.5,"r":3,"o":1,"c":"box a"},"p8":{"cx":433.7,"cy":143.1,"r":3,"o":1,"c":"box a"},"p9":{"cx":439.3,"cy":72.7,"r":3,"o":1,"c":"box a"},"p10":{"cx":424.0,"cy":71.6,"r":3,"o":1,"c":"box a"},"p11":{"cx":433.1,"cy":92.5,"r":3,"o":1,"c":"box a"},"p12":{"cx":445.4,"cy":113.1,"r":3,"o":1,"c":"box a"},"p13":{"cx":390.2,"cy":113.3,"r":3,"o":1,"c":"box a"},"p14":{"cx":379.6,"cy":115.5,"r":3,"o":1,"c":"box a"},"p15":{"cx":429.3,"cy":150.7,"r":3,"o":1,"c":"box a"},"p16":{"cx":389.6,"cy":112.4,"r":3,"o":1,"c":"box a"},"p17":{"cx":431.9,"cy":76.2,"r":3,"o":1,"c":"box a"},"p18":{"cx":434.6,"cy":78.5,"r":3,"o":1,"c":"box a"},"p19":{"cx":401.7,"cy":117.0,"r":3,"o":1,"c":"box a"},"p20":{"cx":385.0,"cy":116.7,"r":3,"o":1,"c":"box a"},"p21":{"cx":404.7,"cy":119.9,"r":3,"o":1,"c":"box a"},"p22":{"cx":383.0,"cy":117.2,"r":3,"o":1,"c":"box a"},"p23":{"cx":488.6,"cy":113.5,"r":3,"o":1,"c":"box a"},"p24":{"cx":401.7,"cy":115.4,"r":3,"o":1,"c":"box a"},"p25":{"cx":438.5,"cy":114.9,"r":3,"o":1,"c":"box a"},"p26":{"cx":403.4,"cy":115.1,"r":3,"o":1,"c":"box a"},"p27":{"cx":488.7,"cy":111.8,"r":3,"o":1,"c":"box a"},"p28":{"cx":491.3,"cy":113.1,"r":3,"o":1,"c":"box a"},"p29":{"cx":429.9,"cy":131.7,"r":3,"o":1,"c":"box a"},"p30":{"cx":428.0,"cy":71.6,"r":3,"o":1,"c":"box a"},"p31":{"cx":429.2,"cy":156.3,"r":3,"o":1,"c":"box a"},"p32":{"cx":431.4,"cy":147.6,"r":3,"o":1,"c":"box a"},"p33":{"cx":505.7,"cy":112.6,"r":3,"o":1,"c":"box a"},"p34":{"cx":434.0,"cy":146.5,"r":3,"o":1,"c":"box a"},"p35":{"cx":414.1,"cy":111.0,"r":3,"o":1,"c":"box a"},"p36":{"cx":428.2,"cy":147.1,"r":3,"o":1,"c":"box a"},"p37":{"cx":422.0,"cy":108.1,"r":3,"o":1,"c":"box a"},"p38":{"cx":416.8,"cy":115.9,"r":3,"o":1,"c":"box a"},"p39":{"cx":435.9,"cy":157.3,"r":3,"o":1,"c":"box a"},"p40":{"cx":429.0,"cy":144.9,"r":3,"o":1,"c":"box a"},"p41":{"cx":482.9,"cy":114.2,"r":3,"o":1,"c":"box a"},"p42":{"cx":430.3,"cy":76.4,"r":3,"o":1,"c":"box a"},"p43":{"cx":430.8,"cy":140.1,"r":3,"o":1,"c":"box a"},"p44":{"cx":427.1,"cy":120.1,"r":3,"o":1,"c":"box a"},"p45":{"cx":472.1,"cy":116.6,"r":3,"o":1,"c":"box a"},"p46":{"cx":501.3,"cy":116.3,"r":3,"o":1,"c":"box a"},"p47":{"cx":429.6,"cy":132.4,"r":3,"o":1,"c":"box a"},"p48":{"cx":469.1,"cy":111.5,"r":3,"o":1,"c":"box a"},"p49":{"cx":439.7,"cy":149.4,"r":3,"o":1,"c":"box a"},"p50":{"cx":434.4,"cy":132.2,"r":3,"o":1,"c":"box a"},"p51":{"cx":427.8,"cy":108.3,"r":3,"o":1,"c":"box a"},"p52":{"cx":433.3,"cy":139.1,"r":3,"o":1,"c":"box a"},"p53":{"cx":436.2,"cy":115.5,"r":3,"o":1,"c":"box a"},"p54":{"cx":425.4,"cy":113.6,"r":3,"o":1,"c":"box a"},"p55":{"cx":429.7,"cy":79.3,"r":3,"o":1,"c":"box a"},"p56":{"cx":436.6,"cy":89.6,"r":3,"o":1,"c":"box a"},"p57":{"cx":441.1,"cy":118.1,"r":3,"o":1,"c":"box a"},"p58":{"cx":418.1,"cy":120.1,"r":3,"o":1,"c":"box a"},"p59":{"cx":420.6,"cy":131.9,"r":3,"o":1,"c":"box a"},"p60":{"cx":433.1,"cy":115.9,"r":3,"o":1,"c":"box a"},"p61":{"cx":417.8,"cy":110.5,"r":3,"o":1,"c":"box a"},"p62":{"cx":426.2,"cy":114.1,"r":3,"o":1,"c":"box a"},"p63":{"cx":396.7,"cy":111.4,"r":3,"o":1,"c":"box a"},"p64":{"cx":398.2,"cy":118.8,"r":3,"o":1,"c":"box a"},"p65":{"cx":430.0,"cy":68.7,"r":3,"o":1,"c":"box a"},"p66":{"cx":534.8,"cy":113.7,"r":3,"o":1,"c":"box a"},"p67":{"cx":402.9,"cy":112.2,"r":3,"o":1,"c":"box a"},"p68":{"cx":482.5,"cy":114.4,"r":3,"o":1,"c":"box a"},"p69":{"cx":416.7,"cy":108.3,"r":3,"o":1,"c":"box a"},"p70":{"cx":423.6,"cy":121.3,"r":3,"o":1,"c":"box a"},"p71":{"cx":387.2,"cy":119.0,"r":3,"o":1,"c":"box a"},"p72":{"cx":428.3,"cy":152.9,"r":3,"o":1,"c":"box a"},"p73":{"cx":428.4,"cy":111.5,"r":3,"o":1,"c":"box a"},"p74":{"cx":410.2,"cy":114.4,"r":3,"o":1,"c":"box a"},"p75":{"cx":425.4,"cy":111.5,"r":3,"o":1,"c":"box a"},"p76":{"cx":464.2,"cy":116.3,"r":3,"o":1,"c":"box a"},"p77":{"cx":372.4,"cy":115.0,"r":3,"o":1,"c":"box a"},"p78":{"cx":469.8,"cy":112.3,"r":3,"o":1,"c":"box a"},"p79":{"cx":426.0,"cy":113.7,"r":3,"o":1,"c":"box a"},"p80":{"cx":455.9,"cy":117.4,"r":3,"o":1,"c":"box a"},"p81":{"cx":529.0,"cy":112.8,"r":3,"o":1,"c":"box a"},"p82":{"cx":429.9,"cy":139.9,"r":3,"o":1,"c":"box a"},"p83":{"cx":406.3,"cy":118.7,"r":3,"o":1,"c":"box a"},"p84":{"cx":374.3,"cy":119.6,"r":3,"o":1,"c":"box a"},"p85":{"cx":501.8,"cy":113.9,"r":3,"o":1,"c":"box a"},"p86":{"cx":427.5,"cy":89.9,"r":3,"o":1,"c":"box a"},"p87":{"cx":482.9,"cy":112.1,"r":3,"o":1,"c":"box a"},"p88":{"cx":482.9,"cy":116.6,"r":3,"o":1,"c":"box a"},"p89":{"cx":425.6,"cy":134.0,"r":3,"o":1,"c":"box a"},"p90":{"cx":428.3,"cy":65.7,"r":3,"o":1,"c":"box a"},"p91":{"cx":433.9,"cy":178.2,"r":3,"o":1,"c":"box a"},"p92":{"cx":424.1,"cy":121.9,"r":3,"o":1,"c":"box a"},"p93":{"cx":380.6,"cy":115.9,"r":3,"o":1,"c":"box a"},"p94":{"cx":435.4,"cy":127.2,"r":3,"o":1,"c":"box a"},"p95":{"cx":429.0,"cy":86.2,"r":3,"o":1,"c":"box a"},"p96":{"cx":461.8,"cy":114.1,"r":3,"o":1,"c":"box a"},"p97":{"cx":427.0,"cy":139.5,"r":3,"o":1,"c":"box a"},"p98":{"cx":430.3,"cy":87.8,"r":3,"o":1,"c":"box a"},"p99":{"cx":510.3,"cy":113.3,"r":3,"o":1,"c":"box a"},"p100":{"cx":415.1,"cy":115.9,"r":3,"o":1,"c":"box a"},"p101":{"cx":490.5,"cy":112.6,"r":3,"o":1,"c":"box a"},"p102":{"cx":435.5,"cy":136.9,"r":3,"o":1,"c":"box a"},"p103":{"cx":416.4,"cy":113.1,"r":3,"o":1,"c":"box a"},"p104":{"cx":427.1,"cy":112.5,"r":3,"o":1,"c":"box a"},"p105":{"cx":438.6,"cy":110.6,"r":3,"o":1,"c":"box a"},"p106":{"cx":430.2,"cy":122.7,"r":3,"o":1,"c":"box a"},"p107":{"cx":435.7,"cy":106.5,"r":3,"o":1,"c":"box a"},"p108":{"cx":429.6,"cy":115.1,"r":3,"o":1,"c":"box a"},"p109":{"cx":430.9,"cy":127.0,"r":3,"o":1,"c":"box a"},"p110":{"cx":428.9,"cy":69.2,"r":3,"o":1,"c":"box a"},"p111":{"cx":384.8,"cy":119.6,"r":3,"o":1,"c":"box a"},"p112":{"cx":428.5,"cy":81.5,"r":3,"o":1,"c":"box a"},"p113":{"cx":432.3,"cy":154.7,"r":3,"o":1,"c":"box a"},"p114":{"cx":432.5,"cy":108.5,"r":3,"o":1,"c":"box a"},"p115":{"cx":433.7,"cy":71.7,"r":3,"o":1,"c":"box a"},"p116":{"cx":430.7,"cy":73.9,"r":3,"o":1,"c":"box a"},"p117":{"cx":438.6,"cy":144.5,"r":3,"o":1,"c":"box a"},"p118":{"cx":460.0,"cy":119.7,"r":3,"o":1,"c":"box a"},"p119":{"cx":431.2,"cy":137.6,"r":3,"o":1,"c":"box a"},"p120":{"cx":497.7,"cy":111.2,"r":3,"o":1,"c":"box a"},"p121":{"cx":429.0,"cy":118.1,"r":3,"o":1,"c":"box a"},"p122":{"cx":385.5,"cy":117.6,"r":3,"o":1,"c":"box a"},"p123":{"cx":483.4,"cy":109.8,"r":3,"o":1,"c":"box a"},"p124":{"cx":436.2,"cy":68.9,"r":3,"o":1,"c":"box a"},"p125":{"cx":409.5,"cy":114.2,"r":3,"o":1,"c":"box a"},"p126":{"cx":428.1,"cy":122.8,"r":3,"o":1,"c":"box a"},"p127":{"cx":384.6,"cy":112.7,"r":3,"o":1,"c":"box a"},"p128":{"cx":397.5,"cy":122.4,"r":3,"o":1,"c":"box a"},"p129":{"cx":454.3,"cy":112.7,"r":3,"o":1,"c":"box a"},"p130":{"cx":454.6,"cy":119.1,"r":3,"o":1,"c":"box a"},"p131":{"cx":430.4,"cy":138.3,"r":3,"o":1,"c":"box a"},"p132":{"cx":424.6,"cy":77.8,"r":3,"o":1,"c":"box a"},"p133":{"cx":438.2,"cy":116.9,"r":3,"o":1,"c":"box a"},"p134":{"cx":416.9,"cy":113.3,"r":3,"o":1,"c":"box a"},"p135":{"cx":437.4,"cy":112.8,"r":3,"o":1,"c":"box a"},"p136":{"cx":376.8,"cy":114.1,"r":3,"o":1,"c":"box a"},"p137":{"cx":429.7,"cy":78.8,"r":3,"o":1,"c":"box a"},"p138":{"cx":369.8,"cy":115.9,"r":3,"o":1,"c":"box a"},"p139":{"cx":427.2,"cy":153.3,"r":3,"o":1,"c":"box a"},"p140":{"cx":420.0,"cy":113.8,"r":3,"o":1,"c":"box a"},"p141":{"cx":429.6,"cy":76.8,"r":3,"o":1,"c":"box a"},"p142":{"cx":480.0,"cy":114.9,"r":3,"o":1,"c":"box a"},"p143":{"cx":422.9,"cy":107.0,"r":3,"o":1,"c":"box a"},"p144":{"cx":415.9,"cy":99.7,"r":3,"o":1,"c":"box a"},"p145":{"cx":432.3,"cy":136.9,"r":3,"o":1,"c":"box a"},"p146":{"cx":428.6,"cy":99.1,"r":3,"o":1,"c":"box a"},"p147":{"cx":467.9,"cy":113.3,"r":3,"o":1,"c":"box a"},"p148":{"cx":432.7,"cy":155.9,"r":3,"o":1,"c":"box a"},"p149":{"cx":430.4,"cy":140.4,"r":3,"o":1,"c":"box a"},"p150":{"cx":395.9,"cy":114.0,"r":3,"o":1,"c":"box a"},"p151":{"cx":427.2,"cy":98.9,"r":3,"o":1,"c":"box a"},"p152":{"cx":424.2,"cy":76.7,"r":3,"o":1,"c":"box a"},"p153":{"cx":427.4,"cy":161.4,"r":3,"o":1,"c":"box a"},"p154":{"cx":433.8,"cy":118.5,"r":3,"o":1,"c":"box a"},"p155":{"cx":435.0,"cy":76.0,"r":3,"o":1,"c":"box a"},"p156":{"cx":427.2,"cy":151.4,"r":3,"o":1,"c":"box a"},"p157":{"cx":495.5,"cy":111.8,"r":3,"o":1,"c":"box a"},"p158":{"cx":505.0,"cy":114.3,"r":3,"o":1,"c":"box a"},"p159":{"cx":430.4,"cy":73.8,"r":3,"o":1,"c":"box a"},"p160":{"cx":429.8,"cy":139.1,"r":3,"o":1,"c":"box a"},"p161":{"cx":404.3,"cy":115.9,"r":3,"o":1,"c":"box a"},"p162":{"cx":427.1,"cy":152.3,"r":3,"o":1,"c":"box a"},"p163":{"cx":429.7,"cy":67.8,"r":3,"o":1,"c":"box a"},"p164":{"cx":431.3,"cy":137.7,"r":3,"o":1,"c":"box a"},"p165":{"cx":470.0,"cy":111.9,"r":3,"o":1,"c":"box a"},"p166":{"cx":471.7,"cy":116.1,"r":3,"o":1,"c":"box a"},"p167":{"cx":428.5,"cy":164.8,"r":3,"o":1,"c":"box a"},"p168":{"cx":427.8,"cy":108.3,"r":3,"o":1,"c":"box a"},"p169":{"cx":429.8,"cy":80.0,"r":3,"o":1,"c":"box a"},"p170":{"cx":429.2,"cy":137.5,"r":3,"o":1,"c":"box a"},"p171":{"cx":430.4,"cy":72.3,"r":3,"o":1,"c":"box a"},"p172":{"cx":445.6,"cy":117.6,"r":3,"o":1,"c":"box a"},"p173":{"cx":425.3,"cy":118.1,"r":3,"o":1,"c":"box a"},"p174":{"cx":404.5,"cy":116.7,"r":3,"o":1,"c":"box a"},"p175":{"cx":428.1,"cy":151.6,"r":3,"o":1,"c":"box a"},"p176":{"cx":413.9,"cy":119.5,"r":3,"o":1,"c":"box a"},"p177":{"cx":433.4,"cy":93.9,"r":3,"o":1,"c":"box a"},"p178":{"cx":437.1,"cy":161.1,"r":3,"o":1,"c":"box a"},"p179":{"cx":423.8,"cy":146.8,"r":3,"o":1,"c":"box a"},"p180":{"cx":380.6,"cy":117.2,"r":3,"o":1,"c":"box a"},"p181":{"cx":427.8,"cy":118.6,"r":3,"o":1,"c":"box a"},"p182":{"cx":435.4,"cy":116.1,"r":3,"o":1,"c":"box a"},"p183":{"cx":432.8,"cy":64.4,"r":3,"o":1,"c":"box a"},"p184":{"cx":399.0,"cy":117.0,"r":3,"o":1,"c":"box a"},"p185":{"cx":417.4,"cy":120.7,"r":3,"o":1,"c":"box a"},"p186":{"cx":480.8,"cy":112.2,"r":3,"o":1,"c":"box a"},"p187":{"cx":433.8,"cy":109.8,"r":3,"o":1,"c":"box a"},"p188":{"cx":410.1,"cy":117.9,"r":3,"o":1,"c":"box a"},"p189":{"cx":465.5,"cy":111.0,"r":3,"o":1,"c":"box a"},"p190":{"cx":391.5,"cy":118.1,"r":3,"o":1,"c":"box a"},"p191":{"cx":433.0,"cy":85.2,"r":3,"o":1,"c":"box a"},"p192":{"cx":373.5,"cy":116.8,"r":3,"o":1,"c":"box a"},"p193":{"cx":425.3,"cy":115.5,"r":3,"o":1,"c":"box a"},"p194":{"cx":383.4,"cy":119.8,"r":3,"o":1,"c":"box a"},"p195":{"cx":386.0,"cy":114.5,"r":3,"o":1,"c":"box a"},"p196":{"cx":397.6,"cy":114.2,"r":3,"o":1,"c":"box a"},"p197":{"cx":432.5,"cy":116.2,"r":3,"o":1,"c":"box a"},"p198":{"cx":411.3,"cy":112.9,"r":3,"o":1,"c":"box a"},"p199":{"cx":495.1,"cy":115.1,"r":3,"o":1,"c":"box a"},"p200":{"cx":404.9,"cy":114.5,"r":3,"o":1,"c":"box a"},"p201":{"cx":480.1,"cy":113.0,"r":3,"o":1,"c":"box a"},"p202":{"cx":391.7,"cy":119.6,"r":3,"o":1,"c":"box a"},"p203":{"cx":430.3,"cy":75.4,"r":3,"o":1,"c":"box a"},"p204":{"cx":435.6,"cy":110.0,"r":3,"o":1,"c":"box a"},"p205":{"cx":432.6,"cy":153.0,"r":3,"o":1,"c":"box a"},"p206":{"cx":395.0,"cy":116.1,"r":3,"o":1,"c":"box a"},"p207":{"cx":452.3,"cy":114.5,"r":3,"o":1,"c":"box a"},"p208":{"cx":419.3,"cy":121.6,"r":3,"o":1,"c":"box a"},"p209":{"cx":479.0,"cy":113.5,"r":3,"o":1,"c":"box a"},"p210":{"cx":383.6,"cy":115.5,"r":3,"o":1,"c":"box a"},"p211":{"cx":431.6,"cy":164.0,"r":3,"o":1,"c":"box a"},"p212":{"cx":432.2,"cy":113.0,"r":3,"o":1,"c":"box a"},"p213":{"cx":430.9,"cy":94.3,"r":3,"o":1,"c":"box a"},"p214":{"cx":510.3,"cy":116.8,"r":3,"o":1,"c":"box a"},"p215":{"cx":386.8,"cy":114.8,"r":3,"o":1,"c":"box a"},"p216":{"cx":432.0,"cy":116.4,"r":3,"o":1,"c":"box a"},"p217":{"cx":428.6,"cy":73.8,"r":3,"o":1,"c":"box a"},"p218":{"cx":429.6,"cy":115.6,"r":3,"o":1,"c":"box a"},"p219":{"cx":425.7,"cy":64.2,"r":3,"o":1,"c":"box a"}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Early steps decide the rough position (left or right); late steps sharpen the fine detail.</li>
+    <li>An image model does the same with millions of numbers per image: composition first, texture last.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">What exactly does the network learn to predict?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The noise <code>ε</code> that was mixed into the example at step <code>t</code>, given the noisy example and <code>t</code>. Knowing the noise lets the sampler remove it a step at a time.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why is the class hidden in 20% of training examples?</span><span class="chev"></span></summary>
+    <div class="ans"><p>So one network learns both conditional and unconditional denoising. Guidance needs both predictions at sampling time, and their difference points towards "more like the requested class".</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "Explain how a text-to-image diffusion model works in two minutes."</span><span class="chev"></span></summary>
+    <div class="ans"><p>Images are compressed to latents; training adds noise at random levels and teaches a network, conditioned on text-encoder vectors, to predict that noise. Generation starts from random latents and repeatedly removes predicted noise over a number of steps, with classifier-free guidance strengthening the effect of the prompt; a decoder turns the final latent into pixels. More steps and stronger guidance trade speed and variety for quality and prompt adherence.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Diffusion models generate by removing noise one learned step at a time.</p>
+  <ul>
+    <li>Training is regression: predict the added noise from the noisy input and the step.</li>
+    <li>Sampling runs the reverse process from pure noise.</li>
+    <li>Classifier-free guidance: combine conditional and unconditional predictions to follow the prompt more strongly.</li>
+    <li>Here: 89% to 97% of generated points on the requested shape, against 7% to 11% for noise.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>multimodal retrieval</strong>. Searching documents that contain images, charts and scans.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>

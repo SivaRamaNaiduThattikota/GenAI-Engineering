@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>7.6 · Multimodal retrieval</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<script src="../assets/boot.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="../assets/glass.css">
+</head>
+<body data-id="l7-6" data-root="../">
+<div class="shell"><div class="main">
+<main class="content page">
+
+<section class="l-hero">
+  <div class="crumbs"><a href="../index.html">Course</a><span>›</span><span>Stage 7 · Multimodal models</span></div>
+  <h1>7.6 Multimodal retrieval</h1>
+  <p>Real company documents are not only text. Reports carry charts, slide decks are mostly pictures, old contracts are scans, and design documents are diagrams. A RAG system that indexes only the text layer (lesson 4.1) is blind to all of it. This lesson indexes six pages, four of them mostly images, first by their text alone and then with descriptions written by a vision model, and measures what each can find.</p>
+  <div class="chips"><span class="chip">~40 min</span><span class="chip">Stage 7</span><span class="chip">1 real run</span><span class="chip">Python</span></div>
+</section>
+
+<details class="toc" id="toc"></details>
+
+<section class="sec" id="options">
+  <h2><span class="n">1</span>Three ways to make images searchable</h2>
+  <ul>
+    <li><strong>Describe, then index text.</strong> At ingestion, a vision model writes a description of each figure or image page, including any text and numbers it shows (OCR inside the model). The description is indexed like any chunk. Simple, works with every text search method, and the description is readable for debugging.</li>
+    <li><strong>Embed the image.</strong> An image-text embedding model (lesson 7.3) puts the image and the question into one vector space. No captioning step, but general CLIP-style models read small text and numbers poorly.</li>
+    <li><strong>Embed page screenshots directly.</strong> Newer document retrievers (ColPali and similar) embed each page image as many patch vectors (lesson 7.1) and match them against the question's token vectors. Strong on visually rich documents, with larger indexes.</li>
+  </ul>
+    <figure class="fig">
+    <div class="sv"><svg viewBox="0 0 640 166" role="img" aria-label="Ingestion pipeline splitting text and images and joining them in one index">
+      <defs><marker id="m76" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--label2)"/></marker></defs>
+      <rect x="0" y="60" width="100" height="40" rx="9" class="box "/><text x="50.0" y="84.0" class="mid v">PDF / scan</text>
+      <rect x="150" y="10" width="150" height="36" rx="9" class="box t"/><text x="225.0" y="32.0" class="mid w">text layer</text>
+      <rect x="150" y="64" width="150" height="36" rx="9" class="box o"/><text x="225.0" y="86.0" class="mid w">page images</text>
+      <rect x="150" y="118" width="150" height="36" rx="9" class="box o"/><text x="225.0" y="140.0" class="mid w">tables, figures</text>
+      <rect x="350" y="64" width="130" height="44" rx="9" class="box p"/><text x="415.0" y="82.5" class="mid w">vision model</text><text x="415.0" y="97.5" class="mid w">caption + OCR</text>
+      <rect x="530" y="46" width="100" height="44" rx="9" class="box g"/><text x="580.0" y="64.5" class="mid w">search</text><text x="580.0" y="79.5" class="mid w">index</text>
+      <path d="M102 74 L148 28" class="arr " marker-end="url(#m76)"/>
+      <path d="M102 80 L148 82" class="arr " marker-end="url(#m76)"/>
+      <path d="M102 86 L148 134" class="arr " marker-end="url(#m76)"/>
+      <path d="M302 82 L348 86" class="arr " marker-end="url(#m76)"/>
+      <path d="M302 134 L348 96" class="arr " marker-end="url(#m76)"/>
+      <path d="M302 28 L528 60" class="arr " marker-end="url(#m76)"/>
+      <path d="M482 86 L528 74" class="arr " marker-end="url(#m76)"/>
+      <text x="530" y="112" style="font-size:11px">each entry keeps</text>
+      <text x="530" y="126" style="font-size:11px">its page image</text>
+    </svg></div>
+    <figcaption>Ingestion for documents with images. Text comes from the text layer; pages and figures without usable text go through a vision model once, and the resulting descriptions are indexed with a link back to the page image.</figcaption>
+  </figure>
+  <div class="callout c-key"><div class="ci">i</div><div><p><strong>Definition.</strong> <strong>Multimodal RAG</strong> retrieves and uses more than one kind of content (text, images, tables, audio) to answer a question. The retrieval index may hold text, image vectors or both; at answer time, the retrieved items can be passed to the model as text, as images, or both.</p></div></div>
+</section>
+
+<section class="sec" id="run">
+  <h2><span class="n">2</span>Text only against text with captions</h2>
+  <figure class="fig"><img src="img/7-6-chart.png" alt="Bar chart titled Figure 2 showing support tickets from January to June, with a peak of 620 in March" style="width:100%;max-width:560px;display:block;margin:0 auto;border-radius:12px;border:1px solid var(--sep)"><figcaption>Page report-p2 as rendered by the code below. Its text layer contains only "Figure 2".</figcaption></figure>
+    <div class="code"><div class="code-bar"><span class="lights"><i></i><i></i><i></i></span><span class="lbl">mm_rag.py</span><button class="copy">Copy</button></div>
+<details class="fold"><summary><span class="fc">Show the code · 86 lines</span><span class="fo">Hide the code</span><span class="chev"></span></summary><pre><code><span class="tk-k">import</span> math
+<span class="tk-k">import</span> re
+<span class="tk-k">from</span> collections <span class="tk-k">import</span> Counter
+
+<span class="tk-k">from</span> PIL <span class="tk-k">import</span> Image, ImageDraw, ImageFont
+
+TICKETS = {<span class="tk-s">"Jan"</span>: <span class="tk-n">410</span>, <span class="tk-s">"Feb"</span>: <span class="tk-n">455</span>, <span class="tk-s">"Mar"</span>: <span class="tk-n">620</span>, <span class="tk-s">"Apr"</span>: <span class="tk-n">530</span>, <span class="tk-s">"May"</span>: <span class="tk-n">480</span>, <span class="tk-s">"Jun"</span>: <span class="tk-n">445</span>}
+
+
+<span class="tk-k">def</span> <span class="tk-f">render_chart</span>(path):
+    img = Image.new(<span class="tk-s">"RGB"</span>, (<span class="tk-n">560</span>, <span class="tk-n">300</span>), <span class="tk-s">"white"</span>)
+    d = ImageDraw.Draw(img)
+    f, b = ImageFont.truetype(<span class="tk-s">"arial.ttf"</span>, <span class="tk-n">14</span>), ImageFont.truetype(<span class="tk-s">"arialbd.ttf"</span>, <span class="tk-n">16</span>)
+    d.text((<span class="tk-n">20</span>, <span class="tk-n">12</span>), <span class="tk-s">"Figure 2"</span>, font=b, fill=<span class="tk-s">"black"</span>)
+    <span class="tk-k">for</span> i, (m, n) <span class="tk-k">in</span> <span class="tk-f">enumerate</span>(TICKETS.items()):
+        x, h = <span class="tk-n">60</span> + i * <span class="tk-n">80</span>, n * <span class="tk-n">0.33</span>
+        d.rectangle((x, <span class="tk-n">260</span> - h, x + <span class="tk-n">50</span>, <span class="tk-n">260</span>), fill=<span class="tk-s">"#4a7bd0"</span>)
+        d.text((x + <span class="tk-n">10</span>, <span class="tk-n">266</span>), m, font=f, fill=<span class="tk-s">"black"</span>)
+        d.text((x + <span class="tk-n">8</span>, <span class="tk-n">260</span> - h - <span class="tk-n">18</span>), <span class="tk-f">str</span>(n), font=f, fill=<span class="tk-s">"#333"</span>)
+    img.save(path)
+
+
+render_chart(<span class="tk-s">"chart.png"</span>)
+
+<span class="tk-c"># each page: the text a PDF parser finds, and whether the page is mostly an image</span>
+PAGES = [
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"report-p1"</span>, <span class="tk-s">"text"</span>: <span class="tk-s">"Quarterly report. Revenue grew 14 percent in the third quarter, driven by Team plan upgrades."</span>, <span class="tk-s">"image"</span>: <span class="tk-k">False</span>},
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"report-p2"</span>, <span class="tk-s">"text"</span>: <span class="tk-s">"Figure 2"</span>, <span class="tk-s">"image"</span>: <span class="tk-k">True</span>},                                   <span class="tk-c"># the bar chart above</span>
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"prices-scan"</span>, <span class="tk-s">"text"</span>: <span class="tk-s">""</span>, <span class="tk-s">"image"</span>: <span class="tk-k">True</span>},                                        <span class="tk-c"># a scanned price table</span>
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"architecture"</span>, <span class="tk-s">"text"</span>: <span class="tk-s">"System overview"</span>, <span class="tk-s">"image"</span>: <span class="tk-k">True</span>},                         <span class="tk-c"># a diagram</span>
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"refunds"</span>, <span class="tk-s">"text"</span>: <span class="tk-s">"Refunds are possible within 14 days of purchase for annual plans."</span>, <span class="tk-s">"image"</span>: <span class="tk-k">False</span>},
+    {<span class="tk-s">"id"</span>: <span class="tk-s">"whiteboard"</span>, <span class="tk-s">"text"</span>: <span class="tk-s">""</span>, <span class="tk-s">"image"</span>: <span class="tk-k">True</span>},                                         <span class="tk-c"># a photo of a planning board</span>
+]
+<span class="tk-c"># what a vision model returned when asked to describe each image page (written here as a stand-in)</span>
+CAPTIONS = {
+    <span class="tk-s">"report-p2"</span>: <span class="tk-s">"Bar chart of support tickets per month: Jan 410, Feb 455, Mar 620, Apr 530, May 480, Jun 445. Tickets peaked in March."</span>,
+    <span class="tk-s">"prices-scan"</span>: <span class="tk-s">"Table of plan prices per month: Starter 12 dollars, Team 29 dollars, Enterprise 79 dollars."</span>,
+    <span class="tk-s">"architecture"</span>: <span class="tk-s">"Diagram: the web app calls an API gateway in front of three services: billing, search and accounts. All data is stored in a Postgres database."</span>,
+    <span class="tk-s">"whiteboard"</span>: <span class="tk-s">"Handwritten roadmap: single sign-on planned for Q1, audit log for Q2, mobile app for Q3."</span>,
+}
+QUESTIONS = [(<span class="tk-s">"Which month had the most support tickets?"</span>, <span class="tk-s">"report-p2"</span>), (<span class="tk-s">"How many tickets were there in January?"</span>, <span class="tk-s">"report-p2"</span>),
+             (<span class="tk-s">"What does the Team plan cost?"</span>, <span class="tk-s">"prices-scan"</span>), (<span class="tk-s">"Which database stores the data?"</span>, <span class="tk-s">"architecture"</span>),
+             (<span class="tk-s">"What sits in front of the services?"</span>, <span class="tk-s">"architecture"</span>), (<span class="tk-s">"When is single sign-on planned?"</span>, <span class="tk-s">"whiteboard"</span>),
+             (<span class="tk-s">"How long do I have to ask for a refund?"</span>, <span class="tk-s">"refunds"</span>), (<span class="tk-s">"How much did revenue grow last quarter?"</span>, <span class="tk-s">"report-p1"</span>)]
+
+
+STOP = <span class="tk-f">set</span>(<span class="tk-s">"the what which does how many were there long have much did last for and are all can when"</span>.split())
+
+
+<span class="tk-k">def</span> <span class="tk-f">words</span>(s):
+    ws = [w <span class="tk-k">for</span> w <span class="tk-k">in</span> re.findall(<span class="tk-s">r"[a-z0-9]+"</span>, s.lower()) <span class="tk-k">if</span> <span class="tk-f">len</span>(w) &gt; <span class="tk-n">2</span> <span class="tk-k">and</span> w <span class="tk-k">not</span> <span class="tk-k">in</span> STOP]
+    <span class="tk-k">return</span> [w[:-<span class="tk-n">1</span>] <span class="tk-k">if</span> w.endswith(<span class="tk-s">"s"</span>) <span class="tk-k">and</span> <span class="tk-f">len</span>(w) &gt; <span class="tk-n">4</span> <span class="tk-k">else</span> w <span class="tk-k">for</span> w <span class="tk-k">in</span> ws]      <span class="tk-c"># crude plural folding</span>
+
+
+<span class="tk-k">def</span> <span class="tk-f">index</span>(docs):
+    <span class="tk-s">"""TF-IDF vectors as dictionaries (lesson 4.5 used BM25, a close relative)."""</span>
+    df = Counter(w <span class="tk-k">for</span> d <span class="tk-k">in</span> docs.values() <span class="tk-k">for</span> w <span class="tk-k">in</span> <span class="tk-f">set</span>(words(d)))
+    idf = {w: math.log((<span class="tk-n">1</span> + <span class="tk-f">len</span>(docs)) / (<span class="tk-n">1</span> + n)) + <span class="tk-n">1</span> <span class="tk-k">for</span> w, n <span class="tk-k">in</span> df.items()}
+    vecs = {k: {w: c * idf[w] <span class="tk-k">for</span> w, c <span class="tk-k">in</span> Counter(words(d)).items()} <span class="tk-k">for</span> k, d <span class="tk-k">in</span> docs.items()}
+    <span class="tk-k">return</span> vecs, idf
+
+
+<span class="tk-k">def</span> <span class="tk-f">search</span>(q, vecs, idf, k=<span class="tk-n">2</span>):
+    qv = {w: idf.get(w, <span class="tk-n">0</span>) <span class="tk-k">for</span> w <span class="tk-k">in</span> words(q)}
+    <span class="tk-k">def</span> <span class="tk-f">cos</span>(v):
+        dot = <span class="tk-f">sum</span>(qv.get(w, <span class="tk-n">0</span>) * x <span class="tk-k">for</span> w, x <span class="tk-k">in</span> v.items())
+        n = math.sqrt(<span class="tk-f">sum</span>(x * x <span class="tk-k">for</span> x <span class="tk-k">in</span> v.values())) * math.sqrt(<span class="tk-f">sum</span>(x * x <span class="tk-k">for</span> x <span class="tk-k">in</span> qv.values()) <span class="tk-k">or</span> <span class="tk-n">1</span>)
+        <span class="tk-k">return</span> dot / n <span class="tk-k">if</span> n <span class="tk-k">else</span> <span class="tk-n">0</span>
+    <span class="tk-k">return</span> <span class="tk-f">sorted</span>(vecs, key=<span class="tk-k">lambda</span> k_: -cos(vecs[k_]))[:k] <span class="tk-k">if</span> <span class="tk-f">any</span>(cos(v) <span class="tk-k">for</span> v <span class="tk-k">in</span> vecs.values()) <span class="tk-k">else</span> []
+
+
+variants = {<span class="tk-s">"text layer only"</span>: {p[<span class="tk-s">"id"</span>]: p[<span class="tk-s">"text"</span>] <span class="tk-k">for</span> p <span class="tk-k">in</span> PAGES},
+            <span class="tk-s">"text + image captions"</span>: {p[<span class="tk-s">"id"</span>]: (p[<span class="tk-s">"text"</span>] + <span class="tk-s">" "</span> + CAPTIONS.get(p[<span class="tk-s">"id"</span>], <span class="tk-s">""</span>)).strip() <span class="tk-k">for</span> p <span class="tk-k">in</span> PAGES}}
+<span class="tk-k">for</span> name, docs <span class="tk-k">in</span> variants.items():
+    vecs, idf = index(docs)
+    hits1 = hits2 = <span class="tk-n">0</span>
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\n</span>{name}<span class="tk-s">:</span><span class="tk-s">"</span>)
+    <span class="tk-k">for</span> q, gold <span class="tk-k">in</span> QUESTIONS:
+        top = search(q, vecs, idf)
+        hits1 += bool(top) <span class="tk-k">and</span> top[<span class="tk-n">0</span>] == gold
+        hits2 += gold <span class="tk-k">in</span> top
+        <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  </span>{<span class="tk-s">'ok '</span> <span class="tk-k">if</span> top <span class="tk-k">and</span> top[<span class="tk-n">0</span>] == gold <span class="tk-k">else</span> <span class="tk-s">'MISS'</span>}<span class="tk-s"> </span>{q:<span class="tk-s">45s</span>}<span class="tk-s"> -&gt; </span>{top[<span class="tk-n">0</span>] <span class="tk-k">if</span> top <span class="tk-k">else</span> <span class="tk-s">'(nothing)'</span>}<span class="tk-s">"</span>)
+    <span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">  recall@1 </span>{hits1}<span class="tk-s">/</span>{<span class="tk-f">len</span>(QUESTIONS)}<span class="tk-s">   recall@2 </span>{hits2}<span class="tk-s">/</span>{<span class="tk-f">len</span>(QUESTIONS)}<span class="tk-s">"</span>)
+
+image_pages = <span class="tk-f">sum</span>(p[<span class="tk-s">"image"</span>] <span class="tk-k">for</span> p <span class="tk-k">in</span> PAGES)
+<span class="tk-f">print</span>(<span class="tk-s">f"</span><span class="tk-s">\ncaptioning cost at ingestion: </span>{image_pages}<span class="tk-s"> image pages, done once, not per question</span><span class="tk-s">"</span>)</code></pre></details>
+    <div class="out"><span class="ol">Output · real run</span><pre>
+text layer only:
+  MISS Which month had the most support tickets?     -&gt; (nothing)
+  MISS How many tickets were there in January?       -&gt; (nothing)
+  MISS What does the Team plan cost?                 -&gt; report-p1
+  MISS Which database stores the data?               -&gt; (nothing)
+  MISS What sits in front of the services?           -&gt; (nothing)
+  MISS When is single sign-on planned?               -&gt; (nothing)
+  ok  How long do I have to ask for a refund?       -&gt; refunds
+  ok  How much did revenue grow last quarter?       -&gt; report-p1
+  recall@1 2/8   recall@2 2/8
+
+text + image captions:
+  ok  Which month had the most support tickets?     -&gt; report-p2
+  ok  How many tickets were there in January?       -&gt; report-p2
+  MISS What does the Team plan cost?                 -&gt; report-p1
+  ok  Which database stores the data?               -&gt; architecture
+  ok  What sits in front of the services?           -&gt; architecture
+  ok  When is single sign-on planned?               -&gt; whiteboard
+  ok  How long do I have to ask for a refund?       -&gt; refunds
+  ok  How much did revenue grow last quarter?       -&gt; report-p1
+  recall@1 7/8   recall@2 8/8
+
+captioning cost at ingestion: 4 image pages, done once, not per question</pre></div></div>
+  <h3>How the code works</h3>
+  <ul>
+    <li><strong><code>render_chart</code></strong> draws the bar chart above with Pillow. A PDF parser would find only the words it was given as text: "Figure 2".</li>
+    <li><strong><code>PAGES</code></strong> holds what a PDF parser returns for each page: little or no text for the chart, the scanned price table, the diagram and the whiteboard photo.</li>
+    <li><strong><code>CAPTIONS</code></strong> stands in for the vision model's description of each image page, the kind of output a vision model gives when asked "Describe this page, including all text and numbers". It is written by hand here, so no real vision model is called.</li>
+    <li><strong><code>words</code></strong> lower-cases, removes short words and common question words (<code>STOP</code>), and folds simple plurals, so "refunds" matches "refund".</li>
+    <li><strong><code>index</code> and <code>search</code></strong> are a small TF-IDF retriever: each word is weighted by how rare it is across pages, and pages are ranked by cosine similarity with the question. If no page shares a word with the question, nothing is returned.</li>
+    <li><strong><code>variants</code></strong> builds two indexes from the same pages: the text layer alone, and the text layer plus the caption. Both are tested on the same 8 questions with known right pages.</li>
+  </ul>
+  <h3>Reading the output</h3>
+  <ul>
+    <li><strong>Text layer only: 2 of 8.</strong> Only the questions answered by real text (refunds, revenue) work. For the other six, nothing is found at all, or the wrong page: the answers exist only as pixels.</li>
+    <li><strong>With captions: 7 of 8 at rank 1, 8 of 8 in the top 2.</strong> One captioning call per image page, made once at ingestion, makes the charts, the scan, the diagram and the whiteboard searchable.</li>
+    <li><strong>The remaining miss</strong> is a word problem, not an image problem: "Team plan" also appears in the report text, and the price caption says "dollars" rather than "cost". Hybrid search with embeddings and a reranker (lessons 4.5, 4.6) fix this kind of miss; so does asking the captioner to use the words users use.</li>
+  </ul>
+  <div class="point"><div class="point-n">!</div><div>
+    <div class="point-t">Retrieve by description, answer from the image</div>
+    <p>A caption can be wrong or leave out a detail. A good pattern is to use captions only to <em>find</em> the page, then send the page image itself to a vision model at answer time, together with the question. The model then reads the original, and the citation points to a page a person can open (lesson 4.7).</p></div></div>
+  <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Detect image-heavy pages at ingestion (little text, large images) and route only those to the vision model, to keep cost down. Store the page image and its location with every chunk. Re-run captioning when the vision model changes, and keep the model version with each caption. Evaluate with real questions about figures and tables, because text-only test sets will not show this gap.</p></div></div>
+</section>
+
+<section class="sec" id="try">
+  <h2><span class="n">▶</span>Try it yourself</h2>
+  <p>Pick a question and compare what each index returns. Green is the right page.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 190" role="img" aria-label="Top results per question, text only against text with captions">
+      <text data-k="h0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,34px);text-anchor:start;font-size:12px">text layer only</text>
+      <rect data-k="r00" rx="5" class="box" style="opacity:0.4;x:190px;y:14px;width:200px;height:34px"/>
+      <text data-k="t00" x="0" y="0" style="opacity:1;transform:translate(290px,35px);text-anchor:middle;font-size:12px">(nothing found)</text>
+      <text data-k="k00" x="0" y="0" style="opacity:1;transform:translate(190px,62px);text-anchor:start;font-size:10.5px">rank 1</text>
+      <rect data-k="r01" rx="5" class="box" style="opacity:0.4;x:410px;y:14px;width:200px;height:34px"/>
+      <text data-k="t01" x="0" y="0" style="opacity:1;transform:translate(510px,35px);text-anchor:middle;font-size:12px">(nothing found)</text>
+      <text data-k="k01" x="0" y="0" style="opacity:1;transform:translate(410px,62px);text-anchor:start;font-size:10.5px">rank 2</text>
+      <text data-k="h1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,114px);text-anchor:start;font-size:12px">text + image captions</text>
+      <rect data-k="r10" rx="5" class="box g" style="opacity:0.85;x:190px;y:94px;width:200px;height:34px"/>
+      <text data-k="t10" x="0" y="0" class="w" style="opacity:1;transform:translate(290px,115px);text-anchor:middle;font-size:12px">report-p2</text>
+      <text data-k="k10" x="0" y="0" style="opacity:1;transform:translate(190px,142px);text-anchor:start;font-size:10.5px">rank 1</text>
+      <rect data-k="r11" rx="5" class="box o" style="opacity:0.85;x:410px;y:94px;width:200px;height:34px"/>
+      <text data-k="t11" x="0" y="0" class="w" style="opacity:1;transform:translate(510px,115px);text-anchor:middle;font-size:12px">prices-scan</text>
+      <text data-k="k11" x="0" y="0" style="opacity:1;transform:translate(410px,142px);text-anchor:start;font-size:10.5px">rank 2</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Real search results from mm_rag.py for both indexes.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["Q1","Q2","Q3","Q4","Q5","Q6","Q7","Q8"],"interval":1300,"start":0,"notes":["\"<b>Which month had the most support tickets?<\/b>\" The right page is <b>report-p2<\/b>.","\"<b>How many tickets were there in January?<\/b>\" The right page is <b>report-p2<\/b>.","\"<b>What does the Team plan cost?<\/b>\" The right page is <b>prices-scan<\/b>.","\"<b>Which database stores the data?<\/b>\" The right page is <b>architecture<\/b>.","\"<b>What sits in front of the services?<\/b>\" The right page is <b>architecture<\/b>.","\"<b>When is single sign-on planned?<\/b>\" The right page is <b>whiteboard<\/b>.","\"<b>How long do I have to ask for a refund?<\/b>\" The right page is <b>refunds<\/b>.","\"<b>How much did revenue grow last quarter?<\/b>\" The right page is <b>report-p1<\/b>."],"frames":[{"h0":{"tx":0,"ty":34,"t":"text layer only","o":1,"c":"v"},"r00":{"x":190,"y":14,"w":200,"h":34,"o":0.4,"c":"box"},"t00":{"tx":290,"ty":35,"t":"(nothing found)","o":1,"c":""},"k00":{"tx":190,"ty":62,"t":"rank 1","o":1,"c":""},"r01":{"x":410,"y":14,"w":200,"h":34,"o":0.4,"c":"box"},"t01":{"tx":510,"ty":35,"t":"(nothing found)","o":1,"c":""},"k01":{"tx":410,"ty":62,"t":"rank 2","o":1,"c":""},"h1":{"tx":0,"ty":114,"t":"text + image captions","o":1,"c":"v"},"r10":{"x":190,"y":94,"w":200,"h":34,"o":0.85,"c":"box g"},"t10":{"tx":290,"ty":115,"t":"report-p2","o":1,"c":"w"},"k10":{"tx":190,"ty":142,"t":"rank 1","o":1,"c":""},"r11":{"x":410,"y":94,"w":200,"h":34,"o":0.85,"c":"box o"},"t11":{"tx":510,"ty":115,"t":"prices-scan","o":1,"c":"w"},"k11":{"tx":410,"ty":142,"t":"rank 2","o":1,"c":""}},{"h0":{"tx":0,"ty":34,"t":"text layer only","o":1,"c":"v"},"r00":{"x":190,"y":14,"w":200,"h":34,"o":0.4,"c":"box"},"t00":{"tx":290,"ty":35,"t":"(nothing found)","o":1,"c":""},"k00":{"tx":190,"ty":62,"t":"rank 1","o":1,"c":""},"r01":{"x":410,"y":14,"w":200,"h":34,"o":0.4,"c":"box"},"t01":{"tx":510,"ty":35,"t":"(nothing found)","o":1,"c":""},"k01":{"tx":410,"ty":62,"t":"rank 2","o":1,"c":""},"h1":{"tx":0,"ty":114,"t":"text + image captions","o":1,"c":"v"},"r10":{"x":190,"y":94,"w":200,"h":34,"o":0.85,"c":"box g"},"t10":{"tx":290,"ty":115,"t":"report-p2","o":1,"c":"w"},"k10":{"tx":190,"ty":142,"t":"rank 1","o":1,"c":""},"r11":{"x":410,"y":94,"w":200,"h":34,"o":0.85,"c":"box o"},"t11":{"tx":510,"ty":115,"t":"report-p1","o":1,"c":"w"},"k11":{"tx":410,"ty":142,"t":"rank 2","o":1,"c":""}},{"h0":{"tx":0,"ty":34,"t":"text layer only","o":1,"c":"v"},"r00":{"x":190,"y":14,"w":200,"h":34,"o":0.85,"c":"box o"},"t00":{"tx":290,"ty":35,"t":"report-p1","o":1,"c":"w"},"k00":{"tx":190,"ty":62,"t":"rank 1","o":1,"c":""},"r01":{"x":410,"y":14,"w":200,"h":34,"o":0.85,"c":"box o"},"t01":{"tx":510,"ty":35,"t":"refunds","o":1,"c":"w"},"k01":{"tx":410,"ty":62,"t":"rank 2","o":1,"c":""},"h1":{"tx":0,"ty":114,"t":"text + image captions","o":1,"c":"v"},"r10":{"x":190,"y":94,"w":200,"h":34,"o":0.85,"c":"box o"},"t10":{"tx":290,"ty":115,"t":"report-p1","o":1,"c":"w"},"k10":{"tx":190,"ty":142,"t":"rank 1","o":1,"c":""},"r11":{"x":410,"y":94,"w":200,"h":34,"o":0.85,"c":"box g"},"t11":{"tx":510,"ty":115,"t":"prices-scan","o":1,"c":"w"},"k11":{"tx":410,"ty":142,"t":"rank 2","o":1,"c":""}},{"h0":{"tx":0,"ty":34,"t":"text layer only","o":1,"c":"v"},"r00":{"x":190,"y":14,"w":200,"h":34,"o":0.4,"c":"box"},"t00":{"tx":290,"ty":35,"t":"(nothing found)","o":1,"c":""},"k00":{"tx":190,"ty":62,"t":"rank 1","o":1,"c":""},"r01":{"x":410,"y":14,"w":200,"h":34,"o":0.4,"c":"box"},"t01":{"tx":510,"ty":35,"t":"(nothing found)","o":1,"c":""},"k01":{"tx":410,"ty":62,"t":"rank 2","o":1,"c":""},"h1":{"tx":0,"ty":114,"t":"text + image captions","o":1,"c":"v"},"r10":{"x":190,"y":94,"w":200,"h":34,"o":0.85,"c":"box g"},"t10":{"tx":290,"ty":115,"t":"architecture","o":1,"c":"w"},"k10":{"tx":190,"ty":142,"t":"rank 1","o":1,"c":""},"r11":{"x":410,"y":94,"w":200,"h":34,"o":0.85,"c":"box o"},"t11":{"tx":510,"ty":115,"t":"report-p1","o":1,"c":"w"},"k11":{"tx":410,"ty":142,"t":"rank 2","o":1,"c":""}},{"h0":{"tx":0,"ty":34,"t":"text layer only","o":1,"c":"v"},"r00":{"x":190,"y":14,"w":200,"h":34,"o":0.4,"c":"box"},"t00":{"tx":290,"ty":35,"t":"(nothing found)","o":1,"c":""},"k00":{"tx":190,"ty":62,"t":"rank 1","o":1,"c":""},"r01":{"x":410,"y":14,"w":200,"h":34,"o":0.4,"c":"box"},"t01":{"tx":510,"ty":35,"t":"(nothing found)","o":1,"c":""},"k01":{"tx":410,"ty":62,"t":"rank 2","o":1,"c":""},"h1":{"tx":0,"ty":114,"t":"text + image captions","o":1,"c":"v"},"r10":{"x":190,"y":94,"w":200,"h":34,"o":0.85,"c":"box g"},"t10":{"tx":290,"ty":115,"t":"architecture","o":1,"c":"w"},"k10":{"tx":190,"ty":142,"t":"rank 1","o":1,"c":""},"r11":{"x":410,"y":94,"w":200,"h":34,"o":0.85,"c":"box o"},"t11":{"tx":510,"ty":115,"t":"report-p1","o":1,"c":"w"},"k11":{"tx":410,"ty":142,"t":"rank 2","o":1,"c":""}},{"h0":{"tx":0,"ty":34,"t":"text layer only","o":1,"c":"v"},"r00":{"x":190,"y":14,"w":200,"h":34,"o":0.4,"c":"box"},"t00":{"tx":290,"ty":35,"t":"(nothing found)","o":1,"c":""},"k00":{"tx":190,"ty":62,"t":"rank 1","o":1,"c":""},"r01":{"x":410,"y":14,"w":200,"h":34,"o":0.4,"c":"box"},"t01":{"tx":510,"ty":35,"t":"(nothing found)","o":1,"c":""},"k01":{"tx":410,"ty":62,"t":"rank 2","o":1,"c":""},"h1":{"tx":0,"ty":114,"t":"text + image captions","o":1,"c":"v"},"r10":{"x":190,"y":94,"w":200,"h":34,"o":0.85,"c":"box g"},"t10":{"tx":290,"ty":115,"t":"whiteboard","o":1,"c":"w"},"k10":{"tx":190,"ty":142,"t":"rank 1","o":1,"c":""},"r11":{"x":410,"y":94,"w":200,"h":34,"o":0.85,"c":"box o"},"t11":{"tx":510,"ty":115,"t":"report-p1","o":1,"c":"w"},"k11":{"tx":410,"ty":142,"t":"rank 2","o":1,"c":""}},{"h0":{"tx":0,"ty":34,"t":"text layer only","o":1,"c":"v"},"r00":{"x":190,"y":14,"w":200,"h":34,"o":0.85,"c":"box g"},"t00":{"tx":290,"ty":35,"t":"refunds","o":1,"c":"w"},"k00":{"tx":190,"ty":62,"t":"rank 1","o":1,"c":""},"r01":{"x":410,"y":14,"w":200,"h":34,"o":0.85,"c":"box o"},"t01":{"tx":510,"ty":35,"t":"report-p1","o":1,"c":"w"},"k01":{"tx":410,"ty":62,"t":"rank 2","o":1,"c":""},"h1":{"tx":0,"ty":114,"t":"text + image captions","o":1,"c":"v"},"r10":{"x":190,"y":94,"w":200,"h":34,"o":0.85,"c":"box g"},"t10":{"tx":290,"ty":115,"t":"refunds","o":1,"c":"w"},"k10":{"tx":190,"ty":142,"t":"rank 1","o":1,"c":""},"r11":{"x":410,"y":94,"w":200,"h":34,"o":0.85,"c":"box o"},"t11":{"tx":510,"ty":115,"t":"report-p1","o":1,"c":"w"},"k11":{"tx":410,"ty":142,"t":"rank 2","o":1,"c":""}},{"h0":{"tx":0,"ty":34,"t":"text layer only","o":1,"c":"v"},"r00":{"x":190,"y":14,"w":200,"h":34,"o":0.85,"c":"box g"},"t00":{"tx":290,"ty":35,"t":"report-p1","o":1,"c":"w"},"k00":{"tx":190,"ty":62,"t":"rank 1","o":1,"c":""},"r01":{"x":410,"y":14,"w":200,"h":34,"o":0.85,"c":"box o"},"t01":{"tx":510,"ty":35,"t":"report-p2","o":1,"c":"w"},"k01":{"tx":410,"ty":62,"t":"rank 2","o":1,"c":""},"h1":{"tx":0,"ty":114,"t":"text + image captions","o":1,"c":"v"},"r10":{"x":190,"y":94,"w":200,"h":34,"o":0.85,"c":"box g"},"t10":{"tx":290,"ty":115,"t":"report-p1","o":1,"c":"w"},"k10":{"tx":190,"ty":142,"t":"rank 1","o":1,"c":""},"r11":{"x":410,"y":94,"w":200,"h":34,"o":0.85,"c":"box o"},"t11":{"tx":510,"ty":115,"t":"report-p2","o":1,"c":"w"},"k11":{"tx":410,"ty":142,"t":"rank 2","o":1,"c":""}}]}</script>
+  </figure>
+  <h3>What to notice</h3>
+  <ul>
+    <li>Without captions, questions about charts, scans, diagrams and the whiteboard find nothing at all: the answer is only in pixels.</li>
+    <li>Q3 fails at rank 1 in both: "Team plan" also appears in the report text, and the caption says "dollars", not "cost". Embeddings or a reranker would help here.</li>
+  </ul>
+</section>
+
+<section class="sec" id="check">
+  <h2><span class="n">?</span>Check yourself</h2>
+  <details class="disc"><summary><span class="tag q">Q1</span><span class="q">Why does a text-layer index miss questions about a chart?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The values and labels of a chart are drawn as shapes, not stored as text, so the parser finds only the title. No words in the index match the question.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q2</span><span class="q">Why caption at ingestion rather than at question time?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Captions make images searchable, and search needs them before any question arrives. Each image is described once, then reused for every question, instead of sending every image to a vision model on every request.</p></div></details>
+  <details class="disc"><summary><span class="tag q">Q3</span><span class="q">Interview question: "Our RAG system can't answer questions about slides and scanned PDFs. What do you change?"</span><span class="chev"></span></summary>
+    <div class="ans"><p>Detect pages without a usable text layer; caption or OCR them with a vision model at ingestion, or embed page images with a document retriever; index the results with links to page images; at answer time pass the retrieved page images to a vision model; and add figure and table questions to the evaluation set to measure the gain.</p></div></details>
+</section>
+
+<section class="recap">
+  <h2>What to retain from this lesson</h2>
+  <p>Content that exists only as pixels is invisible to text search until something describes or embeds it.</p>
+  <ul>
+    <li>Options: caption then index, embed images, or embed page screenshots.</li>
+    <li>Here: 2 of 8 questions answerable from the text layer, 7 of 8 with captions (8 of 8 in the top 2).</li>
+    <li>Find with descriptions, answer from the original image.</li>
+    <li>Caption once at ingestion and keep the page image with every entry.</li>
+  </ul>
+  <p style="margin-bottom:0">Next: <strong>the Stage 7 milestone</strong>. A document pipeline from scans to checked, structured data.</p>
+</section>
+
+<div class="done-bar"><span class="msg" id="done-msg"></span><label class="switch"><input type="checkbox" id="done-toggle"><span class="track"></span>Completed</label></div>
+<nav class="pager" id="pager"></nav>
+
+</main>
+</div></div>
+<script src="../assets/app.js"></script>
+</body>
+</html>
