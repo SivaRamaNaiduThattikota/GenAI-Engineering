@@ -166,6 +166,59 @@ gate: PASS</pre></div></div>
   </ul>
 </section>
 
+<section class="sec" id="attribution">
+  <h2><span class="n">4</span>Which upgrade fixed what</h2>
+  <ul>
+    <li><strong>Rewriting and splitting</strong> (9.1): 5 messy questions, the follow-ups, vague wording and the two-part question.</li>
+    <li><strong>The retrieval loop</strong> (9.4): 2 bridge questions, plus the correct refusal of the Platinum question.</li>
+    <li><strong>The SQL route with a view</strong> (9.6): 3 data questions that document search could never answer.</li>
+    <li><strong>Contextual headers</strong> (9.2) were already in the index used by both systems, which is part of why the baseline reached 11.</li>
+  </ul>
+  <p>Writing down which change fixed which cases is what turns an evaluation into a design argument: each component earns its place, and a component that fixes nothing can be removed.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>The per-question comparison is a before-and-after table joined on question id, with a calculated column for "fixed", "broken" or "unchanged". The regression list is a filter on "broken": the same reconciliation you would do after changing a measure definition.</p></div></div>
+</section>
+
+<section class="sec" id="next">
+  <h2><span class="n">5</span>Next steps for a real system</h2>
+  <ol>
+    <li>Replace each stand-in (rewrite outputs, router pattern, judge rules, model SQL) with a real model call, and re-measure.</li>
+    <li>Collect 200 or more real questions from logs, labelled with the documents or query results that answer them (lesson 10.4 for the size).</li>
+    <li>Measure latency and cost per route, and set budgets in the gate (lesson 6.6).</li>
+    <li>Add per-route monitoring: share of traffic, quality signals and cost (lesson 6.8).</li>
+  </ol>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">6</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How would you improve a RAG system that works on demos but fails with real users?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Collect real questions and failures, classify them (vocabulary, follow-ups, multi-part, multi-hop, numeric, missing content), and fix each class with the cheapest targeted step: rewriting, splitting, headers, a retrieval loop, a SQL route, or new documents, each measured against the baseline with a regression check.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you route between documents and a database?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A classifier or small model decides whether the question needs computation over tables (totals, counts, comparisons) or text; ambiguous questions can go to both. Evaluate the router's accuracy on labelled questions and log routes in production.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Why keep a regression list?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Because a new version can improve the total and still break questions that used to work; users of those questions notice. Releasing only without unreviewed regressions keeps quality from sliding.</p></div></details>
+</section>
+
+<section class="sec" id="route-costs">
+  <h2><span class="n">7</span>Cost and latency per route</h2>
+  <ul>
+    <li><strong>Plain retrieval:</strong> one search (tens of milliseconds) and the answer call.</li>
+    <li><strong>Rewrite and split:</strong> one small model call (about 250 ms) plus one or two searches.</li>
+    <li><strong>Retrieval loop:</strong> 1 to 3 searches and judgements, about 0.5 s extra on average (lesson 9.4).</li>
+    <li><strong>SQL:</strong> one SQL-writing call, a compile check and a query, often the fastest route for data questions because the database does the work.</li>
+  </ul>
+  <p>The average of 1.8 searches or queries per question hides that most questions take the cheap routes; report latency per route, so a slow route can be improved without guessing.</p>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Add every advanced technique to be safe."</div><div class="d">Each adds cost and failure modes; keep only those that fix measured failures.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The baseline is the naive version."</div><div class="d">A fair baseline uses the best simple setup, here already with contextual headers.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"22 of 22 means done."</div><div class="d">It means the test set needs new, real questions.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Switch between the three kinds of question. Green is right, red is wrong.</p>

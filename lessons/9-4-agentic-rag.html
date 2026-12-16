@@ -161,6 +161,60 @@ queries for question 1: ['How much does single sign-on cost?', 'enterprise price
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Give the model retrieval as a tool with a clear description, let it issue several queries in one turn where possible (parallel tool calls, lesson 5.4), and require citations in the final answer (lesson 4.7). Use agentic retrieval for research-style questions; keep single-shot RAG for quick lookups, where the extra latency is not worth it.</p></div></div>
 </section>
 
+<section class="sec" id="trace-by-hand">
+  <h2><span class="n">3</span>One run, step by step</h2>
+  <p>"How much does single sign-on cost?"</p>
+  <ol>
+    <li><strong>Search 1</strong> with the question. Results include the security page: "Enterprise customers can require single sign-on (SSO)...".</li>
+    <li><strong>Enough?</strong> The answer type is a price. No found chunk contains a price pattern and mentions single sign-on or a linked entity. Not enough.</li>
+    <li><strong>Links:</strong> the security chunk mentions both the subject (sign-on) and the entity Enterprise, so Enterprise becomes linked.</li>
+    <li><strong>Search 2:</strong> "enterprise price per month". Results include the plans table with "Enterprise | custom".</li>
+    <li><strong>Enough?</strong> The plans chunk contains a price ("custom") and mentions a linked entity (Enterprise). Answer, citing both chunks.</li>
+  </ol>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>An analyst answering "what does the SSO feature cost?" first queries the features table, sees it is an Enterprise feature, then queries the price list for Enterprise. Each query is chosen from the previous result: the loop of this lesson, done by a person.</p></div></div>
+</section>
+
+<section class="sec" id="corrective">
+  <h2><span class="n">4</span>Corrective retrieval</h2>
+  <p>A related pattern grades the retrieved chunks before answering: each is labelled relevant, ambiguous or irrelevant (by a small model or a reranker score). If all are irrelevant, the system rewrites the query or searches another source (for example a web search or a different index); if some are ambiguous, it filters them out. It adds one grading step to every request instead of a full loop, a middle ground between single-shot RAG and an agent.</p>
+</section>
+
+<section class="sec" id="budget-by-hand">
+  <h2><span class="n">5</span>A worked example: the cost of looping</h2>
+  <p>Each loop step costs one search (about 50 ms) and one small judging call (about 400 tokens in, 30 out, 300 ms). The final answer call is the same as single-shot RAG.</p>
+  <ul>
+    <li>Average 1.4 searches per question (section 2): about 1.4 × 350 ms ≈ <strong>0.5 s</strong> extra before the answer starts.</li>
+    <li>Judge cost at $0.15 / $0.60 per million: 1.4 × (400 × 0.15 + 30 × 0.60) / 1,000,000 ≈ <strong>$0.00011</strong> per question.</li>
+    <li>Worst case at the step limit of 3: about 1 s extra.</li>
+  </ul>
+  <p>The step limit bounds latency and cost in the worst case; the "enough?" check keeps the average close to single-shot for simple questions.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">6</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">What is agentic RAG?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Retrieval inside an agent loop: the model searches, reads results, judges whether it can answer, and if not writes a new query, until it answers or reaches a step limit, with the option to give up. It handles questions that need several searches.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you stop an agentic RAG loop from wandering?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A hard step limit and token budget, a clear sufficiency check, queries that must differ from earlier ones, an explicit 'give up' outcome, and logging of every query and decision for review.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">When is single-shot RAG better?</span><span class="chev"></span></summary>
+    <div class="ans"><p>For simple lookups where one search finds the answer: it is faster, cheaper and easier to debug. Use the loop only when questions need bridges or the first search often fails.</p></div></details>
+</section>
+
+<section class="sec" id="as-tool">
+  <h2><span class="n">7</span>Retrieval as a tool for a real model</h2>
+  <p>With a real model, the loop of this lesson becomes a tool definition: <code>search_docs(query: str, top_k: int)</code>, described as "Search the help centre. Call again with a different query if the results do not answer the question." The model writes the queries itself and decides when it has enough; the code enforces the step limit, logs every query, and requires the final answer to cite chunk ids returned by the tool. Stand-in rules like those in the code become the evaluation: labelled questions with the documents they need and the answer type expected.</p>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Agentic RAG always beats single-shot."</div><div class="d">It costs latency and can stop early or wander; measure per question type.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The model knows when it has enough."</div><div class="d">Its sufficiency judgement is fallible; test it on labelled cases.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Giving up is a failure."</div><div class="d">For questions the documents cannot answer, it is the right result.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Pick a question and follow the searches. Green chunks are from the documents the answer needs.</p>

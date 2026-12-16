@@ -202,6 +202,17 @@ share answered from certified measures   wrong answers per 1,000 questions
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>The teams that succeed treat the assistant as a front end to the semantic layer and invest in the layer. Treating it as "the model knows SQL" leads to impressive demos and slowly eroding trust. Budget time for the data team: they own the definitions the assistant depends on.</p></div></div>
 </section>
 
+<section class="sec" id="interview">
+  <h2><span class="n">9</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How many test questions do you need?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Enough that the confidence interval is narrower than the differences you need to detect: about 1.96² × p(1 − p) / margin². For 90% accuracy, ±3 points needs about 385 questions.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you compare two versions on the same test set?</span><span class="chev"></span></summary>
+    <div class="ans"><p>With a paired comparison on the questions where they disagree (McNemar's test): if one version wins most disagreements by more than chance would allow, it is better.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you make analytics answers trustworthy?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Answer from certified measures where possible, use model-written SQL only on curated views with checks, show the query and interpretation, label answers by trust level, and enforce access with the user's identity.</p></div></details>
+</section>
+
 <section class="sec extra" id="misconceptions">
   <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
   <div class="list plain" style="margin:12px 0">

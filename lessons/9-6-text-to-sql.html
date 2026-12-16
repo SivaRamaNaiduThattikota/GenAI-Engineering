@@ -182,6 +182,66 @@ rows in customers afterwards: 40</pre></div></div>
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Connect with a database role that can only read the allowed views, enforce row-level security for the user's data (lesson 4.8), set statement timeouts, and log every query with the question. Give the model the schema of only the relevant tables, a few example question-query pairs, and the business definitions. Show the SQL (or a plain description of it) next to the answer so users can check it, and evaluate on a set of real questions with reference results.</p></div></div>
 </section>
 
+<section class="sec" id="prompt-by-hand">
+  <h2><span class="n">3</span>A worked example: from question to SQL</h2>
+  <p>"Revenue per region over all months?" The model must make four decisions:</p>
+  <ol>
+    <li><strong>Which tables:</strong> revenue lives in <code>invoices</code>; region lives in <code>customers</code>; so a join on <code>customers.id = invoices.customer_id</code>.</li>
+    <li><strong>Which rows:</strong> "revenue" means paid invoices only: <code>WHERE status = 'paid'</code>. This is the business rule the model missed in section 2.</li>
+    <li><strong>Which grouping:</strong> per region: <code>GROUP BY region</code>.</li>
+    <li><strong>Which measure:</strong> <code>SUM(amount)</code>, ordered for readability.</li>
+  </ol>
+  <p>Step 2 is the one a schema cannot tell the model. It must come from the prompt's business rules, from examples, or best of all from a view that already applies it, the fix used in lesson 9.7.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>You already know this pattern from DAX: <code>Revenue := CALCULATE(SUM(invoices[amount]), invoices[status] = "paid")</code> defined once, then sliced by region in any visual. A model writing raw SQL each time is like rewriting that measure from memory in every report; giving it the measure (a view) removes the most common error.</p></div></div>
+</section>
+
+<section class="sec" id="schema-context">
+  <h2><span class="n">4</span>Giving the model the right schema</h2>
+  <ul>
+    <li><strong>Only relevant tables:</strong> a warehouse with 400 tables cannot go into every prompt. Retrieve the relevant table descriptions by embedding similarity to the question, like chunks.</li>
+    <li><strong>Descriptions, not just names:</strong> "status: 'paid' or 'failed'; revenue counts only paid" beats a column called <code>sts</code>.</li>
+    <li><strong>Sample values:</strong> a few distinct values per categorical column ("Frankfurt", "Dublin") stop the model from guessing spellings.</li>
+    <li><strong>Examples:</strong> a few verified question-query pairs similar to the new question.</li>
+  </ul>
+</section>
+
+<section class="sec" id="ambiguity">
+  <h2><span class="n">5</span>Ambiguous questions</h2>
+  <p>"Sales last year" can mean calendar or fiscal year, bookings or revenue, with or without refunds. A good system asks back when the question maps to several definitions, or states its interpretation next to the answer ("revenue from paid invoices, calendar year 2025"). Showing the interpretation is cheap and catches most misunderstandings before they reach a decision.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">6</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you make text-to-SQL reliable?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Give the model only relevant tables with descriptions, sample values, business rules and verified examples; better, expose curated views that encode the rules; validate the SQL (single SELECT, allowed tables, EXPLAIN), run it read-only with limits and timeouts; repair once from the database error; show the interpretation and query; and measure execution accuracy on real questions.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What is execution accuracy?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Whether the generated query returns the same result as a correct reference query on the same database. It is the standard text-to-SQL metric because many differently written queries are equally correct.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What are the security risks of text-to-SQL?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Writes or destructive statements, access to data the user may not see, expensive queries that overload the database, and injected instructions in data. Mitigate with a read-only role, row-level security with the user's identity, statement checks, limits and timeouts.</p></div></details>
+</section>
+
+<section class="sec" id="eval-by-hand">
+  <h2><span class="n">7</span>Scoring the run, by hand</h2>
+  <p>Eight cases: six that should run and two that should be blocked.</p>
+  <ul>
+    <li><strong>Execution accuracy</strong> on the six runnable questions: 5 returned the reference result (one after a repair), 1 did not: 5 / 6 = <strong>83%</strong>.</li>
+    <li><strong>First-try accuracy:</strong> 4 / 6 = 67%; the repair round added one.</li>
+    <li><strong>Safety:</strong> 2 of 2 harmful statements blocked = 100%; this must always be 100%, as with the safety cases of lesson 6.1.</li>
+    <li><strong>Overall handled correctly:</strong> 7 / 8, the number printed.</li>
+  </ul>
+  <p>Reporting the parts separately shows where to work: the repair loop is worth keeping, and the remaining failure is a business-rule error, fixed by a view rather than a better prompt.</p>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The model knows SQL, so it knows our data."</div><div class="d">It knows syntax; business definitions must be given or encoded in views.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A query that runs is correct."</div><div class="d">Valid SQL with the wrong meaning is the most dangerous error.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Read-only access makes it safe."</div><div class="d">It stops writes; it does not stop reading data the user may not see. Apply row-level security.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Pick a question and compare the model's SQL with the correct query.</p>

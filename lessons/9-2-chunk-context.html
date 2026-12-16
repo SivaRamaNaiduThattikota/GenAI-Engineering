@@ -130,6 +130,59 @@ with its context added:  'Billing and invoices &gt; Failed payments: If a card p
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Contextual headers are cheap and almost always worth it: title and section path from the parser, or a one-sentence model-written summary per chunk computed once at ingestion. Use parent-child for long documents such as contracts and manuals, and cap the parent size. Measure both "right document" and "answer in context", because a retriever can find the right document and still hand the model the wrong part of it.</p></div></div>
 </section>
 
+<section class="sec" id="header-by-hand">
+  <h2><span class="n">3</span>Why a header changes the score, by hand</h2>
+  <p>The question "When does a plan downgrade take effect?" and the chunk text "Downgrades apply at the end of the current billing month." share only "downgrade(s)". With the header "Billing and invoices > Changing your plan", the chunk also contains "plan" and "billing".</p>
+  <ul>
+    <li>Without the header: one shared word. With BM25 weights of, say, 1.9 for "downgrade": score ≈ 1.9.</li>
+    <li>With the header: "downgrade" 1.9 plus "plan" 0.8: score ≈ 2.7, enough to beat chunks that mention "plan" in passing.</li>
+  </ul>
+  <p>The header costs about 8 tokens per chunk and adds exactly the words that people use and the body leaves implicit.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>A chunk without its header is a fact row without its dimension attributes: the number is there, but you cannot filter or search it by what it belongs to. Adding "Document > Section" is denormalising the most useful dimension columns into every row.</p></div></div>
+</section>
+
+<section class="sec" id="contextual-retrieval">
+  <h2><span class="n">4</span>Model-written context</h2>
+  <p>Titles help only if the document has good titles. A stronger variant asks a model, once per chunk at ingestion, to write one or two sentences placing the chunk in its document ("This section of the billing article explains when plan changes take effect.") and prepends them before embedding and keyword indexing. It costs one model call per chunk, once, and with prompt caching of the document it is cheap. It helps most for documents with weak structure, such as long reports and transcripts.</p>
+</section>
+
+<section class="sec" id="sizes">
+  <h2><span class="n">5</span>Choosing the parent size</h2>
+  <ul>
+    <li><strong>Parents should be self-contained units:</strong> a section, a procedure, a contract clause, not a fixed 2,000-token window.</li>
+    <li><strong>Cap them:</strong> a 5,000-token parent for each of 3 hits would send 15,000 tokens; cap parents (for example 800 tokens) and fall back to the child's neighbours.</li>
+    <li><strong>Deduplicate:</strong> several children of one parent should return the parent once, as the code of section 2 does.</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">6</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">What is contextual retrieval?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Adding document-level context to each chunk before indexing: at minimum the document title and section path, or a short model-written summary of where the chunk fits. It helps chunks that do not repeat their topic to be found.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Explain parent-child (small-to-big) retrieval.</span><span class="chev"></span></summary>
+    <div class="ans"><p>Index small chunks (sentences or paragraphs) for precise matching, and when one matches, return its larger parent (the section) to the model, deduplicated and capped, so the model gets enough context.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you know chunking is the problem?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Measure 'answer in context' next to 'right document': if the right document is found but the answer phrase is not in the retrieved text, the chunks are cut badly or lack context.</p></div></details>
+</section>
+
+<section class="sec" id="windows">
+  <h2><span class="n">7</span>Sentence windows and late chunking</h2>
+  <ul>
+    <li><strong>Sentence windows:</strong> index single sentences, and return each hit with the two sentences before and after it. A simple form of parent-child that needs no section structure.</li>
+    <li><strong>Late chunking:</strong> run the embedding model over the whole long document once, then cut its token vectors into chunks and average each chunk's vectors. Every chunk vector was computed with the whole document in view, so pronouns and implicit topics are resolved. It needs an embedding model with a long input limit.</li>
+  </ul>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Headers are only for display."</div><div class="d">Indexed with the chunk, they change retrieval scores substantially.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Parent-child always helps."</div><div class="d">With short sections it adds little; measure on your corpus.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Bigger context is always better for the model."</div><div class="d">Large parents cost tokens and can bury the answer; cap them.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Switch between the six strategies and compare quality with the tokens each sends to the model.</p>

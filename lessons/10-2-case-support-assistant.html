@@ -213,6 +213,17 @@ if a wrong answer costs $200  the best threshold is 1.00</pre></div></div>
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Start where errors are cheap and documentation is good. Give each topic an owner who keeps its articles current, because outdated articles are the top failure mode (lesson 10.5). Review a sample of answered chats every week, and let agents flag bad drafts with one click.</p></div></div>
 </section>
 
+<section class="sec" id="interview">
+  <h2><span class="n">9</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you choose a confidence threshold for automatic answers?</span><span class="chev"></span></summary>
+    <div class="ans"><p>On labelled past conversations, compute coverage and error rate for each threshold and the resulting cost, using the business's cost of a wrong answer and of a human ticket; pick the threshold with the best value, and re-check calibration.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What signals can estimate an answer's confidence?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Retrieval strength and margin, the grounding checker's result, agreement between samples, topic risk, and question type; combined and calibrated on labelled data rather than taken from the model's self-report.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you measure a support assistant in production?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Coverage, error rate on answered conversations from audits, correct handovers, repeat contacts within days, satisfaction, agent handling time with summaries, cost per conversation and latency.</p></div></details>
+</section>
+
 <section class="sec extra" id="misconceptions">
   <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
   <div class="list plain" style="margin:12px 0">

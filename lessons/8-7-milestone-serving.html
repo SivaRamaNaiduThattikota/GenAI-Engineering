@@ -266,6 +266,16 @@ batched engine: {'count': 779, 'sequences': 9840, 'average_batch': 12.6315789473
     <div class="ans"><p>Time to first token covers queueing and prefill of the prompt; inter-token latency is the time between streamed tokens during decoding. Long prompts raise the first, heavy batches the second.</p></div></details>
 </section>
 
+<section class="sec" id="to-production">
+  <h2><span class="n">7</span>From this milestone to a real deployment</h2>
+  <ol>
+    <li>Replace the hand-written engine with a serving engine (vLLM, SGLang, TensorRT-LLM or a managed equivalent) that adds paged KV memory, prefix caching and chunked prefill.</li>
+    <li>Choose the model and quantisation by the evaluation set and by this kind of benchmark, on the hardware you will rent (lessons 8.1, 8.3).</li>
+    <li>Run at least two replicas behind a gateway (lesson 8.6) with health checks and autoscaling on queue length (lesson 6.7).</li>
+    <li>Watch time to first token, inter-token latency, queue length, batch size, GPU memory and errors (lesson 6.5), and re-benchmark on every model, engine or quantisation change.</li>
+  </ol>
+</section>
+
 <section class="sec extra" id="misconceptions">
   <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
   <div class="list plain" style="margin:12px 0">

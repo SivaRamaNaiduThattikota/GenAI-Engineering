@@ -147,6 +147,63 @@ context                       correct  other product's number  tokens/question  
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Use long context when the material is small, stable and all relevant: one contract, one codebase module, one report. Combine it with prompt caching (lesson 6.6) when the same documents are asked about repeatedly. Use RAG with metadata filters when the corpus is large, changes, has versions or permissions, or when cost per question matters. Many systems do both: retrieve whole documents (not small chunks) and let a long-context model read them.</p></div></div>
 </section>
 
+<section class="sec" id="cost-by-hand">
+  <h2><span class="n">3</span>A worked example: the cost of pasting everything</h2>
+  <p>A knowledge base of 300 pages (about 200,000 tokens) fits in a 256,000-token window. 10,000 questions a month at $2.50 per million input tokens:</p>
+  <ul>
+    <li><strong>Paste everything:</strong> 10,000 × 200,000 = 2 billion input tokens = <strong>$5,000</strong> a month, and prefill of 200,000 tokens per question adds seconds of latency.</li>
+    <li><strong>With prompt caching</strong> at a tenth of the price for the cached prefix: about $500 a month if the cache stays warm, plus the cache writes.</li>
+    <li><strong>RAG with 3,000 tokens per question:</strong> 30 million tokens = <strong>$75</strong> a month.</li>
+  </ul>
+  <p>Caching narrows the gap, but retrieval stays far cheaper and faster for question answering. Long context pays when the task needs the whole document at once.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Pasting the whole knowledge base into every prompt is like importing the entire database into every report "in case it is needed": it works for a small database and becomes slow and expensive as it grows. Retrieval is the query that brings only the needed rows.</p></div></div>
+</section>
+
+<section class="sec" id="needle">
+  <h2><span class="n">4</span>Testing long context yourself</h2>
+  <p>Before relying on a long window, test the model with your own documents:</p>
+  <ol>
+    <li>Take a real long document set and a set of questions whose answers sit at known positions (start, middle, end).</li>
+    <li>Ask each question with the whole set in the prompt, and also with distractors (old versions, similar documents).</li>
+    <li>Plot accuracy by position and by prompt length. A drop in the middle or beyond a length tells you where the practical limit is, which is often well below the advertised window.</li>
+  </ol>
+</section>
+
+<section class="sec" id="hybrid">
+  <h2><span class="n">5</span>The common middle path</h2>
+  <p>Many systems combine both ideas: retrieve with filters at the level of whole documents (or large sections) instead of small chunks, then give a long-context model the few retrieved documents in full. Retrieval removes what does not apply (other products, old versions, other users' data); the long window removes the need for perfect chunking.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">6</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Long context or RAG: how do you decide?</span><span class="chev"></span></summary>
+    <div class="ans"><p>By corpus size and change rate, permissions and versions, cost and latency per question, and the task: whole-document reasoning favours long context; large, changing, permissioned corpora favour RAG. Often combine them: retrieve whole documents, then read them with a long-context model.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What is the 'lost in the middle' effect?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The finding that models use information at the beginning and end of long prompts more reliably than information in the middle. It varies by model and has improved, so test with your own documents and put the most important content near the start or end.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do conflicting versions affect long-context answers?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The model sees several plausible answers and may choose the wrong one; the more versions, the worse. Removing non-applicable content with metadata filters is more reliable than asking the model to ignore it.</p></div></details>
+</section>
+
+<section class="sec" id="when-long">
+  <h2><span class="n">7</span>Tasks where long context clearly wins</h2>
+  <ul>
+    <li><strong>Whole-document tasks:</strong> "summarise this contract", "list every deadline in this tender", "compare these two policies section by section". Retrieval of a few chunks would miss parts.</li>
+    <li><strong>Code understanding</strong> across many files of one module, where the relevant parts are hard to predict.</li>
+    <li><strong>Small, stable corpora</strong> asked about often, where prompt caching keeps the cost low.</li>
+    <li><strong>Exploration</strong> of an unfamiliar document set, before you know what to index or ask.</li>
+  </ul>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A 1-million-token window makes retrieval obsolete."</div><div class="d">Cost, latency, permissions, versions and accuracy on cluttered prompts still favour retrieval for most Q&A.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"If it fits, the model reads it all equally well."</div><div class="d">Use of very long prompts is uneven; test it.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Prompt caching makes long context free."</div><div class="d">It cuts input price, not the latency of long prefill on cache misses or the effect of clutter.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Add more pages to the prompt and watch accuracy, wrong-version answers and tokens.</p>

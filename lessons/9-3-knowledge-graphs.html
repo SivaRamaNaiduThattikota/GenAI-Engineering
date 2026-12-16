@@ -134,6 +134,59 @@ path for question 1: SSO [available on] Enterprise -&gt; Enterprise [price per m
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Use a graph when the domain really is a network: products and parts, people and organisations, drugs and interactions, systems and dependencies, and when questions follow those links. Store it in a graph database or simply in relational tables (subject, relation, object, source), keep the source for every edge, and combine graph facts with normal chunk retrieval rather than replacing it.</p></div></div>
 </section>
 
+<section class="sec" id="walk-by-hand">
+  <h2><span class="n">3</span>The graph walk, by hand</h2>
+  <p>Question: "How much does single sign-on cost?"</p>
+  <ol>
+    <li><strong>Find entities:</strong> "single sign-on" matches the alias for SSO. Start set: {SSO}.</li>
+    <li><strong>Hop 1:</strong> SSO has one edge: (SSO, available on, Enterprise). New frontier: {Enterprise}.</li>
+    <li><strong>Hop 2:</strong> Enterprise has edges: price per month → custom; backup days → 90; can bring → own encryption keys; and back to SSO.</li>
+    <li><strong>Collect sources:</strong> security#0 (the SSO fact), plans#0 (the price), backups#0 and backups#1. The answer needs the first two.</li>
+  </ol>
+  <p>Two hops gathered four chunks for one question. On a large graph, hops grow fast: if each entity has 20 edges, two hops reach about 400 facts. Real systems rank facts by relevance to the question and cap them.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>A two-hop walk is two self-joins on a facts table (subject, relation, object): join the question's entity to its objects, then join those objects to their objects. A star schema relationship path in a model is the same idea, used every time a measure filters across tables.</p></div></div>
+</section>
+
+<section class="sec" id="extraction">
+  <h2><span class="n">4</span>Building the graph in practice</h2>
+  <ul>
+    <li><strong>Extraction prompt:</strong> per chunk, ask for triples with a fixed list of entity types and relations (plan, feature, error, price; offers, costs, causes), as structured output (lesson 3.3).</li>
+    <li><strong>Entity resolution:</strong> merge "Enterprise", "Enterprise plan" and "enterprise tier" into one node, by normalisation rules and a review list.</li>
+    <li><strong>Verification:</strong> check each triple against its source, as the code does, and sample-check by hand.</li>
+    <li><strong>Updates:</strong> when a document changes, delete its triples and re-extract, keyed by source chunk.</li>
+  </ul>
+</section>
+
+<section class="sec" id="global-questions">
+  <h2><span class="n">5</span>Global questions and community summaries</h2>
+  <p>Some questions are about the whole collection: "What are the main complaints this quarter?". No single chunk answers them. One GraphRAG approach groups the graph into communities of closely connected entities, writes a summary of each with a model at ingestion, and answers global questions from those summaries. It is expensive to build and valuable for exploratory analysis of large document sets.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">6</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">What problem does GraphRAG solve that vector search does not?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Multi-hop questions whose answer needs facts from several documents linked by an entity the question does not mention, and global questions about the whole collection. A graph makes the links explicit so retrieval can follow them.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What are the hard parts of building a knowledge graph from documents?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Extraction quality and coverage, entity resolution (one entity, many names), keeping the graph in sync with document changes, verification against sources, and cost of model calls at ingestion.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How would you store a knowledge graph?</span><span class="chev"></span></summary>
+    <div class="ans"><p>In a graph database, or simply as a relational table (subject, relation, object, source, version) with indexes on subject and object; walks become joins. Keep the source chunk for every edge.</p></div></details>
+</section>
+
+<section class="sec" id="evaluate">
+  <h2><span class="n">7</span>Evaluating multi-hop retrieval</h2>
+  <p>Ordinary test questions rarely need two documents, so a graph's value is invisible on them. Write multi-hop questions on purpose: for pairs of linked facts in different documents, ask a question that needs both and names only one end. Measure coverage of all needed documents (as <code>covers</code> does), the number of chunks sent, and answer correctness. Compare the graph with cheaper fixes, query decomposition (lesson 9.1) and the retrieval loop (lesson 9.4), on the same set.</p>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A graph replaces vector search."</div><div class="d">It complements it for linked facts; most questions are still answered by chunk retrieval.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"LLM-extracted triples are facts."</div><div class="d">They are model outputs; verify them against sources.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"More hops find more answers."</div><div class="d">More hops find more noise; rank and cap facts.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Play the walk for "How much does single sign-on cost?".</p>

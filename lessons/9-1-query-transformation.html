@@ -193,6 +193,67 @@ rewrite + HyDE, fused              12/12   . . . . . . . . . . . .</pre></div></
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Conversational assistants almost always need the rewrite step, because follow-ups are the norm. Collect real user questions from logs, label which documents answer them, and compare transformations on that set (lesson 6.1). Keep the original question for the answer prompt; only the search uses the rewrite.</p></div></div>
 </section>
 
+<section class="sec" id="prompts">
+  <h2><span class="n">3</span>The prompts behind each transformation</h2>
+  <ul>
+    <li><strong>Rewrite:</strong> "Given the conversation, rewrite the last user message as one standalone search query in the vocabulary of a software help centre. Reply with the query only."</li>
+    <li><strong>Split:</strong> "If the question asks several things, list each as a separate question, one per line. Otherwise repeat it."</li>
+    <li><strong>Expand:</strong> "Write three different phrasings of this question that a help article might use."</li>
+    <li><strong>HyDE:</strong> "Write a short passage, as it might appear in a help article, that answers this question. It may be wrong; it is only used for searching."</li>
+  </ul>
+  <p>Each is a short, cheap call to a small model with structured output (a string or a list). Keep them in versioned prompt files like any other prompt (lesson 3.2).</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Query transformation is what a good analyst does before writing SQL for a vague request: restate it ("you mean revenue by region for Q3 2026?"), split it into two queries if it asks two things, and translate business words into column names. The database only understands the restated version.</p></div></div>
+</section>
+
+<section class="sec" id="cost-by-hand">
+  <h2><span class="n">4</span>A worked example: what the rewrite costs and saves</h2>
+  <p>A small model rewrites each question: about 300 input tokens (instructions plus last turns) and 25 output tokens, at a stand-in $0.15 / $0.60 per million, and about 250 ms.</p>
+  <ul>
+    <li>Cost per question: (300 × 0.15 + 25 × 0.60) ÷ 1,000,000 = (45 + 15) ÷ 1,000,000 = <strong>$0.00006</strong>.</li>
+    <li>At 100,000 questions a month: <strong>$6</strong>.</li>
+    <li>If it turns 4 of every 12 failed searches into successes (as in section 2), and each failure otherwise costs a support ticket at $6, the saving per 100,000 questions is enormous next to $6.</li>
+    <li>The real cost is the 250 ms; run the rewrite only when the message looks like a follow-up or is short and vague, or in parallel with a plain search.</li>
+  </ul>
+</section>
+
+<section class="sec" id="when-not">
+  <h2><span class="n">5</span>When transformations hurt</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Exact identifiers</div>
+    <p>A rewrite can "correct" an error code or product number into something else. Keep identifiers verbatim (instruct it, and check that every code in the original appears in the rewrite).</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Changed meaning</div>
+    <p>"Can I not get a refund?" rewritten as "refund policy" loses the negation. Log rewrites and review a sample.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">HyDE on rare facts</div>
+    <p>A guessed answer with a wrong number can pull in documents about that wrong number. Fuse HyDE results with plain search rather than replacing it.</p></div></div>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">6</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">What is query rewriting in RAG and when do you need it?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A model call that turns the user's latest message, with conversation context, into a standalone search query in the documents' vocabulary. Needed in conversational assistants (follow-ups) and when users' wording differs from the documents'.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Explain HyDE.</span><span class="chev"></span></summary>
+    <div class="ans"><p>Hypothetical document embeddings: the model writes a guessed answer passage, and that passage is used as the search query. A passage looks more like a document than a question does, which improves dense retrieval; its facts are never shown to the user.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you evaluate query transformations?</span><span class="chev"></span></summary>
+    <div class="ans"><p>On a set of real messages with labelled relevant documents, compare retrieval coverage for plain search and each transformation, check that identifiers and negations survive, and weigh the gain against added latency and cost.</p></div></details>
+</section>
+
+<section class="sec" id="step-back">
+  <h2><span class="n">7</span>Step-back questions</h2>
+  <p>A very specific question can miss the general document that answers it: "Can I restore project Atlas from last Tuesday's backup if it is 600 GB?" A <strong>step-back</strong> transformation asks the model for the more general question behind it, "How do backup restores work, and are there size limits?", and searches with both. The general query finds the policy section (restores over 500 GB are handled by support), and the specific one finds anything about the project itself.</p>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The rewritten query should replace the user's message everywhere."</div><div class="d">Use it for search; answer the original message.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"HyDE puts made-up facts in the answer."</div><div class="d">The guess is only a search query; the answer comes from retrieved documents.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Transformations are free."</div><div class="d">Each is a model call with latency; use them where they measurably help.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Pick a question and compare what plain search and the transformed question retrieve. Green documents are the ones needed.</p>

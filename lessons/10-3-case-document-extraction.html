@@ -223,6 +223,17 @@ what if volume grows?
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Most of this system is ordinary data engineering: object storage, a queue, workers, a database, a review application. Teams that treat the model call as one step in a well-built pipeline succeed; teams that build around the model and add the pipeline later spend their first months on lost documents and duplicates.</p></div></div>
 </section>
 
+<section class="sec" id="interview">
+  <h2><span class="n">9</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you size the human review team for a document pipeline?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Documents per day × review share × minutes per review, divided by productive minutes per person, rounded up; then reduce the review share with normalisation, cross-checks and re-reads, which usually saves more than any model price change.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Batch or real time for extraction?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Batch when nobody waits for the result: about half the price, no peak capacity to plan, separate rate limits. Real time only for the documents where a person or deadline is waiting.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you keep accepted-but-wrong errors under control?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Cross-checks, downstream validation, risk-based human review for high-value items, and a daily random audit of accepted documents that measures the real rate and catches drift.</p></div></details>
+</section>
+
 <section class="sec extra" id="misconceptions">
   <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
   <div class="list plain" style="margin:12px 0">

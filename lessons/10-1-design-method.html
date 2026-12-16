@@ -218,6 +218,17 @@ daily users   hosted $/month   self-hosted $/month
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Put the numbers and the latency budget on the first page of the design document with their assumptions, and update them after the first measurements. Interviewers ask for exactly this: requests per second, tokens per request, cost per month, and what you would change if the budget were cut in half.</p></div></div>
 </section>
 
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Walk me through how you would design a new LLM feature.</span><span class="chev"></span></summary>
+    <div class="ans"><p>Clarify the problem and users, define the quality bar and the cost of errors, set latency and cost budgets with back-of-the-envelope numbers, map data and access rules, list risks, choose the simplest architecture that can meet the bar, and write the evaluation and rollout plan, all in a design document with non-goals and alternatives.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What numbers do you estimate first?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Requests per day and at peak, tokens in and out per request, cost per request and per month, latency per step and in total, and for self-hosting, GPUs from peak output tokens per second.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you choose between a prompt, RAG, an agent and fine-tuning?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Climb the ladder only as far as the evaluation requires: a prompt for classification and extraction, RAG when answers need your documents, a workflow or agent when steps or actions are needed, fine-tuning when behaviour cannot be reached otherwise.</p></div></details>
+</section>
+
 <section class="sec extra" id="misconceptions">
   <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
   <div class="list plain" style="margin:12px 0">

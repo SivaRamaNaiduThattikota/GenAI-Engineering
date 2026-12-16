@@ -204,6 +204,17 @@ severity never changes: a mitigation makes a failure rarer or more visible, not 
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Keep the failure-mode list next to the design document and the evaluation set: each high-ranked failure should have at least one test case and one dashboard signal. In interviews, naming specific failure modes with their controls ("the cross-customer leak is prevented by identity-scoped tools, not by the prompt") is one of the clearest signs of real experience.</p></div></div>
 </section>
 
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you run a design review for an LLM system?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Present the design document, run a pre-mortem to collect failure stories, map them to the checklist (wrong content, manipulation, exposure, actions, operations), score with FMEA plus a severity rule, assign mitigations in code with owners, and record decisions.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What are the most common failure modes of LLM applications?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Outdated or wrong sources, invented answers, prompt injection, cross-user data exposure, unsafe actions, provider outages, latency at peak, silent cost growth and quality drift.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What is a blameless post-incident review?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A write-up after an incident focused on how the system and controls allowed it, not on who made a mistake: timeline, impact, root causes, why detection was slow, and concrete changes, including new tests.</p></div></details>
+</section>
+
 <section class="sec extra" id="misconceptions">
   <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
   <div class="list plain" style="margin:12px 0">
