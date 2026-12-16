@@ -170,6 +170,57 @@ audit log:
   </ul>
 </section>
 
+<section class="sec" id="risk-score">
+  <h2><span class="n">4</span>A worked example: sorting actions into lanes</h2>
+  <p>A simple policy scores each proposed action and sends it to a lane:</p>
+  <ul>
+    <li><strong>Reversible?</strong> Reading, drafting, tagging: yes, 0 points. Sending, paying, deleting: no, 3 points.</li>
+    <li><strong>Amount:</strong> under $20, 0; $20 to $500, 1; above $500, 3.</li>
+    <li><strong>Reach:</strong> one record, 0; many records or external people, 2.</li>
+  </ul>
+  <p>Total 0 to 1: auto; 2 to 4: needs approval; 5 or more: denied (a person does it outside the agent). A $15 refund to one customer scores 3 + 0 + 0 = 3: approval. Tagging 500 tickets scores 0 + 0 + 2 = 2: approval, because of the reach. Deleting a project scores 3 + 0 + 0 = 3, but the policy can also list hard rules: "delete is always denied", which overrides the score.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Like the difference between a report viewer, a contributor and a workspace admin: most people only read, some may change content, and a few actions (deleting a workspace) need an admin. The policy is a role table for actions instead of people.</p></div></div>
+</section>
+
+<section class="sec" id="fatigue">
+  <h2><span class="n">5</span>Approval fatigue, measured</h2>
+  <p>If people approve 200 requests a day, they stop reading them. Watch three numbers:</p>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Approval rate</div>
+    <p>Above about 98% means the lane is too strict: most requests could be auto, and the few risky ones are hidden among them.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Time to decide</div>
+    <p>A few seconds per decision on complex actions means nobody is checking.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Errors found later</div>
+    <p>Approved actions later reversed show where the request did not give the approver what they needed to decide.</p></div></div>
+</section>
+
+<section class="sec" id="audit-content">
+  <h2><span class="n">6</span>What the audit log must answer</h2>
+  <p>Months later, someone will ask "why was this customer refunded $480?". The log must answer from one record: who asked, which run and step proposed the action, the exact arguments, the policy lane and why, who approved and when, what was shown to them, and the result. Append-only storage (no updates or deletes) keeps it trustworthy.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you add human approval to an agent?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A policy in code sorts each proposed action into auto, approve or deny lanes; approve-lane actions pause the run with its state saved, create a request showing the exact action and context, and resume when a person decides; requests expire; every proposal, decision and result goes into an append-only audit log.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you avoid rubber-stamp approvals?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Keep the approval lane for genuinely risky actions, show the approver what they need to decide (the action, amount, reason and evidence), measure approval rates and decision times, and move routine actions to auto when they prove safe.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What belongs in an audit log for agent actions?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Who requested, which run and step proposed the action, exact arguments, the policy decision and reason, approver and time, what the approver saw, and the outcome, stored append-only.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Approval on everything is safest."</div><div class="d">It leads to fatigue and rubber-stamping; risky requests then pass unread.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The model can decide what needs approval."</div><div class="d">The policy must be code; the model can be manipulated.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Approved means correct."</div><div class="d">Approvers see only what the request shows them; design requests with the evidence needed.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Pick a proposed refund and see which lane the policy sends it down.</p>

@@ -185,6 +185,59 @@ after forget: [] | others kept: 1</pre></div></div>
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Decide deliberately what is remembered: store only what users would expect and agree to, show them what is stored, and let them edit and delete it. Keep each user's memories strictly separate (a memory from one user retrieved for another is a data leak, lesson 4.8). Write memories from what users said, not from what the model guessed, and record the source so wrong memories can be traced and fixed.</p></div></div>
 </section>
 
+<section class="sec" id="budget">
+  <h2><span class="n">4</span>A worked example: transcript or state?</h2>
+  <p>A 20-step task. Each step's tool result is about 400 tokens, and the key facts from each step fit in about 40 tokens.</p>
+  <ul>
+    <li><strong>Growing transcript:</strong> step 20 sends all 19 earlier results, about 19 × 400 = 7,600 tokens of history. Over the run the model reads 400 × (0 + 1 + ... + 19) = 400 × 190 = 76,000 history tokens.</li>
+    <li><strong>Task state:</strong> step 20 sends 19 × 40 = 760 tokens of facts. Over the run: 40 × 190 = 7,600 history tokens, one tenth.</li>
+  </ul>
+  <p>The state is also easier for the model to use: ten lines of facts instead of thousands of tokens of raw output, in which the important line is easy to miss (lesson 9.5).</p>
+</section>
+
+<section class="sec" id="memory-policy">
+  <h2><span class="n">5</span>What to remember, and when</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Write rules</div>
+    <p>Store facts that will matter later and that the user stated or confirmed: preferences ("send summaries in German"), standing facts ("our fiscal year starts in April"). Do not store guesses, passing remarks, or anything sensitive without a clear reason and consent.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Updates, not duplicates</div>
+    <p>A new fact about the same thing replaces the old one ("moved to Berlin" replaces "lives in Munich"), with the date, instead of both being kept and contradicting each other.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Visible and deletable</div>
+    <p>Users can see what is remembered and delete it; deletion removes it everywhere, including indexes and caches. This is both good practice and, for personal data, often a legal duty.</p></div></div>
+</section>
+
+<section class="sec" id="recall-score">
+  <h2><span class="n">6</span>Choosing which memories to recall</h2>
+  <p>With hundreds of stored memories, only a few fit in the prompt. A common score combines three things:</p>
+  <p style="text-align:center"><code>score = w_rel × relevance + w_rec × recency + w_imp × importance</code></p>
+  <p>where relevance is the cosine similarity with the current message, recency decays with age (for example <code>0.99 ^ hours since last used</code>), and importance is set when the memory is written.</p>
+  <h3>A worked example</h3>
+  <p>With all weights 1: memory A has relevance 0.80, was used 10 hours ago (0.99¹⁰ ≈ 0.90), importance 0.3: score 2.00. Memory B has relevance 0.60, used 200 hours ago (0.99²⁰⁰ ≈ 0.13), importance 0.9: score 1.63. A is recalled first; B, older and less relevant, still beats unimportant memories of similar age.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Long-term memory is a small table per user (fact, value, source, updated, importance), and recall is <code>TOP n ... ORDER BY</code> a weighted score. Task state is a single row updated after each step, like a status table in an ETL job.</p></div></div>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you give an agent memory?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Separate short-term task state (a compact structured record of the current task, updated each step) from long-term memory (facts stored across sessions, retrieved by relevance, recency and importance). Keep the transcript out of the prompt beyond recent turns, and let users see and delete what is stored.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Why not just keep the whole conversation?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Cost and latency grow with every turn, the window eventually overflows, and important facts get lost in long history. A compact state keeps the facts the task needs in a small, predictable size.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What are the risks of long-term memory?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Storing wrong or outdated facts that then steer every future answer, storing sensitive data without consent, memory injection (a document planting a false 'fact'), and failure to delete. Write rules, updates, provenance and deletion address them.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The model remembers the user."</div><div class="d">Only what the application stores and sends back. Memory is an application feature.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Store everything, retrieval will sort it out."</div><div class="d">Noise and contradictions get recalled too. Write rules decide what deserves storing.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Summaries keep everything important."</div><div class="d">Summaries lose details unpredictably; keep key facts in structured fields.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Drag through a 15-step reading task and compare what each approach sends to the model at every step.</p>

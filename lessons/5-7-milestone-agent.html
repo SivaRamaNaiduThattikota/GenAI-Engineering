@@ -345,6 +345,50 @@ sys.exit(pytest.main([<span class="tk-s">"-q"</span>, <span class="tk-s">"-p"</s
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">Extending it yourself</div><p>Replace <code>decide</code> with a real model call using tool definitions (lesson 3.5) and run the tests again: the controls do not depend on who decides. Add an expiry to approvals (lesson 5.6), a web page with approve/reject buttons, run IDs passed as idempotency keys to a real payment API, and an evaluation set of refund requests with expected outcomes (Stage 6).</p></div></div>
 </section>
 
+<section class="sec" id="decisions">
+  <h2><span class="n">5</span>The design decisions, and the lesson behind each</h2>
+  <ul>
+    <li><strong>A step budget</strong> stops runaway loops (lesson 5.1).</li>
+    <li><strong>Compact saved state</strong> instead of a growing transcript (lesson 5.2).</li>
+    <li><strong>Validated, idempotent writes</strong> so retries and resumes never refund twice (lessons 5.3, 5.5).</li>
+    <li><strong>Approvals by policy</strong>, not by the model's judgement (lesson 5.6).</li>
+    <li><strong>Checkpoints after every step</strong> so a crash costs at most one step (lesson 5.5).</li>
+    <li><strong>An append-only audit log</strong> so every action can be explained later (lesson 5.6).</li>
+    <li><strong>Tests for every control</strong>, each forcing the failure it guards against (section 4).</li>
+  </ul>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>The milestone is an ETL job with production habits: a run log, restartable steps, keys that prevent duplicates, a permissions model, and data quality tests. The model is one transformation step inside it.</p></div></div>
+</section>
+
+<section class="sec" id="failure-modes">
+  <h2><span class="n">6</span>How it can still fail</h2>
+  <ul>
+    <li><strong>Wrong judgement within the rules:</strong> a refund that passes every limit but should not have been given. Approvals and audits catch some; evaluation on labelled cases measures the rate.</li>
+    <li><strong>Manipulated input:</strong> a customer message with instructions aimed at the agent (lesson 6.4). Limits in code bound the damage.</li>
+    <li><strong>Approval delays:</strong> paused runs waiting for people; expiry and a queue dashboard keep them visible.</li>
+    <li><strong>Outdated policy:</strong> limits in code must change when the business policy changes, through the same review as any code.</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Design an agent that processes refunds.</span><span class="chev"></span></summary>
+    <div class="ans"><p>Read-only tools to look up orders and policies; a refund tool behind validation, limits and idempotency keys; a policy that auto-approves small refunds, asks a person for larger ones and denies the rest; saved state and checkpoints per step; a step and cost budget; an audit log; tests that force each failure; and evaluation on labelled past cases before rollout.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you test an agent?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Deterministic tests with a stand-in model for every control (budget stops the loop, invalid arguments rejected, retries do not duplicate, approvals pause and resume, crash and resume), plus an evaluation set with the real model measuring decisions on labelled cases.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What would you monitor once it is live?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Runs started and finished, steps and cost per run, budget hits, tool errors, approval queue size and age, approval rates, refunds by lane and amount, reversals, and audit-log completeness.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"With all these controls, the agent cannot make mistakes."</div><div class="d">Controls bound the damage; judgement errors within the rules still happen and must be measured.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Tests with a stand-in model prove the agent works."</div><div class="d">They prove the controls work; decision quality needs a real-model evaluation.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Controls can be added after launch."</div><div class="d">Idempotency, checkpoints and audit logs are hard to retrofit once real money has moved.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Step through the run that needs a person's approval.</p>

@@ -183,6 +183,59 @@ emails sent to the customer in run-2: 2</pre></details></div></div>
   </ul>
 </section>
 
+<section class="sec" id="what-to-save">
+  <h2><span class="n">4</span>What a checkpoint must contain</h2>
+  <ul>
+    <li><strong>The run's identity and status:</strong> run id, current step, running, paused, done or failed.</li>
+    <li><strong>The task state</strong> (lesson 5.2), not the raw transcript.</li>
+    <li><strong>The record of effects:</strong> every action performed, with its idempotency key and result.</li>
+    <li><strong>The versions:</strong> prompt, model and code version that started the run, so a resumed run can detect that something changed underneath it.</li>
+  </ul>
+</section>
+
+<section class="sec" id="timeline">
+  <h2><span class="n">5</span>A worked example: a crash and a resume</h2>
+  <ol>
+    <li>Step 1 (look up the order) completes; checkpoint saved: step = 1.</li>
+    <li>Step 2 (create the refund) calls the payment service with key K. The payment succeeds, and the process crashes before the checkpoint is written.</li>
+    <li>On restart, the run is loaded at step = 1, so step 2 runs again with the same key K.</li>
+    <li>The payment service recognises K and returns the earlier refund instead of paying twice. The runner records the effect and saves step = 2.</li>
+    <li>Step 3 (email the customer) runs normally.</li>
+  </ol>
+  <p>The checkpoint alone could not prevent the duplicate: the crash happened between the effect and the save. The idempotency key did. Persistence and idempotency work together.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>This is the same problem as an incremental load that fails half-way: a watermark (the checkpoint) records how far it got, and a <code>MERGE</code> on a business key (the idempotency key) makes re-running the last batch safe instead of inserting duplicates.</p></div></div>
+</section>
+
+<section class="sec" id="outbox">
+  <h2><span class="n">6</span>The outbox pattern</h2>
+  <p>When an action must happen exactly once together with a state change ("mark the refund approved and send the email"), write both in one database transaction: the state change and an "outbox" row describing the email. A separate sender reads the outbox, sends the email with the row's id as idempotency key, and marks the row done. A crash at any point leaves either nothing done or a pending row that will be sent once.</p>
+</section>
+
+<section class="sec" id="engines">
+  <h2><span class="n">7</span>Durable workflow engines</h2>
+  <p>Writing checkpoints by hand, as in this lesson, shows the mechanism. In production, durable execution engines and agent frameworks with persistent state store every step's input and output automatically, retry steps, resume after crashes and keep the history for audits. They cost a dependency and a new way of writing code; they pay off when runs are long, involve people, or touch many systems.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you make a long-running agent survive crashes?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Save a checkpoint after every completed step (state, step number, effects, versions) in durable storage; make every side effect idempotent with a key; on restart, load the last checkpoint and continue, re-running at most the interrupted step, whose effect the key deduplicates.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Why are checkpoints not enough on their own?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A crash can happen after an action took effect but before the checkpoint recorded it. Re-running the step would repeat the action unless the action is idempotent.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What is the outbox pattern?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Writing a state change and a record of a message to send in one transaction, then sending the message from that record with its id as idempotency key, so the message is sent exactly once relative to the state change.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Saving the transcript is enough to resume."</div><div class="d">Resuming needs the step, the state and the record of effects, not just the messages.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Exactly-once delivery is guaranteed by retries."</div><div class="d">Retries give at-least-once; idempotency makes it effectively once.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Crashes are rare enough to ignore."</div><div class="d">Long runs meet deploys, timeouts and restarts routinely.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Step through the three attempts of run-1 and watch the two tables.</p>

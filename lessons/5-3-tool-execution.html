@@ -217,6 +217,63 @@ an error          -&gt; Traceback (most recent call la … ne 1, in &lt;module&g
   </ul>
 </section>
 
+<section class="sec" id="sandbox-levels">
+  <h2><span class="n">4</span>Levels of isolation for model-written code</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">A separate process (this lesson)</div>
+    <p>A timeout, an output cap and a clean environment. Stops runaway loops and huge outputs; does not stop code from reading files or using the network.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">A container</div>
+    <p>Its own file system, no network by default, limits on memory and CPU, thrown away after each run. The usual production choice.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">A virtual machine or managed sandbox</div>
+    <p>A separate operating system kernel. Strongest isolation, for running code from untrusted users at scale.</p></div></div>
+  <p>Choose by who can influence the code: if any untrusted text can reach the model (users, documents, web pages), assume the code can be hostile.</p>
+</section>
+
+<section class="sec" id="validation-example">
+  <h2><span class="n">5</span>A worked example: checking one tool call</h2>
+  <p>The model requests <code>refund(order_id="A-1009", amount=250)</code>. Before anything runs, the runner checks, in order:</p>
+  <ol>
+    <li><strong>Allowed tool?</strong> "refund" is in this agent's allowlist: yes.</li>
+    <li><strong>Valid arguments?</strong> order_id matches the pattern <code>A-\d{4}</code>; amount is a positive number: yes.</li>
+    <li><strong>Allowed for this user and this order?</strong> The order belongs to the customer in the session: yes.</li>
+    <li><strong>Within limits?</strong> The order total is $180; a $250 refund exceeds it: <strong>rejected</strong>, and the error "amount exceeds order total of 180" goes back to the model.</li>
+  </ol>
+  <p>Each check is plain code. None depends on the model following instructions, and the rejection teaches the model, in the next step, what is allowed.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>The runner is a stored procedure with parameter validation and permission checks: callers can only do what the procedure allows, with values that pass its checks, never run arbitrary statements against the tables.</p></div></div>
+</section>
+
+<section class="sec" id="idempotency-by-hand">
+  <h2><span class="n">6</span>Idempotency keys, step by step</h2>
+  <ol>
+    <li>The agent decides to send email E to customer C. The runner computes a key from the intent, for example a hash of (task id, "send_email", C, template) and stores it with status "pending".</li>
+    <li>The email service is called with the key. The call times out: did it send?</li>
+    <li>The retry uses the same key. The service sees it has already processed that key and returns the earlier result instead of sending again.</li>
+  </ol>
+  <p>Without the key, a timeout followed by a retry sends two emails. The key turns "at least once" into "effectively once".</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you execute tools safely in an agent?</span><span class="chev"></span></summary>
+    <div class="ans"><p>An allowlist per agent; argument validation with schemas and patterns; permission checks with the user's identity; business limits; timeouts and output caps; idempotency keys for writes; approvals for consequential actions; isolation (containers) for model-written code; and logging of every call and result.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How would you let an agent run Python code?</span><span class="chev"></span></summary>
+    <div class="ans"><p>In an isolated, throwaway sandbox: a container or managed sandbox with no network unless needed, limited CPU, memory and time, no secrets, a read-only or temporary file system, and output size limits; return stdout, errors and files as tool results.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What is an idempotency key?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A unique id for an intended action, sent with the request, so the receiver can recognise a repeated request and return the earlier result instead of doing the action twice. Essential when retries are possible.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Telling the model to be careful is a safety control."</div><div class="d">Controls are checks in code; instructions only make bad calls less likely.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A subprocess is a sandbox."</div><div class="d">It limits time and output, not file or network access. Use containers for untrusted code.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Retries are harmless."</div><div class="d">For writes, retries without idempotency keys duplicate effects.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Pick a tool call and see how the runner handles it.</p>

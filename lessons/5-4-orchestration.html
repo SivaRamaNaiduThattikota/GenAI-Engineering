@@ -197,6 +197,62 @@ orchestrator summary: Anita: on time; Ravi: needs attention; Meera: needs attent
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Prefer plans as data, executed by your code, over a model that both plans and executes free-form: data can be validated (only allowed tools, a maximum number of steps), shown for approval, logged and resumed. Put limits on parallelism to respect rate limits (lesson 3.6), and give every worker the same tool runner checks as a single agent (lesson 5.3).</p></div></div>
 </section>
 
+<section class="sec" id="waves-by-hand">
+  <h2><span class="n">4</span>A worked example: waves and the critical path</h2>
+  <p>A plan with five steps and their times: A (fetch the contract, 2 s), B (fetch the invoices, 3 s), C (summarise the contract, needs A, 4 s), D (total the invoices, needs B, 1 s), E (write the report, needs C and D, 5 s).</p>
+  <ul>
+    <li><strong>In sequence:</strong> 2 + 3 + 4 + 1 + 5 = <strong>15 s</strong>.</li>
+    <li><strong>In waves:</strong> wave 1 runs A and B together (3 s, the slower one); wave 2 runs C and D (4 s); wave 3 runs E (5 s): 3 + 4 + 5 = <strong>12 s</strong>.</li>
+    <li><strong>Without waiting for whole waves</strong> (start each step as soon as its inputs are ready): the longest chain is A → C → E = 2 + 4 + 5 = <strong>11 s</strong>, the <strong>critical path</strong>. B → D → E is 3 + 1 + 5 = 9 s.</li>
+  </ul>
+  <p>No amount of parallelism beats the critical path; speeding up the plan means speeding up the steps on it, here the summary or the report.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>The plan is a dependency graph like dataflows that feed other dataflows: independent ones refresh in parallel, dependent ones wait, and the total refresh time is set by the longest chain, not by the number of dataflows.</p></div></div>
+</section>
+
+<section class="sec" id="handoffs">
+  <h2><span class="n">5</span>What workers receive and return</h2>
+  <ul>
+    <li><strong>A brief, not the whole history:</strong> each worker gets its task, the inputs it needs and the format to return, which keeps its context small and focused.</li>
+    <li><strong>Structured results:</strong> workers return validated objects (lesson 3.3), so the orchestrator can combine them in code rather than re-reading free text.</li>
+    <li><strong>Their own limits:</strong> each worker has a step and token budget, and the orchestrator has a total budget.</li>
+    <li><strong>Errors as results:</strong> a failed worker returns its error, and the orchestrator decides to retry, skip or stop.</li>
+  </ul>
+</section>
+
+<section class="sec" id="when-multi-hurts">
+  <h2><span class="n">6</span>When more agents make things worse</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Lost context</div>
+    <p>Every handoff summarises; details one worker needed may not reach the next.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Multiplied cost</div>
+    <p>Each worker re-reads its own prompt and tools; an orchestrated run can cost several times a single agent.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Harder debugging</div>
+    <p>A wrong final answer can come from any worker or from the merge; traces across agents (lesson 6.5) become essential.</p></div></div>
+  <p>Use orchestration when sub-tasks are truly independent (research of several topics, checks of several documents) and parallel time savings or separate tool sets justify it. Otherwise one agent, or a workflow, is simpler and often better.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">What is the orchestrator-worker pattern?</span><span class="chev"></span></summary>
+    <div class="ans"><p>An orchestrator model or program splits a task into sub-tasks, starts workers (often in parallel) with focused briefs and tools, collects their structured results, and combines them, possibly planning further steps. It suits tasks with independent parts.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How do you decide what runs in parallel?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Represent the plan as steps with dependencies; steps whose inputs are all ready can run together. The total time is bounded below by the critical path, the longest chain of dependent steps.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What are the downsides of multi-agent systems?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Higher cost, information lost in handoffs, coordination errors, and harder debugging and evaluation. They need budgets, structured handoffs and tracing, and should be justified by measured gains.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Several specialised agents are always better than one."</div><div class="d">Often one well-equipped agent or a workflow performs as well for a fraction of the cost.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Parallelism makes any plan fast."</div><div class="d">The critical path sets the minimum time.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Workers should see everything."</div><div class="d">Focused briefs give better results and lower cost than the full history.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Switch between running the plan one step at a time and in parallel.</p>

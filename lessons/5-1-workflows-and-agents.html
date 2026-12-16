@@ -304,6 +304,49 @@ order service down     workflow: crashed: ConnectionError     agent: 2 calls -&g
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Start with one call; move to a workflow when one call is not enough; move to an agent only where the workflow keeps growing branches for situations you cannot predict. Even then, keep agents bounded: a small set of tools, a step and cost budget, human approval for consequential actions, and full traces of every step. The rest of Stage 5 builds exactly those controls.</p></div></div>
 </section>
 
+<section class="sec" id="react">
+  <h2><span class="n">7</span>The agent loop, named: ReAct</h2>
+  <p>Most agents follow one pattern, often called <strong>ReAct</strong> (reason and act): the model writes what it is thinking, chooses an action (a tool call), observes the result, and repeats until it decides to answer. In code it is the tool loop of lesson 3.5 with three additions:</p>
+  <ul>
+    <li><strong>A goal and a stopping rule:</strong> the model must answer when it has enough, and the code stops it after a step limit.</li>
+    <li><strong>Observations fed back:</strong> every tool result, including errors, becomes the next input, so the model can change course.</li>
+    <li><strong>A record:</strong> each thought, action and observation is logged, which is how agents are debugged (lesson 6.5).</li>
+  </ul>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>A workflow is a fixed ETL pipeline: the steps and their order are decided in advance. An agent is an analyst exploring a dataset: run a query, look at the result, decide the next query. The pipeline is predictable and cheap to run; the analyst handles questions nobody planned for, at a higher and less predictable cost.</p></div></div>
+</section>
+
+<section class="sec" id="loop-cost">
+  <h2><span class="n">8</span>A worked example: what an agent run costs</h2>
+  <p>Each step resends the whole conversation, so cost grows faster than the number of steps. A task starts with a 1,500-token prompt (system, tools, question); each step adds about 300 tokens (the model's tool call plus the tool result); each call outputs about 100 tokens. At $2.50 / $10 per million tokens:</p>
+  <ul>
+    <li>Step 1 input: 1,500 tokens. Step 2: 1,800. Step 3: 2,100. Step n: 1,500 + 300 × (n − 1).</li>
+    <li>Five steps: input = 1,500 + 1,800 + 2,100 + 2,400 + 2,700 = 10,500 tokens; output = 500 tokens.</li>
+    <li>Cost = (10,500 × 2.50 + 500 × 10) ÷ 1,000,000 = (26,250 + 5,000) ÷ 1,000,000 = <strong>$0.031</strong>.</li>
+    <li>A two-step workflow for the same task: about (3,300 × 2.50 + 200 × 10) ÷ 1,000,000 = <strong>$0.010</strong>, a third of the cost, and faster.</li>
+  </ul>
+  <p>Agents earn that premium when the steps really cannot be known in advance; otherwise the workflow is the better design. Prompt caching (lesson 6.6) reduces the repeated-input cost, which is why it matters so much for agents.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">9</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">What is the difference between a workflow and an agent?</span><span class="chev"></span></summary>
+    <div class="ans"><p>In a workflow, code decides the sequence of steps, and model calls fill in parts of it. In an agent, the model decides the next step at run time, choosing tools in a loop until it judges the task done. Workflows are cheaper, faster and more predictable; agents handle tasks whose steps cannot be planned.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">When would you choose an agent?</span><span class="chev"></span></summary>
+    <div class="ans"><p>When the path depends on what is found along the way (research, debugging, multi-system investigation), the task value justifies variable cost and latency, and errors can be contained with limits, read-only tools or approvals. If the steps are known, build a workflow.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you keep an agent from running away?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A step limit, a token or cost budget, timeouts on tools, narrow tools with validated arguments, approvals for consequential actions, loop detection (the same call repeated), and logging of every step.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Agents are the more advanced, better design."</div><div class="d">They are more flexible and less predictable. Many production systems are workflows with a few model decisions.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"An agent will stop when it is done."</div><div class="d">Without a step limit and budget, a confused agent can loop. Stopping is enforced in code.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Adding agents adds intelligence."</div><div class="d">Each extra agent adds calls, cost and coordination errors; use more only when measurement shows a gain.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Step through the agent's trace when one of its tools fails.</p>
