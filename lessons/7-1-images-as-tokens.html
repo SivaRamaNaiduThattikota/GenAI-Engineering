@@ -172,6 +172,19 @@ image size      fixed 336px   tiled rule   native 28px
   </ul>
   <p>Doubling the resolution quadruples the tokens, so it quadruples prompt cost and roughly quadruples attention work inside the vision encoder (lesson 2.3). Resolution is the main cost knob for images.</p>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Patching is like aggregating a fine-grained table to a coarser grain: 16 × 16 pixels become one row. A finer grain (smaller patches) keeps more detail and makes the table much bigger, exactly the trade-off between a daily and a monthly fact table.</p></div></div>
+  <p class="try-note" data-fig="formula"><strong>Try it:</strong> raise the resolution and watch the token count grow with the square.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Image tokens against resolution">
+      <text x="0" y="60" class="v" style="font-size:12px">image tokens</text>
+      <text x="150" y="110" style="font-size:11px">doubling the side quadruples the tokens</text>
+      <rect data-k="b" rx="5" class="box o" style="opacity:1;x:150px;y:40px;width:11.9px;height:30px"/>
+      <text data-k="t" x="0" y="0" class="v" style="opacity:1;transform:translate(167.9px,60px);text-anchor:start;font-size:12px">196 tokens</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The formula of the worked example.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["224","336","448","672","896","1344"],"interval":1300,"start":0,"notes":["A <b>224 × 224<\/b> image with 16-pixel patches: (224 / 16)² = <b>196<\/b> tokens.","A <b>336 × 336<\/b> image with 16-pixel patches: (336 / 16)² = <b>441<\/b> tokens.","A <b>448 × 448<\/b> image with 16-pixel patches: (448 / 16)² = <b>784<\/b> tokens.","A <b>672 × 672<\/b> image with 16-pixel patches: (672 / 16)² = <b>1,764<\/b> tokens.","A <b>896 × 896<\/b> image with 16-pixel patches: (896 / 16)² = <b>3,136<\/b> tokens.","A <b>1344 × 1344<\/b> image with 16-pixel patches: (1344 / 16)² = <b>7,056<\/b> tokens."],"frames":[{"b":{"x":150,"y":40,"w":11.9,"h":30,"o":1,"c":"box o"},"t":{"tx":167.9,"ty":60,"t":"196 tokens","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":26.9,"h":30,"o":1,"c":"box o"},"t":{"tx":182.9,"ty":60,"t":"441 tokens","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":47.8,"h":30,"o":1,"c":"box o"},"t":{"tx":203.8,"ty":60,"t":"784 tokens","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":107.5,"h":30,"o":1,"c":"box o"},"t":{"tx":263.5,"ty":60,"t":"1,764 tokens","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":191.1,"h":30,"o":1,"c":"box o"},"t":{"tx":347.1,"ty":60,"t":"3,136 tokens","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":430.0,"h":30,"o":1,"c":"box o"},"t":{"tx":586.0,"ty":60,"t":"7,056 tokens","o":1,"c":"v"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="resolution">

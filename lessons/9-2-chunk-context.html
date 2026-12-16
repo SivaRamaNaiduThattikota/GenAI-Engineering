@@ -139,6 +139,21 @@ with its context added:  'Billing and invoices &gt; Failed payments: If a card p
   </ul>
   <p>The header costs about 8 tokens per chunk and adds exactly the words that people use and the body leaves implicit.</p>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>A chunk without its header is a fact row without its dimension attributes: the number is there, but you cannot filter or search it by what it belongs to. Adding "Document > Section" is denormalising the most useful dimension columns into every row.</p></div></div>
+  <p class="try-note" data-fig="header-by-hand"><strong>Try it:</strong> add the header and see the extra matching word.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Why a header changes the score">
+      <text x="0" y="62" class="v" style="font-size:12px">BM25 score</text>
+      <rect data-k="w0" rx="0" class="box o" style="opacity:1;x:150px;y:40px;width:228.0px;height:34px"/>
+      <text data-k="wt0" x="0" y="0" class="w" style="opacity:1;transform:translate(264.0px,62px);text-anchor:middle;font-size:12px">downgrade</text>
+      <rect data-k="w1" rx="0" class="box g" style="opacity:0;x:378.0px;y:40px;width:0px;height:34px"/>
+      <text data-k="wt1" x="0" y="0" class="w" style="opacity:1;transform:translate(378.0px,62px);text-anchor:middle;font-size:12px"></text>
+      <text data-k="t" x="0" y="0" class="v" style="opacity:1;transform:translate(386.0px,62px);text-anchor:start;font-size:12px">1.9</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The worked example: the header adds "plan".</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["without header","with header"],"interval":1300,"start":0,"notes":["<b>Without the header<\/b>: matching words downgrade; score ≈ 1.9.","<b>With the header<\/b>: matching words downgrade, plan; score ≈ 2.7."],"frames":[{"w0":{"x":150,"y":40,"w":228.0,"h":34,"o":1,"c":"box o"},"wt0":{"tx":264.0,"ty":62,"t":"downgrade","o":1,"c":"w"},"w1":{"x":378.0,"y":40,"w":0,"h":34,"o":0,"c":"box g"},"wt1":{"tx":378.0,"ty":62,"t":"","o":1,"c":"w"},"t":{"tx":386.0,"ty":62,"t":"1.9","o":1,"c":"v"}},{"w0":{"x":150,"y":40,"w":228.0,"h":34,"o":1,"c":"box o"},"wt0":{"tx":264.0,"ty":62,"t":"downgrade","o":1,"c":"w"},"w1":{"x":378.0,"y":40,"w":96.0,"h":34,"o":1,"c":"box g"},"wt1":{"tx":426.0,"ty":62,"t":"plan","o":1,"c":"w"},"t":{"tx":482.0,"ty":62,"t":"2.7","o":1,"c":"v"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="contextual-retrieval">

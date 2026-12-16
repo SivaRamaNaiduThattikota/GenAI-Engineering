@@ -167,6 +167,21 @@ PREFILL_MS_PER_TOKEN = <span class="tk-n">0.05</span>
   </ul>
   <p>Throughput rises almost linearly with the batch while per-user speed falls only a little, until compute or KV cache memory runs out. That is the economic reason every serving engine batches.</p>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Batching is like one table scan answering many queries at once: reading the table is the expensive part, and serving 64 queries from the same scan costs barely more than serving one.</p></div></div>
+  <p class="try-note" data-fig="step-by-hand"><strong>Try it:</strong> grow the batch.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 130" role="img" aria-label="Throughput and per-user speed against batch size">
+      <text data-k="tl0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,34.0px);text-anchor:start;font-size:12px">total tokens/s</text>
+      <rect data-k="tb0" rx="5" class="box g" style="opacity:1;x:160px;y:16px;width:150.0px;height:26px"/>
+      <text data-k="tt0" x="0" y="0" style="opacity:1;transform:translate(316.0px,34.0px);text-anchor:start;font-size:12px">667</text>
+      <text data-k="tl1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,78.0px);text-anchor:start;font-size:12px">per user tokens/s</text>
+      <rect data-k="tb1" rx="5" class="box t" style="opacity:1;x:160px;y:60px;width:9.4px;height:26px"/>
+      <text data-k="tt1" x="0" y="0" style="opacity:1;transform:translate(175.4px,78.0px);text-anchor:start;font-size:12px">42</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>20 ms plus 0.25 ms per sequence per step, as in the simulation.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["1","4","16","32","64"],"interval":1300,"start":2,"notes":["Batch <b>1<\/b>: one step takes 20.25 ms; 49 tokens per second in total, 49 per user.","Batch <b>4<\/b>: one step takes 21.00 ms; 190 tokens per second in total, 48 per user.","Batch <b>16<\/b>: one step takes 24.00 ms; 667 tokens per second in total, 42 per user.","Batch <b>32<\/b>: one step takes 28.00 ms; 1,143 tokens per second in total, 36 per user.","Batch <b>64<\/b>: one step takes 36.00 ms; 1,778 tokens per second in total, 28 per user."],"frames":[{"tl0":{"tx":0,"ty":34.0,"t":"total tokens/s","o":1,"c":"v"},"tb0":{"x":160,"y":16,"w":11.1,"h":26,"o":1,"c":"box g"},"tt0":{"tx":177.1,"ty":34.0,"t":"49","o":1,"c":""},"tl1":{"tx":0,"ty":78.0,"t":"per user tokens/s","o":1,"c":"v"},"tb1":{"x":160,"y":60,"w":11.1,"h":26,"o":1,"c":"box t"},"tt1":{"tx":177.1,"ty":78.0,"t":"49","o":1,"c":""}},{"tl0":{"tx":0,"ty":34.0,"t":"total tokens/s","o":1,"c":"v"},"tb0":{"x":160,"y":16,"w":42.9,"h":26,"o":1,"c":"box g"},"tt0":{"tx":208.9,"ty":34.0,"t":"190","o":1,"c":""},"tl1":{"tx":0,"ty":78.0,"t":"per user tokens/s","o":1,"c":"v"},"tb1":{"x":160,"y":60,"w":10.7,"h":26,"o":1,"c":"box t"},"tt1":{"tx":176.7,"ty":78.0,"t":"48","o":1,"c":""}},{"tl0":{"tx":0,"ty":34.0,"t":"total tokens/s","o":1,"c":"v"},"tb0":{"x":160,"y":16,"w":150.0,"h":26,"o":1,"c":"box g"},"tt0":{"tx":316.0,"ty":34.0,"t":"667","o":1,"c":""},"tl1":{"tx":0,"ty":78.0,"t":"per user tokens/s","o":1,"c":"v"},"tb1":{"x":160,"y":60,"w":9.4,"h":26,"o":1,"c":"box t"},"tt1":{"tx":175.4,"ty":78.0,"t":"42","o":1,"c":""}},{"tl0":{"tx":0,"ty":34.0,"t":"total tokens/s","o":1,"c":"v"},"tb0":{"x":160,"y":16,"w":257.1,"h":26,"o":1,"c":"box g"},"tt0":{"tx":423.1,"ty":34.0,"t":"1,143","o":1,"c":""},"tl1":{"tx":0,"ty":78.0,"t":"per user tokens/s","o":1,"c":"v"},"tb1":{"x":160,"y":60,"w":8.0,"h":26,"o":1,"c":"box t"},"tt1":{"tx":174.0,"ty":78.0,"t":"36","o":1,"c":""}},{"tl0":{"tx":0,"ty":34.0,"t":"total tokens/s","o":1,"c":"v"},"tb0":{"x":160,"y":16,"w":400.0,"h":26,"o":1,"c":"box g"},"tt0":{"tx":566.0,"ty":34.0,"t":"1,778","o":1,"c":""},"tl1":{"tx":0,"ty":78.0,"t":"per user tokens/s","o":1,"c":"v"},"tb1":{"x":160,"y":60,"w":6.2,"h":26,"o":1,"c":"box t"},"tt1":{"tx":172.2,"ty":78.0,"t":"28","o":1,"c":""}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="littles-law">
@@ -178,6 +193,20 @@ PREFILL_MS_PER_TOKEN = <span class="tk-n">0.05</span>
     <li>At 16 requests per second: 16 × 5 = 80 in progress, more than 64 fit, so requests queue, the queue makes each take longer, which raises the number in progress further: the capacity cliff of section 2.</li>
   </ul>
   <p>Little's law lets you check a load test's numbers and size a deployment from the expected arrival rate and answer length.</p>
+  <p class="try-note" data-fig="littles-law"><strong>Try it:</strong> raise the arrival rate until it crosses the batch limit.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 130" role="img" aria-label="Little's law: requests in progress">
+      <line x1="470" y1="30" x2="470" y2="80" class="ax" style="stroke:var(--label);stroke-dasharray:4 4"/>
+      <text x="470" y="100" style="text-anchor:middle;font-size:11px">batch limit 64</text>
+      <text x="0" y="60" class="v" style="font-size:12px">in progress</text>
+      <rect data-k="b" rx="5" class="box g" style="opacity:1;x:150px;y:40px;width:100px;height:30px"/>
+      <text data-k="t" x="0" y="0" class="v" style="opacity:1;transform:translate(256px,60px);text-anchor:start;font-size:12px">20</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The worked example of the lesson.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["1","4","8","12","16"],"interval":1300,"start":1,"notes":["<b>1<\/b> requests per second × 5 s each = <b>5<\/b> requests in progress.","<b>4<\/b> requests per second × 5 s each = <b>20<\/b> requests in progress.","<b>8<\/b> requests per second × 5 s each = <b>40<\/b> requests in progress.","<b>12<\/b> requests per second × 5 s each = <b>60<\/b> requests in progress.","<b>16<\/b> requests per second × 5 s each = <b>80<\/b> requests in progress (more than the batch of 64 holds: queueing starts)."],"frames":[{"b":{"x":150,"y":40,"w":25,"h":30,"o":1,"c":"box g"},"t":{"tx":181,"ty":60,"t":"5","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":100,"h":30,"o":1,"c":"box g"},"t":{"tx":256,"ty":60,"t":"20","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":200,"h":30,"o":1,"c":"box g"},"t":{"tx":356,"ty":60,"t":"40","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":300,"h":30,"o":1,"c":"box g"},"t":{"tx":456,"ty":60,"t":"60","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":400,"h":30,"o":1,"c":"box r"},"t":{"tx":556,"ty":60,"t":"80","o":1,"c":"v"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="prefill-decode">

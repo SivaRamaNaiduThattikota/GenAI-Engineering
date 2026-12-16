@@ -178,6 +178,22 @@ cache for 304 tokens: 2432 KB  = 2 x 4 layers x 4 heads x 32 x 8 bytes x 304 tok
     <li>66 times less work for 100 tokens, and the ratio grows with length: for 1,000 tokens it is (50 + ... + 1,049) / 1,050 ≈ 523 times.</li>
   </ul>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Without a cache, every new token is like re-running a running-total query over the whole table from the first row. With a cache it is an incremental refresh: keep yesterday's result, process only the new row.</p></div></div>
+  <p class="try-note" data-fig="work-by-hand"><strong>Try it:</strong> generate more tokens: the gap widens with length.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Token passes with and without a cache">
+      <text x="0" y="38" class="v" style="font-size:12px">no cache</text>
+      <text x="0" y="84" class="v" style="font-size:12px">with cache</text>
+      <text x="150" y="130" style="font-size:11px">log scale</text>
+      <rect data-k="a" rx="5" class="box r" style="opacity:1;x:150px;y:20px;width:329.8px;height:26px"/>
+      <text data-k="at" x="0" y="0" style="opacity:1;transform:translate(485.8px,38px);text-anchor:start;font-size:12px">9,950</text>
+      <rect data-k="b" rx="5" class="box g" style="opacity:1;x:150px;y:66px;width:129.4px;height:26px"/>
+      <text data-k="bt" x="0" y="0" style="opacity:1;transform:translate(285.4px,84px);text-anchor:start;font-size:12px">150</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The counting of the worked example.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["10","50","100","200","500","1000"],"interval":1300,"start":2,"notes":["<b>10<\/b> new tokens after a 50-token prompt: 545 token passes without a cache, 60 with one (9 times less).","<b>50<\/b> new tokens after a 50-token prompt: 3,725 token passes without a cache, 100 with one (37 times less).","<b>100<\/b> new tokens after a 50-token prompt: 9,950 token passes without a cache, 150 with one (66 times less).","<b>200<\/b> new tokens after a 50-token prompt: 29,900 token passes without a cache, 250 with one (120 times less).","<b>500<\/b> new tokens after a 50-token prompt: 149,750 token passes without a cache, 550 with one (272 times less).","<b>1000<\/b> new tokens after a 50-token prompt: 549,500 token passes without a cache, 1,050 with one (523 times less)."],"frames":[{"a":{"x":150,"y":20,"w":191.0,"h":26,"o":1,"c":"box r"},"at":{"tx":347.0,"ty":38,"t":"545","o":1,"c":""},"b":{"x":150,"y":66,"w":85.6,"h":26,"o":1,"c":"box g"},"bt":{"tx":241.6,"ty":84,"t":"60","o":1,"c":""}},{"a":{"x":150,"y":20,"w":282.8,"h":26,"o":1,"c":"box r"},"at":{"tx":438.8,"ty":38,"t":"3,725","o":1,"c":""},"b":{"x":150,"y":66,"w":110.0,"h":26,"o":1,"c":"box g"},"bt":{"tx":266.0,"ty":84,"t":"100","o":1,"c":""}},{"a":{"x":150,"y":20,"w":329.8,"h":26,"o":1,"c":"box r"},"at":{"tx":485.8,"ty":38,"t":"9,950","o":1,"c":""},"b":{"x":150,"y":66,"w":129.4,"h":26,"o":1,"c":"box g"},"bt":{"tx":285.4,"ty":84,"t":"150","o":1,"c":""}},{"a":{"x":150,"y":20,"w":382.3,"h":26,"o":1,"c":"box r"},"at":{"tx":538.3,"ty":38,"t":"29,900","o":1,"c":""},"b":{"x":150,"y":66,"w":153.8,"h":26,"o":1,"c":"box g"},"bt":{"tx":309.8,"ty":84,"t":"250","o":1,"c":""}},{"a":{"x":150,"y":20,"w":459.3,"h":26,"o":1,"c":"box r"},"at":{"tx":615.3,"ty":38,"t":"149,750","o":1,"c":""},"b":{"x":150,"y":66,"w":191.4,"h":26,"o":1,"c":"box g"},"bt":{"tx":347.4,"ty":84,"t":"550","o":1,"c":""}},{"a":{"x":150,"y":20,"w":521.4,"h":26,"o":1,"c":"box r"},"at":{"tx":677.4,"ty":38,"t":"549,500","o":1,"c":""},"b":{"x":150,"y":66,"w":222.3,"h":26,"o":1,"c":"box g"},"bt":{"tx":378.3,"ty":84,"t":"1,050","o":1,"c":""}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="bound-by-hand">

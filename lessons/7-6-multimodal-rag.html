@@ -200,6 +200,21 @@ captioning cost at ingestion: 4 image pages, done once, not per question</pre></
     <li>Sending the same images at question time instead, for 50,000 questions a month retrieving one image page each: 50,000 × 900 × 2.50 ÷ 1,000,000 ≈ $112 a month of image input alone, every month.</li>
   </ul>
   <p>Describing once and retrieving by description is cheap; sending page images to the answer model only for the pages actually retrieved (section 2's pattern) keeps answer quality without paying for every image every time.</p>
+  <p class="try-note" data-fig="cost-by-hand"><strong>Try it:</strong> grow the number of questions.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 130" role="img" aria-label="Caption once, or send images every time">
+      <text data-k="cl0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,34.0px);text-anchor:start;font-size:12px">caption once</text>
+      <rect data-k="cb0" rx="5" class="box g" style="opacity:1;x:170px;y:16px;width:10.1px;height:26px"/>
+      <text data-k="ct0" x="0" y="0" style="opacity:1;transform:translate(186.1px,34.0px);text-anchor:start;font-size:12px">$28</text>
+      <text data-k="cl1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,78.0px);text-anchor:start;font-size:12px">image every time</text>
+      <rect data-k="cb1" rx="5" class="box o" style="opacity:1;x:170px;y:60px;width:40.0px;height:26px"/>
+      <text data-k="ct1" x="0" y="0" style="opacity:1;transform:translate(216.0px,78.0px);text-anchor:start;font-size:12px">$112</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The numbers of the worked example.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["10,000","50,000","100,000","500,000"],"interval":1300,"start":1,"notes":["<b>10,000<\/b> questions a month: captioning once costs about $28.50; sending an image page with every question $22 a month.","<b>50,000<\/b> questions a month: captioning once costs about $28.50; sending an image page with every question $112 a month.","<b>100,000<\/b> questions a month: captioning once costs about $28.50; sending an image page with every question $225 a month.","<b>500,000<\/b> questions a month: captioning once costs about $28.50; sending an image page with every question $1,125 a month."],"frames":[{"cl0":{"tx":0,"ty":34.0,"t":"caption once","o":1,"c":"v"},"cb0":{"x":170,"y":16,"w":10.1,"h":26,"o":1,"c":"box g"},"ct0":{"tx":186.1,"ty":34.0,"t":"$28","o":1,"c":""},"cl1":{"tx":0,"ty":78.0,"t":"image every time","o":1,"c":"v"},"cb1":{"x":170,"y":60,"w":8.0,"h":26,"o":1,"c":"box o"},"ct1":{"tx":184.0,"ty":78.0,"t":"$22","o":1,"c":""}},{"cl0":{"tx":0,"ty":34.0,"t":"caption once","o":1,"c":"v"},"cb0":{"x":170,"y":16,"w":10.1,"h":26,"o":1,"c":"box g"},"ct0":{"tx":186.1,"ty":34.0,"t":"$28","o":1,"c":""},"cl1":{"tx":0,"ty":78.0,"t":"image every time","o":1,"c":"v"},"cb1":{"x":170,"y":60,"w":40.0,"h":26,"o":1,"c":"box o"},"ct1":{"tx":216.0,"ty":78.0,"t":"$112","o":1,"c":""}},{"cl0":{"tx":0,"ty":34.0,"t":"caption once","o":1,"c":"v"},"cb0":{"x":170,"y":16,"w":10.1,"h":26,"o":1,"c":"box g"},"ct0":{"tx":186.1,"ty":34.0,"t":"$28","o":1,"c":""},"cl1":{"tx":0,"ty":78.0,"t":"image every time","o":1,"c":"v"},"cb1":{"x":170,"y":60,"w":80.0,"h":26,"o":1,"c":"box o"},"ct1":{"tx":256.0,"ty":78.0,"t":"$225","o":1,"c":""}},{"cl0":{"tx":0,"ty":34.0,"t":"caption once","o":1,"c":"v"},"cb0":{"x":170,"y":16,"w":10.1,"h":26,"o":1,"c":"box g"},"ct0":{"tx":186.1,"ty":34.0,"t":"$28","o":1,"c":""},"cl1":{"tx":0,"ty":78.0,"t":"image every time","o":1,"c":"v"},"cb1":{"x":170,"y":60,"w":400.0,"h":26,"o":1,"c":"box o"},"ct1":{"tx":576.0,"ty":78.0,"t":"$1,125","o":1,"c":""}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="multivector">

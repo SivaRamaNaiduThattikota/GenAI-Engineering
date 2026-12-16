@@ -986,6 +986,59 @@ stream: speak each sentence as soon as it is written: 1.78 s
   </ul>
   <p>Eighty filters spaced evenly in mel cover 0 to 8,000 Hz with many narrow bands at low frequencies and few wide ones at high frequencies. Taking the logarithm of each band's energy gives the <strong>log-mel spectrogram</strong>, an 80-row picture of sound, every 10 ms, that models such as Whisper read.</p>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Mel bands are like custom bins for a histogram: narrow bins where detail matters (low frequencies, where most speech information is), wide bins where it does not, instead of equal-width bins everywhere.</p></div></div>
+  <p class="try-note" data-fig="mel"><strong>Try it:</strong> move along the curve: low frequencies are spread out, high ones squeezed.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 200" role="img" aria-label="The mel scale">
+      <circle cx="54.0" cy="155.0" r="2.5" class="box t"/>
+      <circle cx="68.0" cy="143.1" r="2.5" class="box t"/>
+      <circle cx="82.0" cy="133.2" r="2.5" class="box t"/>
+      <circle cx="96.0" cy="124.6" r="2.5" class="box t"/>
+      <circle cx="110.0" cy="117.2" r="2.5" class="box t"/>
+      <circle cx="124.0" cy="110.6" r="2.5" class="box t"/>
+      <circle cx="138.0" cy="104.6" r="2.5" class="box t"/>
+      <circle cx="152.0" cy="99.2" r="2.5" class="box t"/>
+      <circle cx="166.0" cy="94.2" r="2.5" class="box t"/>
+      <circle cx="180.0" cy="89.6" r="2.5" class="box t"/>
+      <circle cx="194.0" cy="85.4" r="2.5" class="box t"/>
+      <circle cx="208.0" cy="81.4" r="2.5" class="box t"/>
+      <circle cx="222.0" cy="77.7" r="2.5" class="box t"/>
+      <circle cx="236.0" cy="74.2" r="2.5" class="box t"/>
+      <circle cx="250.0" cy="70.9" r="2.5" class="box t"/>
+      <circle cx="264.0" cy="67.8" r="2.5" class="box t"/>
+      <circle cx="278.0" cy="64.8" r="2.5" class="box t"/>
+      <circle cx="292.0" cy="61.9" r="2.5" class="box t"/>
+      <circle cx="306.0" cy="59.2" r="2.5" class="box t"/>
+      <circle cx="320.0" cy="56.7" r="2.5" class="box t"/>
+      <circle cx="334.0" cy="54.2" r="2.5" class="box t"/>
+      <circle cx="348.0" cy="51.8" r="2.5" class="box t"/>
+      <circle cx="362.0" cy="49.5" r="2.5" class="box t"/>
+      <circle cx="376.0" cy="47.3" r="2.5" class="box t"/>
+      <circle cx="390.0" cy="45.2" r="2.5" class="box t"/>
+      <circle cx="404.0" cy="43.1" r="2.5" class="box t"/>
+      <circle cx="418.0" cy="41.1" r="2.5" class="box t"/>
+      <circle cx="432.0" cy="39.2" r="2.5" class="box t"/>
+      <circle cx="446.0" cy="37.4" r="2.5" class="box t"/>
+      <circle cx="460.0" cy="35.5" r="2.5" class="box t"/>
+      <circle cx="474.0" cy="33.8" r="2.5" class="box t"/>
+      <circle cx="488.0" cy="32.1" r="2.5" class="box t"/>
+      <circle cx="502.0" cy="30.4" r="2.5" class="box t"/>
+      <circle cx="516.0" cy="28.8" r="2.5" class="box t"/>
+      <circle cx="530.0" cy="27.3" r="2.5" class="box t"/>
+      <circle cx="544.0" cy="25.7" r="2.5" class="box t"/>
+      <circle cx="558.0" cy="24.3" r="2.5" class="box t"/>
+      <circle cx="572.0" cy="22.8" r="2.5" class="box t"/>
+      <circle cx="586.0" cy="21.4" r="2.5" class="box t"/>
+      <circle cx="600.0" cy="20.0" r="2.5" class="box t"/>
+      <line x1="40" y1="170" x2="610" y2="170" class="ax"/>
+      <text x="610" y="190" style="text-anchor:end;font-size:11px">Hz</text>
+      <text x="40" y="14" style="font-size:11px">mel</text>
+      <circle data-k="pt" class="box r" style="opacity:1;cx:110.0px;cy:117.2px;r:7px"/>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>mel(f) = 2595 × log₁₀(1 + f / 700) from 0 to 8,000 Hz.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["500","1000","2000","4000","8000"],"interval":1300,"start":1,"notes":["<b>500 Hz<\/b> = 607 mel. Doubling the frequency adds fewer and fewer mel.","<b>1000 Hz<\/b> = 1000 mel. Doubling the frequency adds fewer and fewer mel.","<b>2000 Hz<\/b> = 1521 mel. Doubling the frequency adds fewer and fewer mel.","<b>4000 Hz<\/b> = 2146 mel. Doubling the frequency adds fewer and fewer mel.","<b>8000 Hz<\/b> = 2840 mel. Doubling the frequency adds fewer and fewer mel."],"frames":[{"pt":{"cx":75.0,"cy":137.9,"r":7,"o":1,"c":"box r"}},{"pt":{"cx":110.0,"cy":117.2,"r":7,"o":1,"c":"box r"}},{"pt":{"cx":180.0,"cy":89.6,"r":7,"o":1,"c":"box r"}},{"pt":{"cx":320.0,"cy":56.7,"r":7,"o":1,"c":"box r"}},{"pt":{"cx":600.0,"cy":20.0,"r":7,"o":1,"c":"box r"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="wer">
@@ -998,6 +1051,41 @@ stream: speak each sentence as soon as it is written: 1.78 s
     <li>WER = (S + D + I) / N = (2 + 0 + 1) / 5 = <strong>60%</strong>.</li>
   </ul>
   <p>A transcript that reads almost right can have a high WER, and WER can exceed 100% when many words are inserted. For applications, also measure the words that matter: names, numbers, product codes. A transcript with 5% WER that gets the order number wrong has failed.</p>
+  <p class="try-note" data-fig="wer"><strong>Try it:</strong> step through the alignment and count the errors.</p>
+  <figure class="fig viz" data-mode="steps">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Word error rate, word by word">
+      <text x="10" y="22" style="font-size:11px">reference</text>
+      <text x="10" y="128" style="font-size:11px">transcript</text>
+      <rect data-k="r0" rx="6" class="box g" style="opacity:1;x:10px;y:30px;width:90px;height:30px"/>
+      <text data-k="rt0" x="0" y="0" class="w" style="opacity:1;transform:translate(55px,50px);text-anchor:middle;font-size:12px">please</text>
+      <rect data-k="h0" rx="6" class="box g" style="opacity:1;x:10px;y:80px;width:90px;height:30px"/>
+      <text data-k="ht0" x="0" y="0" class="w" style="opacity:1;transform:translate(55px,100px);text-anchor:middle;font-size:12px">please</text>
+      <rect data-k="r1" rx="6" class="box" style="opacity:0.3;x:110px;y:30px;width:90px;height:30px"/>
+      <text data-k="rt1" x="0" y="0" style="opacity:1;transform:translate(155px,50px);text-anchor:middle;font-size:12px">cancel</text>
+      <rect data-k="h1" rx="6" class="box" style="opacity:0.3;x:110px;y:80px;width:90px;height:30px"/>
+      <text data-k="ht1" x="0" y="0" style="opacity:1;transform:translate(155px,100px);text-anchor:middle;font-size:12px">cancel</text>
+      <rect data-k="r2" rx="6" class="box" style="opacity:0.3;x:210px;y:30px;width:90px;height:30px"/>
+      <text data-k="rt2" x="0" y="0" style="opacity:1;transform:translate(255px,50px);text-anchor:middle;font-size:12px">my</text>
+      <rect data-k="h2" rx="6" class="box" style="opacity:0.3;x:210px;y:80px;width:90px;height:30px"/>
+      <text data-k="ht2" x="0" y="0" style="opacity:1;transform:translate(255px,100px);text-anchor:middle;font-size:12px">the</text>
+      <rect data-k="r3" rx="6" class="box" style="opacity:0.3;x:310px;y:30px;width:90px;height:30px"/>
+      <text data-k="rt3" x="0" y="0" style="opacity:1;transform:translate(355px,50px);text-anchor:middle;font-size:12px">order</text>
+      <rect data-k="h3" rx="6" class="box" style="opacity:0.3;x:310px;y:80px;width:90px;height:30px"/>
+      <text data-k="ht3" x="0" y="0" style="opacity:1;transform:translate(355px,100px);text-anchor:middle;font-size:12px">order</text>
+      <rect data-k="r4" rx="6" class="box" style="opacity:0.3;x:410px;y:30px;width:90px;height:30px"/>
+      <text data-k="rt4" x="0" y="0" style="opacity:1;transform:translate(455px,50px);text-anchor:middle;font-size:12px">today</text>
+      <rect data-k="h4" rx="6" class="box" style="opacity:0.3;x:410px;y:80px;width:90px;height:30px"/>
+      <text data-k="ht4" x="0" y="0" style="opacity:1;transform:translate(455px,100px);text-anchor:middle;font-size:12px">to</text>
+      <rect data-k="r5" rx="6" class="box" style="opacity:0.3;x:510px;y:30px;width:90px;height:30px"/>
+      <text data-k="rt5" x="0" y="0" style="opacity:1;transform:translate(555px,50px);text-anchor:middle;font-size:12px">–</text>
+      <rect data-k="h5" rx="6" class="box" style="opacity:0.3;x:510px;y:80px;width:90px;height:30px"/>
+      <text data-k="ht5" x="0" y="0" style="opacity:1;transform:translate(555px,100px);text-anchor:middle;font-size:12px">day</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The sentence pair of the worked example, aligned.</figcaption>
+    <script type="application/json">{"mode":"steps","name":"","labels":null,"interval":1200,"start":0,"notes":["Word 1: <b>ok<\/b>. Errors so far 0; WER = 0 / 5 = 0%.","Word 2: <b>ok<\/b>. Errors so far 0; WER = 0 / 5 = 0%.","Word 3: <b>substitution<\/b>. Errors so far 1; WER = 1 / 5 = 20%.","Word 4: <b>ok<\/b>. Errors so far 1; WER = 1 / 5 = 20%.","Word 5: <b>substitution<\/b>. Errors so far 2; WER = 2 / 5 = 40%.","Word 6: <b>insertion<\/b>. Errors so far 3; WER = 3 / 5 = 60%."],"frames":[{"r0":{"x":10,"y":30,"w":90,"h":30,"o":1,"c":"box g"},"rt0":{"tx":55,"ty":50,"t":"please","o":1,"c":"w"},"h0":{"x":10,"y":80,"w":90,"h":30,"o":1,"c":"box g"},"ht0":{"tx":55,"ty":100,"t":"please","o":1,"c":"w"},"r1":{"x":110,"y":30,"w":90,"h":30,"o":0.3,"c":"box"},"rt1":{"tx":155,"ty":50,"t":"cancel","o":1,"c":""},"h1":{"x":110,"y":80,"w":90,"h":30,"o":0.3,"c":"box"},"ht1":{"tx":155,"ty":100,"t":"cancel","o":1,"c":""},"r2":{"x":210,"y":30,"w":90,"h":30,"o":0.3,"c":"box"},"rt2":{"tx":255,"ty":50,"t":"my","o":1,"c":""},"h2":{"x":210,"y":80,"w":90,"h":30,"o":0.3,"c":"box"},"ht2":{"tx":255,"ty":100,"t":"the","o":1,"c":""},"r3":{"x":310,"y":30,"w":90,"h":30,"o":0.3,"c":"box"},"rt3":{"tx":355,"ty":50,"t":"order","o":1,"c":""},"h3":{"x":310,"y":80,"w":90,"h":30,"o":0.3,"c":"box"},"ht3":{"tx":355,"ty":100,"t":"order","o":1,"c":""},"r4":{"x":410,"y":30,"w":90,"h":30,"o":0.3,"c":"box"},"rt4":{"tx":455,"ty":50,"t":"today","o":1,"c":""},"h4":{"x":410,"y":80,"w":90,"h":30,"o":0.3,"c":"box"},"ht4":{"tx":455,"ty":100,"t":"to","o":1,"c":""},"r5":{"x":510,"y":30,"w":90,"h":30,"o":0.3,"c":"box"},"rt5":{"tx":555,"ty":50,"t":"–","o":1,"c":""},"h5":{"x":510,"y":80,"w":90,"h":30,"o":0.3,"c":"box"},"ht5":{"tx":555,"ty":100,"t":"day","o":1,"c":""}},{"r0":{"x":10,"y":30,"w":90,"h":30,"o":1,"c":"box g"},"rt0":{"tx":55,"ty":50,"t":"please","o":1,"c":"w"},"h0":{"x":10,"y":80,"w":90,"h":30,"o":1,"c":"box g"},"ht0":{"tx":55,"ty":100,"t":"please","o":1,"c":"w"},"r1":{"x":110,"y":30,"w":90,"h":30,"o":1,"c":"box g"},"rt1":{"tx":155,"ty":50,"t":"cancel","o":1,"c":"w"},"h1":{"x":110,"y":80,"w":90,"h":30,"o":1,"c":"box g"},"ht1":{"tx":155,"ty":100,"t":"cancel","o":1,"c":"w"},"r2":{"x":210,"y":30,"w":90,"h":30,"o":0.3,"c":"box"},"rt2":{"tx":255,"ty":50,"t":"my","o":1,"c":""},"h2":{"x":210,"y":80,"w":90,"h":30,"o":0.3,"c":"box"},"ht2":{"tx":255,"ty":100,"t":"the","o":1,"c":""},"r3":{"x":310,"y":30,"w":90,"h":30,"o":0.3,"c":"box"},"rt3":{"tx":355,"ty":50,"t":"order","o":1,"c":""},"h3":{"x":310,"y":80,"w":90,"h":30,"o":0.3,"c":"box"},"ht3":{"tx":355,"ty":100,"t":"order","o":1,"c":""},"r4":{"x":410,"y":30,"w":90,"h":30,"o":0.3,"c":"box"},"rt4":{"tx":455,"ty":50,"t":"today","o":1,"c":""},"h4":{"x":410,"y":80,"w":90,"h":30,"o":0.3,"c":"box"},"ht4":{"tx":455,"ty":100,"t":"to","o":1,"c":""},"r5":{"x":510,"y":30,"w":90,"h":30,"o":0.3,"c":"box"},"rt5":{"tx":555,"ty":50,"t":"–","o":1,"c":""},"h5":{"x":510,"y":80,"w":90,"h":30,"o":0.3,"c":"box"},"ht5":{"tx":555,"ty":100,"t":"day","o":1,"c":""}},{"r0":{"x":10,"y":30,"w":90,"h":30,"o":1,"c":"box g"},"rt0":{"tx":55,"ty":50,"t":"please","o":1,"c":"w"},"h0":{"x":10,"y":80,"w":90,"h":30,"o":1,"c":"box g"},"ht0":{"tx":55,"ty":100,"t":"please","o":1,"c":"w"},"r1":{"x":110,"y":30,"w":90,"h":30,"o":1,"c":"box g"},"rt1":{"tx":155,"ty":50,"t":"cancel","o":1,"c":"w"},"h1":{"x":110,"y":80,"w":90,"h":30,"o":1,"c":"box g"},"ht1":{"tx":155,"ty":100,"t":"cancel","o":1,"c":"w"},"r2":{"x":210,"y":30,"w":90,"h":30,"o":1,"c":"box r"},"rt2":{"tx":255,"ty":50,"t":"my","o":1,"c":"w"},"h2":{"x":210,"y":80,"w":90,"h":30,"o":1,"c":"box r"},"ht2":{"tx":255,"ty":100,"t":"the","o":1,"c":"w"},"r3":{"x":310,"y":30,"w":90,"h":30,"o":0.3,"c":"box"},"rt3":{"tx":355,"ty":50,"t":"order","o":1,"c":""},"h3":{"x":310,"y":80,"w":90,"h":30,"o":0.3,"c":"box"},"ht3":{"tx":355,"ty":100,"t":"order","o":1,"c":""},"r4":{"x":410,"y":30,"w":90,"h":30,"o":0.3,"c":"box"},"rt4":{"tx":455,"ty":50,"t":"today","o":1,"c":""},"h4":{"x":410,"y":80,"w":90,"h":30,"o":0.3,"c":"box"},"ht4":{"tx":455,"ty":100,"t":"to","o":1,"c":""},"r5":{"x":510,"y":30,"w":90,"h":30,"o":0.3,"c":"box"},"rt5":{"tx":555,"ty":50,"t":"–","o":1,"c":""},"h5":{"x":510,"y":80,"w":90,"h":30,"o":0.3,"c":"box"},"ht5":{"tx":555,"ty":100,"t":"day","o":1,"c":""}},{"r0":{"x":10,"y":30,"w":90,"h":30,"o":1,"c":"box g"},"rt0":{"tx":55,"ty":50,"t":"please","o":1,"c":"w"},"h0":{"x":10,"y":80,"w":90,"h":30,"o":1,"c":"box g"},"ht0":{"tx":55,"ty":100,"t":"please","o":1,"c":"w"},"r1":{"x":110,"y":30,"w":90,"h":30,"o":1,"c":"box g"},"rt1":{"tx":155,"ty":50,"t":"cancel","o":1,"c":"w"},"h1":{"x":110,"y":80,"w":90,"h":30,"o":1,"c":"box g"},"ht1":{"tx":155,"ty":100,"t":"cancel","o":1,"c":"w"},"r2":{"x":210,"y":30,"w":90,"h":30,"o":1,"c":"box r"},"rt2":{"tx":255,"ty":50,"t":"my","o":1,"c":"w"},"h2":{"x":210,"y":80,"w":90,"h":30,"o":1,"c":"box r"},"ht2":{"tx":255,"ty":100,"t":"the","o":1,"c":"w"},"r3":{"x":310,"y":30,"w":90,"h":30,"o":1,"c":"box g"},"rt3":{"tx":355,"ty":50,"t":"order","o":1,"c":"w"},"h3":{"x":310,"y":80,"w":90,"h":30,"o":1,"c":"box g"},"ht3":{"tx":355,"ty":100,"t":"order","o":1,"c":"w"},"r4":{"x":410,"y":30,"w":90,"h":30,"o":0.3,"c":"box"},"rt4":{"tx":455,"ty":50,"t":"today","o":1,"c":""},"h4":{"x":410,"y":80,"w":90,"h":30,"o":0.3,"c":"box"},"ht4":{"tx":455,"ty":100,"t":"to","o":1,"c":""},"r5":{"x":510,"y":30,"w":90,"h":30,"o":0.3,"c":"box"},"rt5":{"tx":555,"ty":50,"t":"–","o":1,"c":""},"h5":{"x":510,"y":80,"w":90,"h":30,"o":0.3,"c":"box"},"ht5":{"tx":555,"ty":100,"t":"day","o":1,"c":""}},{"r0":{"x":10,"y":30,"w":90,"h":30,"o":1,"c":"box g"},"rt0":{"tx":55,"ty":50,"t":"please","o":1,"c":"w"},"h0":{"x":10,"y":80,"w":90,"h":30,"o":1,"c":"box g"},"ht0":{"tx":55,"ty":100,"t":"please","o":1,"c":"w"},"r1":{"x":110,"y":30,"w":90,"h":30,"o":1,"c":"box g"},"rt1":{"tx":155,"ty":50,"t":"cancel","o":1,"c":"w"},"h1":{"x":110,"y":80,"w":90,"h":30,"o":1,"c":"box g"},"ht1":{"tx":155,"ty":100,"t":"cancel","o":1,"c":"w"},"r2":{"x":210,"y":30,"w":90,"h":30,"o":1,"c":"box r"},"rt2":{"tx":255,"ty":50,"t":"my","o":1,"c":"w"},"h2":{"x":210,"y":80,"w":90,"h":30,"o":1,"c":"box r"},"ht2":{"tx":255,"ty":100,"t":"the","o":1,"c":"w"},"r3":{"x":310,"y":30,"w":90,"h":30,"o":1,"c":"box g"},"rt3":{"tx":355,"ty":50,"t":"order","o":1,"c":"w"},"h3":{"x":310,"y":80,"w":90,"h":30,"o":1,"c":"box g"},"ht3":{"tx":355,"ty":100,"t":"order","o":1,"c":"w"},"r4":{"x":410,"y":30,"w":90,"h":30,"o":1,"c":"box r"},"rt4":{"tx":455,"ty":50,"t":"today","o":1,"c":"w"},"h4":{"x":410,"y":80,"w":90,"h":30,"o":1,"c":"box r"},"ht4":{"tx":455,"ty":100,"t":"to","o":1,"c":"w"},"r5":{"x":510,"y":30,"w":90,"h":30,"o":0.3,"c":"box"},"rt5":{"tx":555,"ty":50,"t":"–","o":1,"c":""},"h5":{"x":510,"y":80,"w":90,"h":30,"o":0.3,"c":"box"},"ht5":{"tx":555,"ty":100,"t":"day","o":1,"c":""}},{"r0":{"x":10,"y":30,"w":90,"h":30,"o":1,"c":"box g"},"rt0":{"tx":55,"ty":50,"t":"please","o":1,"c":"w"},"h0":{"x":10,"y":80,"w":90,"h":30,"o":1,"c":"box g"},"ht0":{"tx":55,"ty":100,"t":"please","o":1,"c":"w"},"r1":{"x":110,"y":30,"w":90,"h":30,"o":1,"c":"box g"},"rt1":{"tx":155,"ty":50,"t":"cancel","o":1,"c":"w"},"h1":{"x":110,"y":80,"w":90,"h":30,"o":1,"c":"box g"},"ht1":{"tx":155,"ty":100,"t":"cancel","o":1,"c":"w"},"r2":{"x":210,"y":30,"w":90,"h":30,"o":1,"c":"box r"},"rt2":{"tx":255,"ty":50,"t":"my","o":1,"c":"w"},"h2":{"x":210,"y":80,"w":90,"h":30,"o":1,"c":"box r"},"ht2":{"tx":255,"ty":100,"t":"the","o":1,"c":"w"},"r3":{"x":310,"y":30,"w":90,"h":30,"o":1,"c":"box g"},"rt3":{"tx":355,"ty":50,"t":"order","o":1,"c":"w"},"h3":{"x":310,"y":80,"w":90,"h":30,"o":1,"c":"box g"},"ht3":{"tx":355,"ty":100,"t":"order","o":1,"c":"w"},"r4":{"x":410,"y":30,"w":90,"h":30,"o":1,"c":"box r"},"rt4":{"tx":455,"ty":50,"t":"today","o":1,"c":"w"},"h4":{"x":410,"y":80,"w":90,"h":30,"o":1,"c":"box r"},"ht4":{"tx":455,"ty":100,"t":"to","o":1,"c":"w"},"r5":{"x":510,"y":30,"w":90,"h":30,"o":1,"c":"box r"},"rt5":{"tx":555,"ty":50,"t":"–","o":1,"c":"w"},"h5":{"x":510,"y":80,"w":90,"h":30,"o":1,"c":"box r"},"ht5":{"tx":555,"ty":100,"t":"day","o":1,"c":"w"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="tts">

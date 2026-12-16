@@ -151,6 +151,24 @@ without grouped-query attention (32 KV heads instead of 8) the 8B cache would be
     <li><strong>Total ≈ 8.03 billion</strong>, the number the script prints. The feed-forward layers alone are about two thirds of the model.</li>
   </ul>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Sizing a model from its config is like estimating a dataset's size from its schema: rows × columns × bytes per value, per table, summed. You can plan capacity before loading a single row.</p></div></div>
+  <p class="try-note" data-fig="params-by-hand"><strong>Try it:</strong> switch between counts and shares.</p>
+  <figure class="fig viz" data-mode="choice">
+    <div class="sv"><svg viewBox="0 0 640 150" role="img" aria-label="Where the 8 billion parameters are">
+      <text data-k="pl0" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,34.0px);text-anchor:start;font-size:12px">attention, all layers</text>
+      <rect data-k="pb0" rx="5" class="box o" style="opacity:1;x:190px;y:16px;width:85.7px;height:26px"/>
+      <text data-k="pt0" x="0" y="0" style="opacity:1;transform:translate(281.7px,34.0px);text-anchor:start;font-size:12px">1,342M</text>
+      <text data-k="pl1" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,78.0px);text-anchor:start;font-size:12px">feed-forward, all layers</text>
+      <rect data-k="pb1" rx="5" class="box r" style="opacity:1;x:190px;y:60px;width:360.0px;height:26px"/>
+      <text data-k="pt1" x="0" y="0" style="opacity:1;transform:translate(556.0px,78.0px);text-anchor:start;font-size:12px">5,637M</text>
+      <text data-k="pl2" x="0" y="0" class="v" style="opacity:1;transform:translate(0px,122.0px);text-anchor:start;font-size:12px">embeddings + output</text>
+      <rect data-k="pb2" rx="5" class="box t" style="opacity:1;x:190px;y:104px;width:67.1px;height:26px"/>
+      <text data-k="pt2" x="0" y="0" style="opacity:1;transform:translate(263.1px,122.0px);text-anchor:start;font-size:12px">1,051M</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Counted by hand from the configuration in the worked example.</figcaption>
+    <script type="application/json">{"mode":"choice","name":"","labels":["millions","shares"],"interval":1300,"start":0,"notes":["Parameters of Llama 3 8B by part, in millions.","The same as shares of the total: the feed-forward layers are about two thirds."],"frames":[{"pl0":{"tx":0,"ty":34.0,"t":"attention, all layers","o":1,"c":"v"},"pb0":{"x":190,"y":16,"w":85.7,"h":26,"o":1,"c":"box o"},"pt0":{"tx":281.7,"ty":34.0,"t":"1,342M","o":1,"c":""},"pl1":{"tx":0,"ty":78.0,"t":"feed-forward, all layers","o":1,"c":"v"},"pb1":{"x":190,"y":60,"w":360.0,"h":26,"o":1,"c":"box r"},"pt1":{"tx":556.0,"ty":78.0,"t":"5,637M","o":1,"c":""},"pl2":{"tx":0,"ty":122.0,"t":"embeddings + output","o":1,"c":"v"},"pb2":{"x":190,"y":104,"w":67.1,"h":26,"o":1,"c":"box t"},"pt2":{"tx":263.1,"ty":122.0,"t":"1,051M","o":1,"c":""}},{"pl0":{"tx":0,"ty":34.0,"t":"attention, all layers","o":1,"c":"v"},"pb0":{"x":190,"y":16,"w":60.2,"h":26,"o":1,"c":"box o"},"pt0":{"tx":256.2,"ty":34.0,"t":"17%","o":1,"c":""},"pl1":{"tx":0,"ty":78.0,"t":"feed-forward, all layers","o":1,"c":"v"},"pb1":{"x":190,"y":60,"w":252.7,"h":26,"o":1,"c":"box r"},"pt1":{"tx":448.7,"ty":78.0,"t":"70%","o":1,"c":""},"pl2":{"tx":0,"ty":122.0,"t":"embeddings + output","o":1,"c":"v"},"pb2":{"x":190,"y":104,"w":47.1,"h":26,"o":1,"c":"box t"},"pt2":{"tx":243.1,"ty":122.0,"t":"13%","o":1,"c":""}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="kv-by-hand">
@@ -161,6 +179,19 @@ without grouped-query attention (32 KV heads instead of 8) the 8B cache would be
     <li>With 32 KV heads (no grouped-query attention): 512 KB per token, 4 GB per conversation.</li>
     <li>With the cache in 8-bit: 64 KB per token, twice the users on the same memory.</li>
   </ul>
+  <p class="try-note" data-fig="kv-by-hand"><strong>Try it:</strong> lengthen the conversation and watch its cache grow.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 130" role="img" aria-label="KV cache for one conversation">
+      <text x="0" y="60" class="v" style="font-size:12px">cache size</text>
+      <text x="150" y="110" style="font-size:11px">log scale; 2 × 32 layers × 8 KV heads × 128 × 2 bytes per token</text>
+      <rect data-k="b" rx="5" class="box o" style="opacity:1;x:150px;y:40px;width:208.0px;height:30px"/>
+      <text data-k="t" x="0" y="0" class="v" style="opacity:1;transform:translate(364.0px,60px);text-anchor:start;font-size:12px">1.07 GB</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The cache of Llama 3 8B in fp16.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["1,024","4,096","8,192","32,768","131,072"],"interval":1300,"start":2,"notes":["<b>1,024<\/b> tokens × 128 KB = 0.13 GB of cache for one conversation.","<b>4,096<\/b> tokens × 128 KB = 0.54 GB of cache for one conversation.","<b>8,192<\/b> tokens × 128 KB = 1.07 GB of cache for one conversation.","<b>32,768<\/b> tokens × 128 KB = 4.29 GB of cache for one conversation.","<b>131,072<\/b> tokens × 128 KB = 17.18 GB of cache for one conversation."],"frames":[{"b":{"x":150,"y":40,"w":52.0,"h":30,"o":1,"c":"box o"},"t":{"tx":208.0,"ty":60,"t":"0.13 GB","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":156.0,"h":30,"o":1,"c":"box o"},"t":{"tx":312.0,"ty":60,"t":"0.54 GB","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":208.0,"h":30,"o":1,"c":"box o"},"t":{"tx":364.0,"ty":60,"t":"1.07 GB","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":312.0,"h":30,"o":1,"c":"box o"},"t":{"tx":468.0,"ty":60,"t":"4.29 GB","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":416.0,"h":30,"o":1,"c":"box o"},"t":{"tx":572.0,"ty":60,"t":"17.18 GB","o":1,"c":"v"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="hardware">

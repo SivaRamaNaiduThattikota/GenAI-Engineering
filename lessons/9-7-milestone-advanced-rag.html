@@ -176,6 +176,25 @@ gate: PASS</pre></div></div>
   </ul>
   <p>Writing down which change fixed which cases is what turns an evaluation into a design argument: each component earns its place, and a component that fixes nothing can be removed.</p>
   <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>The per-question comparison is a before-and-after table joined on question id, with a calculated column for "fixed", "broken" or "unchanged". The regression list is a filter on "broken": the same reconciliation you would do after changing a measure definition.</p></div></div>
+  <p class="try-note" data-fig="attribution"><strong>Try it:</strong> play the upgrades one at a time.</p>
+  <figure class="fig viz" data-mode="steps">
+    <div class="sv"><svg viewBox="0 0 640 170" role="img" aria-label="Which upgrade fixed which questions">
+      <text x="0" y="66" class="v" style="font-size:12px">right answers</text>
+      <text x="150" y="110" style="font-size:11px">grey: baseline · teal: rewrite · green: loop · orange: SQL</text>
+      <rect data-k="s0" rx="0" class="box" style="opacity:1;x:150px;y:40px;width:220px;height:40px"/>
+      <text data-k="st0" x="0" y="0" style="opacity:1;transform:translate(260.0px,66px);text-anchor:middle;font-size:12px">11</text>
+      <rect data-k="s1" rx="0" class="box t" style="opacity:0;x:370px;y:40px;width:1px;height:40px"/>
+      <text data-k="st1" x="0" y="0" class="w" style="opacity:1;transform:translate(420.0px,66px);text-anchor:middle;font-size:12px"></text>
+      <rect data-k="s2" rx="0" class="box g" style="opacity:0;x:470px;y:40px;width:1px;height:40px"/>
+      <text data-k="st2" x="0" y="0" class="w" style="opacity:1;transform:translate(500.0px,66px);text-anchor:middle;font-size:12px"></text>
+      <rect data-k="s3" rx="0" class="box o" style="opacity:0;x:530px;y:40px;width:1px;height:40px"/>
+      <text data-k="st3" x="0" y="0" class="w" style="opacity:1;transform:translate(560.0px,66px);text-anchor:middle;font-size:12px"></text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>The per-question results of the milestone, added upgrade by upgrade.</figcaption>
+    <script type="application/json">{"mode":"steps","name":"","labels":null,"interval":1500,"start":0,"notes":["<b>Stage 4 baseline<\/b>: 11 of 22 right.","<b>+ rewrite and split (9.1)<\/b>: 16 of 22 right.","<b>+ retrieval loop (9.4)<\/b>: 19 of 22 right.","<b>+ SQL route with a view (9.6)<\/b>: 22 of 22 right."],"frames":[{"s0":{"x":150,"y":40,"w":220,"h":40,"o":1,"c":"box"},"st0":{"tx":260.0,"ty":66,"t":"11","o":1,"c":""},"s1":{"x":370,"y":40,"w":1,"h":40,"o":0,"c":"box t"},"st1":{"tx":420.0,"ty":66,"t":"","o":1,"c":"w"},"s2":{"x":470,"y":40,"w":1,"h":40,"o":0,"c":"box g"},"st2":{"tx":500.0,"ty":66,"t":"","o":1,"c":"w"},"s3":{"x":530,"y":40,"w":1,"h":40,"o":0,"c":"box o"},"st3":{"tx":560.0,"ty":66,"t":"","o":1,"c":"w"}},{"s0":{"x":150,"y":40,"w":220,"h":40,"o":1,"c":"box"},"st0":{"tx":260.0,"ty":66,"t":"11","o":1,"c":""},"s1":{"x":370,"y":40,"w":100,"h":40,"o":1,"c":"box t"},"st1":{"tx":420.0,"ty":66,"t":"+5","o":1,"c":"w"},"s2":{"x":470,"y":40,"w":1,"h":40,"o":0,"c":"box g"},"st2":{"tx":500.0,"ty":66,"t":"","o":1,"c":"w"},"s3":{"x":530,"y":40,"w":1,"h":40,"o":0,"c":"box o"},"st3":{"tx":560.0,"ty":66,"t":"","o":1,"c":"w"}},{"s0":{"x":150,"y":40,"w":220,"h":40,"o":1,"c":"box"},"st0":{"tx":260.0,"ty":66,"t":"11","o":1,"c":""},"s1":{"x":370,"y":40,"w":100,"h":40,"o":1,"c":"box t"},"st1":{"tx":420.0,"ty":66,"t":"+5","o":1,"c":"w"},"s2":{"x":470,"y":40,"w":60,"h":40,"o":1,"c":"box g"},"st2":{"tx":500.0,"ty":66,"t":"+3","o":1,"c":"w"},"s3":{"x":530,"y":40,"w":1,"h":40,"o":0,"c":"box o"},"st3":{"tx":560.0,"ty":66,"t":"","o":1,"c":"w"}},{"s0":{"x":150,"y":40,"w":220,"h":40,"o":1,"c":"box"},"st0":{"tx":260.0,"ty":66,"t":"11","o":1,"c":""},"s1":{"x":370,"y":40,"w":100,"h":40,"o":1,"c":"box t"},"st1":{"tx":420.0,"ty":66,"t":"+5","o":1,"c":"w"},"s2":{"x":470,"y":40,"w":60,"h":40,"o":1,"c":"box g"},"st2":{"tx":500.0,"ty":66,"t":"+3","o":1,"c":"w"},"s3":{"x":530,"y":40,"w":60,"h":40,"o":1,"c":"box o"},"st3":{"tx":560.0,"ty":66,"t":"+3","o":1,"c":"w"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="next">

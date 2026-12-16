@@ -244,6 +244,18 @@ search 'a cross': yellow cross, green cross, yellow cross, red cross</pre></div>
 <section class="sec" id="temperature">
   <h2><span class="n">5</span>Why the temperature matters</h2>
   <p>Cosine similarities lie between −1 and 1, too narrow for a sharp softmax: with similarities 0.9 against 0.3, the softmax gives only 0.65 to the right caption. Dividing by a temperature of 0.1 turns them into 9 and 3, and the softmax gives 0.998. A low temperature makes the model care about hard distinctions; CLIP learns its temperature during training.</p>
+  <p class="try-note" data-fig="temperature"><strong>Try it:</strong> lower the temperature and watch the softmax sharpen.</p>
+  <figure class="fig viz" data-mode="slider">
+    <div class="sv"><svg viewBox="0 0 640 130" role="img" aria-label="Temperature in contrastive training">
+      <text x="0" y="60" class="v" style="font-size:12px">P(right caption)</text>
+      <rect data-k="b" rx="5" class="box g" style="opacity:1;x:150px;y:40px;width:419.0px;height:30px"/>
+      <text data-k="t" x="0" y="0" class="v" style="opacity:1;transform:translate(575.0px,60px);text-anchor:start;font-size:12px">0.998</text>
+    </svg></div>
+    <div class="viz-ctl"></div>
+    <p class="viz-note"></p>
+    <figcaption>Two captions with cosine similarities 0.9 and 0.3.</figcaption>
+    <script type="application/json">{"mode":"slider","name":"","labels":["1.0","0.5","0.2","0.1","0.05"],"interval":1300,"start":3,"notes":["Temperature <b>1.0<\/b>: similarities 0.9 and 0.3 become 0.9 and 0.3; the right caption gets 0.646.","Temperature <b>0.5<\/b>: similarities 0.9 and 0.3 become 1.8 and 0.6; the right caption gets 0.769.","Temperature <b>0.2<\/b>: similarities 0.9 and 0.3 become 4.5 and 1.5; the right caption gets 0.953.","Temperature <b>0.1<\/b>: similarities 0.9 and 0.3 become 9.0 and 3.0; the right caption gets 0.998.","Temperature <b>0.05<\/b>: similarities 0.9 and 0.3 become 18.0 and 6.0; the right caption gets 1.000."],"frames":[{"b":{"x":150,"y":40,"w":271.2,"h":30,"o":1,"c":"box g"},"t":{"tx":427.2,"ty":60,"t":"0.646","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":322.8,"h":30,"o":1,"c":"box g"},"t":{"tx":478.8,"ty":60,"t":"0.769","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":400.1,"h":30,"o":1,"c":"box g"},"t":{"tx":556.1,"ty":60,"t":"0.953","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":419.0,"h":30,"o":1,"c":"box g"},"t":{"tx":575.0,"ty":60,"t":"0.998","o":1,"c":"v"}},{"b":{"x":150,"y":40,"w":420.0,"h":30,"o":1,"c":"box g"},"t":{"tx":576.0,"ty":60,"t":"1.000","o":1,"c":"v"}}]}</script>
+  </figure>
 </section>
 
 <section class="sec" id="zero-shot-practice">
