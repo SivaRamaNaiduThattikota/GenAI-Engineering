@@ -148,6 +148,54 @@ draft length k   same text   target calls   draft accepted   characters per call
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Serving engines support speculative decoding as a configuration option. Measure on your traffic: acceptance rate, tokens per second per user, and throughput at your real concurrency, since the gain varies a lot by task. Hosted APIs may use it internally; you see it only as faster tokens.</p></div></div>
 </section>
 
+<section class="sec" id="expected">
+  <h2><span class="n">4</span>The expected gain, by formula</h2>
+  <p>If each drafted token is accepted with probability <code>a</code> independently, and the draft proposes <code>k</code> tokens, the expected number of tokens produced per target call is</p>
+  <p style="text-align:center"><code>(1 − a^(k+1)) / (1 − a)</code></p>
+  <ul>
+    <li>a = 0.6, k = 4: (1 − 0.6⁵) / 0.4 = (1 − 0.0778) / 0.4 = <strong>2.31</strong> tokens per call.</li>
+    <li>a = 0.8, k = 4: (1 − 0.8⁵) / 0.2 = (1 − 0.328) / 0.2 = <strong>3.36</strong>.</li>
+    <li>a = 0.6, k = 8: (1 − 0.6⁹) / 0.4 ≈ <strong>2.48</strong>: doubling the draft adds little when acceptance is modest.</li>
+  </ul>
+  <p>The run in section 2 did better than 2.31 at k = 4 (3.41 characters per call) because acceptances are not independent: when the draft is on a common word, it tends to get every character of it right. The formula still explains why longer drafts stop paying.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Like optimistic concurrency: a fast process writes ahead assuming it is right, and a check commits the part that matches and rolls back the rest. It pays when the guesses are usually right.</p></div></div>
+</section>
+
+<section class="sec" id="sampling-rule">
+  <h2><span class="n">5</span>The acceptance rule for sampling</h2>
+  <p>With greedy decoding, a drafted token is kept if it equals the target's top choice. With sampling, the rule is: accept a drafted token <code>x</code> with probability <code>min(1, p_target(x) / p_draft(x))</code>; if rejected, sample a replacement from the target's distribution with the draft's probability subtracted (and renormalised). This guarantees that the tokens follow exactly the target model's distribution, so quality is unchanged, only faster.</p>
+</section>
+
+<section class="sec" id="costs">
+  <h2><span class="n">6</span>What speculation costs</h2>
+  <ul>
+    <li><strong>The draft's own time:</strong> a small model still needs its own steps; an n-gram or prompt-lookup draft is nearly free.</li>
+    <li><strong>Verification work:</strong> the target processes k + 1 positions per call; wasted when the draft is wrong early.</li>
+    <li><strong>Memory:</strong> a draft model needs its own weights and KV cache on the GPU.</li>
+    <li><strong>Batch interaction:</strong> under heavy batching, spare compute shrinks and so does the speed-up (section 2).</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How does speculative decoding speed up generation without changing output?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A cheap draft proposes several tokens; the target model scores all of them in one parallel pass; the longest prefix consistent with the target is kept plus one target token. With greedy decoding the result equals the target's own output; with sampling, a probability-ratio acceptance rule preserves the target's distribution.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">When does speculative decoding help most?</span><span class="chev"></span></summary>
+    <div class="ans"><p>At low concurrency, where decode steps leave compute idle, and on text the draft predicts well: code, boilerplate, edits and summaries that copy from the input. Under heavy batching the gain shrinks.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you pick the draft length?</span><span class="chev"></span></summary>
+    <div class="ans"><p>From the acceptance rate: expected tokens per call is (1 − a^(k+1))/(1 − a), which flattens as k grows. Measure acceptance on real traffic and choose the k with the best measured speed.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Speculative decoding trades quality for speed."</div><div class="d">With the correct acceptance rule, output quality is exactly the target's.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A longer draft is always faster."</div><div class="d">Expected gain flattens; long drafts waste verification work.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"It speeds up a busy server as much as a single user."</div><div class="d">Batching already uses the idle compute; gains are smaller under load.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Play the rounds and watch which drafted characters survive.</p>

@@ -157,6 +157,54 @@ PREFILL_MS_PER_TOKEN = <span class="tk-n">0.05</span>
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Use a serving engine with continuous batching and paged cache memory (vLLM, SGLang, TensorRT-LLM, or the provider-managed equivalents). Tune the maximum batch size and context length to your memory, set a maximum output length, and watch queue length and time to first token on the dashboard (lesson 6.5). Separate interactive traffic from batch jobs, or give interactive requests priority.</p></div></div>
 </section>
 
+<section class="sec" id="step-by-hand">
+  <h2><span class="n">4</span>Throughput, by hand</h2>
+  <p>With the stand-in step time of section 2 (20 ms plus 0.25 ms per sequence):</p>
+  <ul>
+    <li>Batch of 1: one token per 20.25 ms = <strong>49 tokens per second</strong>.</li>
+    <li>Batch of 16: 16 tokens per 24 ms = <strong>667</strong>.</li>
+    <li>Batch of 64: 64 tokens per 36 ms = <strong>1,778</strong>, 36 times the single-sequence throughput, while each user's tokens arrive only 1.8 times slower (every 36 ms instead of 20).</li>
+  </ul>
+  <p>Throughput rises almost linearly with the batch while per-user speed falls only a little, until compute or KV cache memory runs out. That is the economic reason every serving engine batches.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Batching is like one table scan answering many queries at once: reading the table is the expensive part, and serving 64 queries from the same scan costs barely more than serving one.</p></div></div>
+</section>
+
+<section class="sec" id="littles-law">
+  <h2><span class="n">5</span>Little's law: how many requests are in the system</h2>
+  <p>A simple rule holds for any stable queue: <code>requests in the system = arrival rate × time each spends in it</code>.</p>
+  <ul>
+    <li>4 requests per second, each taking 5 seconds to finish: 4 × 5 = <strong>20</strong> requests in progress at once, on average.</li>
+    <li>With a maximum batch of 64, there is room: waits stay short.</li>
+    <li>At 16 requests per second: 16 × 5 = 80 in progress, more than 64 fit, so requests queue, the queue makes each take longer, which raises the number in progress further: the capacity cliff of section 2.</li>
+  </ul>
+  <p>Little's law lets you check a load test's numbers and size a deployment from the expected arrival rate and answer length.</p>
+</section>
+
+<section class="sec" id="prefill-decode">
+  <h2><span class="n">6</span>Prefill and decode compete</h2>
+  <p>A new request's prefill is a large burst of work (all prompt tokens at once) inserted into the running batch, and it delays the decode step of everyone else. Long prompts arriving often make all streams stutter. Engines handle it by splitting prefill into chunks interleaved with decode steps, or by running prefill and decode on separate GPUs ("disaggregated" serving), trading a little time to first token for steadier token speed.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Why does batching increase throughput so much for LLM serving?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Decode steps are memory-bound: reading the weights dominates. One read serves every sequence in the batch, so adding sequences adds little time per step, and total tokens per second grow nearly linearly until compute or KV cache memory is exhausted.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What is continuous batching?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Adding new requests to the running batch and removing finished ones at every decode step, instead of waiting for a whole batch to finish. Slots never sit idle and new requests start immediately while there is room.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you size an LLM serving deployment?</span><span class="chev"></span></summary>
+    <div class="ans"><p>From expected arrival rate and response length, use Little's law to estimate concurrent requests, check that their KV cache fits with the weights, load-test to find the throughput at the latency target, and provision for peak with headroom and at least two replicas.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Batching makes each user slower."</div><div class="d">Slightly per token, but far less waiting in the queue; overall latency improves under load.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Capacity degrades gracefully."</div><div class="d">Past capacity, queues grow without limit; it is a cliff.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"More GPUs fix everything."</div><div class="d">Prompt length, answer length and cache memory limits often matter more than GPU count.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Raise the arrival rate and compare the three policies.</p>

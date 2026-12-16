@@ -162,6 +162,53 @@ character model        test loss   same next char as full precision
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Try 8-bit first: it is usually indistinguishable from the original. Move to 4-bit group-wise when memory or speed requires it, and compare on your evaluation set, not only on general benchmarks. Prefer quantised files published by the model's makers or well-known maintainers, and record the exact format with the model version.</p></div></div>
 </section>
 
+<section class="sec" id="by-hand">
+  <h2><span class="n">4</span>Quantising four numbers, by hand</h2>
+  <p>Weights: 0.12, −0.03, 0.05, −0.10, quantised to int4 (integers −7 to 7) with one absmax scale:</p>
+  <ul>
+    <li>Scale = max |w| / 7 = 0.12 / 7 = <strong>0.01714</strong>.</li>
+    <li>Divide and round: 0.12 / 0.01714 = 7.0 → 7; −0.03 / 0.01714 = −1.75 → −2; 0.05 / 0.01714 = 2.92 → 3; −0.10 / 0.01714 = −5.83 → −6.</li>
+    <li>Back to real values: 7 × 0.01714 = 0.120; −2 × 0.01714 = −0.034; 3 × 0.01714 = 0.051; −6 × 0.01714 = −0.103.</li>
+    <li>Errors: 0, 0.004, 0.001, 0.003: small, because no weight is far larger than the rest.</li>
+  </ul>
+  <p>Replace 0.12 by an outlier of 0.60: the scale becomes 0.0857, and −0.03 / 0.0857 = −0.35 rounds to <strong>0</strong>, 0.05 → 1 (0.086), −0.10 → −1 (−0.086). The small weights lose most of their precision, the per-tensor problem of section 2 in four numbers.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Like storing amounts as integers of a chosen unit: in cents everything is exact, in thousands small amounts round to zero. One huge outlier forces a coarse unit on the whole column; group-wise scales give each group of rows its own unit.</p></div></div>
+</section>
+
+<section class="sec" id="activations">
+  <h2><span class="n">5</span>Weights, activations and the KV cache</h2>
+  <ul>
+    <li><strong>Weight-only quantisation</strong> (this lesson, GPTQ, AWQ, GGUF): weights stored small, converted back for the arithmetic. Saves memory and bandwidth, so it speeds up memory-bound decoding.</li>
+    <li><strong>Weights and activations</strong> (int8 or FP8 arithmetic): the arithmetic itself runs in low precision on hardware that supports it, which also speeds up compute-bound prefill and large batches. Activations have stronger outliers, which is harder.</li>
+    <li><strong>KV cache quantisation:</strong> fits more users and longer contexts (lesson 8.1).</li>
+  </ul>
+</section>
+
+<section class="sec" id="evaluate">
+  <h2><span class="n">6</span>Evaluating a quantised model</h2>
+  <p>Run the same evaluation set on the original and the quantised model, and compare per case, not only the average (lesson 6.1). Look especially at long reasoning, maths, code and long-context cases, which degrade first, and at languages other than English. Measure speed and memory on the target hardware at the real batch size: gains vary by engine and hardware.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Explain weight quantisation and its main pitfall.</span><span class="chev"></span></summary>
+    <div class="ans"><p>Weights are stored as small integers times a scale chosen from the largest absolute value in a block. The pitfall is outliers: one large weight makes the step size large, and small weights round to zero. Group-wise scales and calibration-based methods (GPTQ, AWQ) reduce the error.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Does quantisation make inference faster?</span><span class="chev"></span></summary>
+    <div class="ans"><p>For memory-bound decoding, yes: fewer bytes per step means more tokens per second. For compute-bound work it helps only if the hardware runs low-precision arithmetic, as with int8 or FP8 activations.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you decide between 8-bit and 4-bit?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Measure: 8-bit is usually nearly lossless; 4-bit group-wise saves twice the memory again with a small quality loss that varies by model and task. Choose the smallest that passes your evaluation and latency targets.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"4-bit models are a quarter as good."</div><div class="d">Large models often lose only a point or two; small models and hard tasks lose more. Measure.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Quantisation is only about memory."</div><div class="d">It also speeds up memory-bound decoding.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"All 4-bit formats are the same."</div><div class="d">Group size, calibration and format differ in quality and speed.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Lower the number of bits and watch where the 32 weights land.</p>

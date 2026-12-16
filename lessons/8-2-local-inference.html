@@ -169,6 +169,52 @@ cache for 304 tokens: 2432 KB  = 2 x 4 layers x 4 heads x 32 x 8 bytes x 304 tok
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Measure the two phases separately: time to first token is mostly prefill (it grows with prompt length), and tokens per second is decode speed. Long system prompts make every request's prefill slower; serving engines reuse the cache of a shared prompt prefix across requests ("prefix caching"), the self-hosted version of the prompt caching in lesson 6.6.</p></div></div>
 </section>
 
+<section class="sec" id="work-by-hand">
+  <h2><span class="n">4</span>The saving, counted by hand</h2>
+  <p>Count "token passes" through the model to generate 100 tokens after a 50-token prompt:</p>
+  <ul>
+    <li><strong>Without a cache:</strong> step 1 processes 50 tokens, step 2 processes 51, ..., step 100 processes 149. Total = 50 + 51 + ... + 149 = 100 × (50 + 149) / 2 = <strong>9,950</strong> token passes.</li>
+    <li><strong>With a cache:</strong> the prefill processes 50, then each step 1: 50 + 100 = <strong>150</strong> token passes.</li>
+    <li>66 times less work for 100 tokens, and the ratio grows with length: for 1,000 tokens it is (50 + ... + 1,049) / 1,050 ≈ 523 times.</li>
+  </ul>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Without a cache, every new token is like re-running a running-total query over the whole table from the first row. With a cache it is an incremental refresh: keep yesterday's result, process only the new row.</p></div></div>
+</section>
+
+<section class="sec" id="bound-by-hand">
+  <h2><span class="n">5</span>The memory-bandwidth bound, by hand</h2>
+  <ul>
+    <li>An 8B model in fp16 is 16 GB; a GPU with 3,350 GB/s of bandwidth: 3,350 ÷ 16 ≈ <strong>209 tokens per second</strong> at most for one sequence.</li>
+    <li>In int4 (4 GB): 3,350 ÷ 4 ≈ <strong>838</strong> at most.</li>
+    <li>A laptop at 100 GB/s with the int4 model: 100 ÷ 4 = <strong>25</strong>.</li>
+    <li>Batching 32 sequences reads the weights once per step for all of them, so total throughput can approach 32 times the single-sequence speed until compute or cache memory runs out (lesson 8.4).</li>
+  </ul>
+</section>
+
+<section class="sec" id="prefix-caching">
+  <h2><span class="n">6</span>Sharing the cache between requests</h2>
+  <p>If many requests start with the same system prompt and tool definitions, their keys and values for that prefix are identical. Serving engines store the prefix's KV cache once and reuse it, so each request's prefill starts after the shared part. It is the self-hosted form of the provider prompt caching in lesson 6.6, and it is why stable content should come first in every prompt.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Explain the KV cache and its trade-off.</span><span class="chev"></span></summary>
+    <div class="ans"><p>It stores each layer's keys and values for all processed tokens, so generating a new token needs only that token's computations plus reads of the cache. It turns quadratic total work into linear, at the cost of memory that grows with context length and number of users.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What limits decoding speed?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Memory bandwidth: each step must read all weights (and the cache) from memory, while doing little arithmetic per byte. Speed ≈ bandwidth ÷ bytes read per step, so smaller weights and batching help most.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What is prefix caching?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Reusing the KV cache of a shared prompt prefix across requests, so prefill for that part is skipped, lowering time to first token and compute for prompts with long common beginnings.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The KV cache changes the output."</div><div class="d">It is exact: the same tokens with or without it.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Faster GPUs mean faster tokens."</div><div class="d">For single-sequence decoding, memory bandwidth matters more than raw compute.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Prefill and decode cost the same per token."</div><div class="d">Prefill is parallel and much cheaper per token than sequential decode.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Step through generation and compare the work done per token.</p>

@@ -217,6 +217,55 @@ routing:
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Do not write your own server for production: run a serving engine that exposes this API (lessons 8.4, 8.5) and put an API gateway in front for authentication, rate limits and logging. Keep the model name configurable, test the exact features you use (tool calling, structured output, streaming) on the self-hosted model, since compatible servers differ in the details, and route by measured quality per task (lesson 6.6).</p></div></div>
 </section>
 
+<section class="sec" id="request-anatomy">
+  <h2><span class="n">4</span>The request and response, field by field</h2>
+  <ul>
+    <li><strong>model</strong>: which model or adapter to use; a server can host several.</li>
+    <li><strong>messages</strong>: the conversation; each with a role and content (text, or a list of parts for images, lesson 7.2).</li>
+    <li><strong>max_tokens, temperature, top_p, stop, seed</strong>: generation settings (lesson 2.8).</li>
+    <li><strong>tools, tool_choice, response_format</strong>: tool calling and structured output (lessons 3.3, 3.5).</li>
+    <li><strong>stream</strong>: server-sent events instead of one JSON body (lesson 3.4).</li>
+    <li>Response: <strong>choices[0].message</strong> (or <strong>delta</strong> when streaming), <strong>finish_reason</strong> (stop, length, tool_calls), <strong>usage</strong> (prompt and completion tokens).</li>
+  </ul>
+  <p>A server is "compatible" to the degree it supports these fields; many support the basics and differ on tools, structured output and usage in streams. Test the fields you use.</p>
+</section>
+
+<section class="sec" id="gateway">
+  <h2><span class="n">5</span>A gateway in front of all models</h2>
+  <p>Larger organisations put one internal gateway between all applications and all model back ends, hosted and self-hosted. It holds the provider keys (applications never see them), authenticates callers, applies rate limits and budgets per team, routes and fails over between providers, logs usage and cost per team, and can enforce data rules such as masking. Because it speaks the same API, applications only point their base URL at it.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>The gateway plays the role of the on-premises data gateway or a shared semantic model: one controlled entry point that holds the credentials, applies the rules and logs usage, so each report does not connect to sources on its own.</p></div></div>
+</section>
+
+<section class="sec" id="routing-design">
+  <h2><span class="n">6</span>Designing the router</h2>
+  <ul>
+    <li><strong>Rules first:</strong> by task type, input length, user tier or data sensitivity (sensitive data only to self-hosted models).</li>
+    <li><strong>Learned routers</strong> predict which model will be good enough per request; worth it at high volume, and must be evaluated like any model.</li>
+    <li><strong>Fallbacks:</strong> on timeout, error or overload, try the next back end, with a total time budget.</li>
+    <li><strong>Log the route</strong> of every request and compare quality and cost per route on the dashboard.</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">What does 'OpenAI-compatible' mean, and why does it matter?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A server accepts the same endpoints, request fields and response shapes as OpenAI's Chat Completions API. Client code and SDKs then work with it by changing the base URL and model name, which makes switching and combining back ends cheap.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Why put a gateway in front of LLM providers?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Central control: keys kept out of applications, authentication, per-team budgets and rate limits, routing and failover, uniform logging of usage and cost, and data rules applied in one place.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What are chat templates and why do they matter when self-hosting?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The exact text format in which a model was trained to see conversations (role markers, special tokens). The server must format messages with the model's own template; a wrong template quietly lowers quality.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Compatible servers are interchangeable."</div><div class="d">They agree on the basics and differ on tools, structured output and streaming details; test what you use.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Routing is just an if-statement."</div><div class="d">Routes change quality and cost; they need evaluation and monitoring per route.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Applications should hold provider keys."</div><div class="d">A gateway keeps keys central and revocable.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Switch between the request, the response and the stream.</p>

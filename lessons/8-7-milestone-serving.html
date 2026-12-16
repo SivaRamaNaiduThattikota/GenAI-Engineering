@@ -233,6 +233,48 @@ batched engine: {'count': 779, 'sequences': 9840, 'average_batch': 12.6315789473
   </ul>
 </section>
 
+<section class="sec" id="check-numbers">
+  <h2><span class="n">4</span>Checking the benchmark with arithmetic</h2>
+  <ul>
+    <li><strong>Upper bound without batching:</strong> one character per 4 ms step = 250 characters per second, whatever the number of users. The measured values (roughly 150 to 250) agree, so the test measures what we think.</li>
+    <li><strong>Upper bound with batching:</strong> up to 32 sequences per 4 ms step = 8,000 characters per second. The measured 2,000 to 3,500 is lower because the batch averaged about 12 requests and the client and servers share one computer.</li>
+    <li><strong>Little's law check:</strong> 32 users with one request in flight each means about 32 requests in the system; with an average batch of 12, the rest are between requests or waiting, which matches clients that send three requests in sequence.</li>
+  </ul>
+  <p>If measured numbers exceed an upper bound, the benchmark is broken; if they are far below, look for a bottleneck outside the model. This check takes two minutes and catches most benchmark mistakes.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Like checking a report total against a quick sum on the source table before trusting the dashboard: an independent estimate of what the number should be catches broken measurement immediately.</p></div></div>
+</section>
+
+<section class="sec" id="benchmark-pitfalls">
+  <h2><span class="n">5</span>Benchmark pitfalls</h2>
+  <ul>
+    <li><strong>Unrealistic lengths:</strong> short prompts and answers flatter every server; use the distribution from real traffic.</li>
+    <li><strong>Warm caches:</strong> the same prompt repeated hits prefix caches; vary the prompts.</li>
+    <li><strong>Client bottlenecks:</strong> a single-threaded load generator can be the slowest part; watch its CPU.</li>
+    <li><strong>Averages only:</strong> report p50 and p95 for first token and total time, and error rates.</li>
+    <li><strong>Too short:</strong> run long enough to reach a steady state and to see memory pressure.</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">6</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you benchmark an LLM serving setup?</span><span class="chev"></span></summary>
+    <div class="ans"><p>With realistic prompt and output lengths from traffic, rising concurrency or arrival rates, streaming clients measuring time to first token, inter-token latency, total time, throughput and errors at p50 and p95, on the target hardware and engine, long enough to reach steady state, and with sanity checks against theoretical bounds.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Your benchmark shows throughput stuck as users grow. What do you suspect?</span><span class="chev"></span></summary>
+    <div class="ans"><p>No batching (each request runs alone on the device), a full batch limited by KV cache memory, a client-side bottleneck, or rate limits. Check the engine's batch size and memory, the client's CPU, and compare with the theoretical bound.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What is the difference between time to first token and inter-token latency?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Time to first token covers queueing and prefill of the prompt; inter-token latency is the time between streamed tokens during decoding. Long prompts raise the first, heavy batches the second.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A benchmark number is a property of the model."</div><div class="d">It depends on engine, hardware, batch, lengths and concurrency.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Higher throughput is always better."</div><div class="d">Only at an acceptable latency; report both.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"One run is enough."</div><div class="d">Results vary; repeat and check against bounds.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Pick a load level and compare the two servers.</p>

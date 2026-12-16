@@ -233,6 +233,11 @@ captioning cost at ingestion: 4 image pages, done once, not per question</pre></
     <div class="ans"><p>Image tokens are expensive and add latency; most images are irrelevant to a given question. Retrieve first, then send only the few retrieved page images.</p></div></details>
 </section>
 
+<section class="sec" id="evaluate">
+  <h2><span class="n">7</span>Evaluating multimodal retrieval</h2>
+  <p>A text-only test set hides the whole problem of this lesson, because every question in it can be answered from text. Build the set by page type: for each chart, scan, diagram and slide in a sample of documents, write one or two questions whose answer is only visible in the image, plus the page that answers it. Measure recall at k per page type, and answer correctness for questions about numbers read from charts separately, since those are the least reliable. Re-run it when the captioning model or prompt changes.</p>
+</section>
+
 <section class="sec extra" id="misconceptions">
   <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
   <div class="list plain" style="margin:12px 0">

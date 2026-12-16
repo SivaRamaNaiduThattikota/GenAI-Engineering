@@ -249,6 +249,11 @@ sys.exit(pytest.main([<span class="tk-s">"-q"</span>, <span class="tk-s">"-p"</s
     <div class="ans"><p>Parsing tests per known layout, normalisation tests for every accepted format, check tests for each failure type with the expected review reason, routing tests (digital documents never call the model), duplicate detection, and a regular evaluation with real model reads on labelled documents.</p></div></details>
 </section>
 
+<section class="sec" id="scale">
+  <h2><span class="n">7</span>From 60 documents to 50,000 pages a day</h2>
+  <p>The same design scales with ordinary engineering (lesson 10.3): a queue between upload and processing, workers that respect rate limits, the batch API for scans when nobody is waiting, idempotency keys on downstream writes, a failed-jobs queue, a review application with highlighted fields, and a daily audit sample. The cost balance changes too: at scale, reviewers cost far more than model calls, so every check that turns a review into a safe automatic acceptance is worth more than any model price cut.</p>
+</section>
+
 <section class="sec extra" id="misconceptions">
   <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
   <div class="list plain" style="margin:12px 0">

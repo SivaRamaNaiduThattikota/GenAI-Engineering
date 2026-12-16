@@ -140,6 +140,59 @@ without grouped-query attention (32 KV heads instead of 8) the 8B cache would be
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Start the plan from the workload: typical prompt and answer lengths, peak concurrent users, latency target. Compute weights plus cache per user, leave headroom for activations and fragmentation, and choose the smallest model that passes your evaluation. Check the licence with your legal team before building on a model, and record the model version and licence in your system documentation.</p></div></div>
 </section>
 
+<section class="sec" id="params-by-hand">
+  <h2><span class="n">4</span>Counting parameters by hand</h2>
+  <p>For Llama 3 8B (32 layers, hidden size 4,096, 32 query heads, 8 key-value heads, feed-forward 14,336, vocabulary 128,256), head size = 4,096 / 32 = 128:</p>
+  <ul>
+    <li><strong>Attention per layer:</strong> query 4,096 × 4,096 = 16.8M; key and value 4,096 × (8 × 128) = 4.2M each; output 16.8M. Total ≈ <strong>41.9M</strong>.</li>
+    <li><strong>Feed-forward per layer:</strong> 3 × 4,096 × 14,336 = <strong>176.2M</strong>.</li>
+    <li><strong>All 32 layers:</strong> 32 × (41.9M + 176.2M) ≈ <strong>6.98 billion</strong>.</li>
+    <li><strong>Embeddings and output layer:</strong> 2 × 128,256 × 4,096 ≈ <strong>1.05 billion</strong>.</li>
+    <li><strong>Total ≈ 8.03 billion</strong>, the number the script prints. The feed-forward layers alone are about two thirds of the model.</li>
+  </ul>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Sizing a model from its config is like estimating a dataset's size from its schema: rows × columns × bytes per value, per table, summed. You can plan capacity before loading a single row.</p></div></div>
+</section>
+
+<section class="sec" id="kv-by-hand">
+  <h2><span class="n">5</span>The KV cache, by hand</h2>
+  <p>Per token: 2 (key and value) × 32 layers × 8 KV heads × 128 numbers × 2 bytes (fp16) = 131,072 bytes = <strong>128 KB</strong>.</p>
+  <ul>
+    <li>One 8,192-token conversation: 8,192 × 128 KB = <strong>1 GB</strong>.</li>
+    <li>With 32 KV heads (no grouped-query attention): 512 KB per token, 4 GB per conversation.</li>
+    <li>With the cache in 8-bit: 64 KB per token, twice the users on the same memory.</li>
+  </ul>
+</section>
+
+<section class="sec" id="hardware">
+  <h2><span class="n">6</span>Choosing hardware</h2>
+  <ul>
+    <li><strong>Memory first:</strong> weights + KV cache for peak users + 10 to 20% headroom must fit. If not, quantise, shorten contexts, or split the model across GPUs (tensor parallelism).</li>
+    <li><strong>Bandwidth sets speed:</strong> decode tokens per second per sequence ≈ bandwidth ÷ bytes read per step (lesson 8.2).</li>
+    <li><strong>Two at least:</strong> one GPU is a single point of failure; production runs two or more replicas.</li>
+    <li><strong>Utilisation decides cost:</strong> a GPU busy 20% of the time costs as much as one busy 80%; self-hosting pays when traffic keeps it busy (lesson 10.1).</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you estimate the memory a model needs to serve?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Weights = parameters × bytes per parameter (2 for fp16, 0.5 for int4). KV cache per token = 2 × layers × KV heads × head size × bytes; multiply by context length and concurrent users. Add headroom for activations and fragmentation.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What is grouped-query attention and why does it matter for serving?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Several query heads share one key-value head, so the KV cache is several times smaller (here 4 times), and more users fit on the same GPU with little quality loss.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What do you check in a model licence?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Commercial use, limits on user numbers or uses, attribution and redistribution terms, restrictions on using outputs to train other models, and whether fine-tuned derivatives inherit the licence.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"If the weights fit, the model can be served."</div><div class="d">The KV cache for real users often needs more memory than the weights.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Parameter count tells you speed."</div><div class="d">Bytes read per step (parameters × precision) and memory bandwidth do.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Open weights are free to use commercially."</div><div class="d">Licences vary; read them.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Change the context length each user may fill and watch how many users fit.</p>
