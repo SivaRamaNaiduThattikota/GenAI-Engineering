@@ -439,6 +439,9 @@ const COURSE = [
       <p class="st-info">Standard: bars <b>0</b>, Apple's clear glass. Panels <b>40</b> in light and <b>60</b> in dark. <b>100</b> makes panels fully solid, the way Apple keeps content.</p></div>
     ${slider('light', 'Light mode brightness', 'Soft', 'Bright', 'Standard is <b>100</b>: Apple iOS light, a <code>#F2F2F7</code> page with white cards. Go lower to cut glare on a bright screen. Around 50 is a calm grey.')}
     ${slider('dark', 'Dark mode depth', 'Dim grey', 'True black', 'Standard is <b>100</b>: Apple iOS dark, a true black <code>#000000</code> page with <code>#1C1C1E</code> cards. <b>57</b> gives <code>#121212</code>, the Material Design dark grey. Lower is easier on the eyes on screens that are not OLED.')}
+    <div class="st-group"><div class="st-label">Scroll animations</div>
+      <div class="st-row"><span>Animate sections every time they come into view</span><button type="button" class="st-sw" id="st-rv" role="switch" aria-checked="true" aria-label="Animate sections every time they come into view"><i></i></button></div>
+      <p class="st-info">On: cards and sections fade in again each time you scroll back to them. Off: they appear once per visit and then stay.</p></div>
     <div class="st-group"><div class="st-label">Progress</div><div id="st-progress"></div>
       <p class="st-info">Lessons you mark as done are saved in this browser only. Export to keep a copy or to move to another browser.</p></div>`;
   document.body.appendChild(panel);
@@ -614,20 +617,34 @@ const COURSE = [
   addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(onScroll); } }, { passive: true });
   onScroll();
 
-  // reveal on scroll
+  // reveal on scroll; with "replay" on (Settings), a section that leaves the screen hides again
+  // so it animates every time it comes back into view
+  const replay = () => localStorage.getItem('genai-reveal-replay') !== '0';
   const io = new IntersectionObserver(entries => entries.forEach(en => {
     if (!en.isIntersecting) return;
     en.target.classList.add('in');
     en.target.querySelectorAll('.bar .fl[data-w]').forEach(b => b.style.width = b.dataset.w);
-    io.unobserve(en.target);
+    if (!replay()) io.unobserve(en.target);
   }), { rootMargin: '0px 0px -8% 0px', threshold: 0.04 });
+  const away = new IntersectionObserver(entries => entries.forEach(en => {
+    if (!en.isIntersecting && replay()) en.target.classList.remove('in');
+  }), { threshold: 0 });
   function watch(sel) {
     document.querySelectorAll(sel).forEach((el, i) => {
       el.classList.add('reveal');
       el.style.transitionDelay = Math.min(i % 4, 3) * 50 + 'ms';
       io.observe(el);
+      away.observe(el);
     });
   }
+  const rvSw = panel.querySelector('#st-rv');
+  rvSw.setAttribute('aria-checked', String(replay()));
+  rvSw.addEventListener('click', () => {
+    const on = !replay();
+    localStorage.setItem('genai-reveal-replay', on ? '1' : '0');
+    rvSw.setAttribute('aria-checked', String(on));
+    if (on) document.querySelectorAll('.reveal').forEach(el => io.observe(el));
+  });
 
   // ---------- home page ----------
   const real = COURSE.filter(c => !c.soon);

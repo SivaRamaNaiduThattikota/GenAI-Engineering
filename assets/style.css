@@ -581,6 +581,11 @@ html.glass .st-glass{display:block}
 .settings .gm{margin-top:0}
 .st-ends{display:flex;justify-content:space-between;align-items:baseline;font-size:0.75rem;color:var(--label2)}
 .st-val{font-size:0.75rem;color:var(--ink)}
+.st-row{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:0.8125rem;font-weight:600}
+.st-sw{flex:none;width:51px;height:31px;border-radius:99px;border:0;padding:0;background:var(--fill);position:relative;cursor:pointer;transition:background .25s var(--ios)}
+.st-sw i{position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.25);transition:transform .45s var(--spring)}
+.st-sw[aria-checked="true"]{background:var(--green)}
+.st-sw[aria-checked="true"] i{transform:translateX(20px)}
 .st-info{margin:8px 0 0;font-size:0.7812rem;line-height:1.5;color:var(--label2)}
 .st-info code,.st-now code{font-size:0.72rem}
 .st-now{margin:4px 0 0;font-size:0.75rem;color:var(--label)}
