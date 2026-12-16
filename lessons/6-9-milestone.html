@@ -248,6 +248,49 @@ stats = {<span class="tk-s">"v1"</span>: [], <span class="tk-s">"v6"</span>: []}
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>For a portfolio, build one application end to end with this checklist and write it up: the problem, the evaluation set and how it grew, the gate rules, the traces and costs, one incident and how monitoring found it. That story, with numbers, is what interviewers for GenAI engineering roles ask about most.</p></div></div>
 </section>
 
+<section class="sec" id="incident">
+  <h2><span class="n">5</span>When something goes wrong after release</h2>
+  <ol>
+    <li><strong>Detect:</strong> an alert, a complaint, or the daily audit sample.</li>
+    <li><strong>Contain:</strong> roll back by configuration (canary share to 0, or the previous prompt version), which is why every behaviour change is a flag or a version.</li>
+    <li><strong>Diagnose:</strong> find affected traces by version and time; read them.</li>
+    <li><strong>Fix with a test first:</strong> add the failing cases to the evaluation set, as this release did for SSO, then fix and pass the gate.</li>
+    <li><strong>Review:</strong> a short blameless write-up: what happened, why the controls missed it, what changes (lesson 10.5).</li>
+  </ol>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Like a wrong number found in a published report: unpublish or revert the dataset, find which refresh and which transformation caused it, add a data quality test that would have caught it, fix, and republish.</p></div></div>
+</section>
+
+<section class="sec" id="ownership">
+  <h2><span class="n">6</span>Who owns what</h2>
+  <ul>
+    <li><strong>The evaluation set:</strong> the team and the product owner, who decide what "right" means.</li>
+    <li><strong>The documents:</strong> topic owners who keep them current (the SSO gap was a documentation gap).</li>
+    <li><strong>The gate and the pipeline:</strong> the engineering team.</li>
+    <li><strong>Alerts and on-call:</strong> named people with runbooks.</li>
+    <li><strong>Data and privacy rules:</strong> the data owner and security, who review changes to sources and logging.</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Describe how you would release a change to an LLM feature.</span><span class="chev"></span></summary>
+    <div class="ans"><p>Version the change, grow the test set first if it fixes a known gap, run unit tests and the evaluation gate with a regression report, deploy behind a flag, run a sticky canary sized to detect the changes you care about, compare metrics with the stable version, then promote or roll back by configuration, and keep monitoring.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What do you do when monitoring shows quality dropped?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Contain by rolling back the latest change if one coincides; find affected traces by version and segment; read failing conversations; add them to the evaluation set; fix and re-run the gate; release as a canary; write a short post-incident review.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What makes an LLM system production-ready?</span><span class="chev"></span></summary>
+    <div class="ans"><p>An evaluation gate on a versioned test set with safety cases, security controls in code, traces with cost and versions, a validated API with health checks, staged rollout with rollback by configuration, monitoring by segment with owned alerts, and named owners for documents, data and on-call.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Release is the end of the work."</div><div class="d">It starts the loop of monitoring, incidents and new tests.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Rollback means redeploying old code."</div><div class="d">With flags and versions, rollback is a configuration change in seconds.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A perfect score means production-ready."</div><div class="d">It means the test set is too easy; add real questions.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Pick an SSO question and compare the stable and the new version on it.</p>

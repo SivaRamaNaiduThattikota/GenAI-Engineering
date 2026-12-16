@@ -184,6 +184,55 @@ merged model gives the same outputs: True
   </ul>
 </section>
 
+<section class="sec" id="params-by-hand">
+  <h2><span class="n">4</span>A worked example: how many parameters LoRA trains</h2>
+  <p>LoRA replaces the update of a weight matrix <code>W</code> (size d × k) by a product <code>B A</code> with <code>B</code> d × r and <code>A</code> r × k:</p>
+  <p style="text-align:center"><code>W' = W + (α / r) × B A</code></p>
+  <ul>
+    <li>One 4,096 × 4,096 attention matrix: full fine-tuning trains 4,096 × 4,096 = <strong>16.8 million</strong> numbers.</li>
+    <li>LoRA with r = 8: B is 4,096 × 8 and A is 8 × 4,096: 32,768 + 32,768 = <strong>65,536</strong> numbers, 0.4% of the full matrix.</li>
+    <li>On the query and value matrices of all 32 layers: 2 × 32 × 65,536 ≈ <strong>4.2 million</strong> trained parameters for an 8-billion-parameter model.</li>
+    <li>The adapter file: 4.2 million × 2 bytes ≈ <strong>8 MB</strong>, against 16 GB for the whole model.</li>
+  </ul>
+  <p>The character model of this lesson has a 128 × 256 hidden matrix, so rank 4 trains (128 + 256) × 4 = 1,536 numbers: the same formula, the number printed in the run.</p>
+</section>
+
+<section class="sec" id="rank-alpha">
+  <h2><span class="n">5</span>Rank, alpha and where to attach</h2>
+  <ul>
+    <li><strong>Rank r:</strong> the capacity of the change. 8 to 32 is typical; the rank sweep of this lesson shows the trade-off between learning the new task and keeping old abilities.</li>
+    <li><strong>Alpha:</strong> scales the update (α / r). Common practice sets α to r or 2r, and keeps it fixed when trying different ranks.</li>
+    <li><strong>Target matrices:</strong> attention projections at minimum; adding the feed-forward matrices usually helps more on harder tasks, at more parameters.</li>
+    <li><strong>B starts at zero:</strong> so the model at step 0 is exactly the base model, and training only adds a change.</li>
+  </ul>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>LoRA is like keeping the certified base dataset read-only and storing your changes as a small overlay table that is applied on top. Several teams can have their own overlays on one shared base, and removing an overlay restores the original exactly.</p></div></div>
+</section>
+
+<section class="sec" id="adapters">
+  <h2><span class="n">6</span>Many adapters, one model</h2>
+  <p>Because adapters are small and the base is unchanged, one server can keep a single base model in GPU memory and many adapters beside it: one per customer, language or task. Requests name the adapter they need, and serving engines batch requests for different adapters together. Merging an adapter into the base (as this lesson verified gives identical outputs) removes the small extra computation when only one adapter is used.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">Explain LoRA.</span><span class="chev"></span></summary>
+    <div class="ans"><p>Freeze the pretrained weights and learn a low-rank update for selected matrices: W' = W + (α/r)·BA with B and A of rank r. It trains well under 1% of the parameters, needs far less memory, produces small adapter files, and can be merged into the base for serving.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What does QLoRA add?</span><span class="chev"></span></summary>
+    <div class="ans"><p>The frozen base is stored in 4-bit precision, cutting its memory about four times, while the LoRA adapters train in higher precision. That lets large models be fine-tuned on a single GPU, with a small quality cost.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you choose the LoRA rank?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Try a few ranks (for example 4, 16, 64) and compare the target task score and a general-ability score on validation sets; pick the smallest rank that reaches the target without hurting general ability.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"LoRA is a different, weaker kind of model."</div><div class="d">The result is the base model plus a small change; merged, it is an ordinary model.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Higher rank is always better."</div><div class="d">Higher rank learns more and also forgets more; measure both.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"QLoRA means the final model is 4-bit."</div><div class="d">Only the frozen base is stored in 4 bits during training; the merged model can be served at any precision.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Drag the LoRA rank and watch the number of trained parameters and the quality change.</p>

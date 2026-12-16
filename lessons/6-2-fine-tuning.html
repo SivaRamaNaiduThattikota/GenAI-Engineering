@@ -302,6 +302,58 @@ mix        sample: 'backups are ketrained by produce works instept the extrages 
     <p>A fine-tuned model is a new version like any other (lesson 6.1): run the full test set, including general and safety cases, against the base and the prompt-only alternative. Fine-tuning can quietly weaken refusals and instruction following; only the gate will tell you.</p></div></div>
 </section>
 
+<section class="sec" id="decision">
+  <h2><span class="n">4</span>A decision path before fine-tuning</h2>
+  <ol>
+    <li><strong>Is the problem missing knowledge?</strong> Use retrieval (Stage 4). Fine-tuning is poor at adding facts reliably and cannot be updated per document.</li>
+    <li><strong>Is it the instructions?</strong> Improve the prompt and add examples (lesson 3.2), measured on the test set.</li>
+    <li><strong>Is it format or style?</strong> Structured output (lesson 3.3) or few-shot examples often suffice.</li>
+    <li><strong>Still failing with a consistent pattern,</strong> high volume, or a need for a smaller, cheaper model on a narrow task? Now fine-tuning is worth testing, starting with LoRA (lesson 6.3).</li>
+  </ol>
+</section>
+
+<section class="sec" id="data-by-hand">
+  <h2><span class="n">5</span>A worked example: how much data, and what it costs</h2>
+  <p>A team wants a model that writes support replies in house style. They collect 2,000 approved past replies, each with its customer message: about 450 tokens per example.</p>
+  <ul>
+    <li>Training tokens per epoch: 2,000 × 450 = 900,000.</li>
+    <li>Three epochs: 2.7 million training tokens. At a stand-in $8 per million training tokens on a hosted service: about <strong>$22</strong>.</li>
+    <li>Hold out 10% (200 examples) as a validation set; never train on the test set.</li>
+    <li>The real cost is the data: reviewing 2,000 examples for quality, removing personal data, and deduplicating takes far longer than training.</li>
+  </ul>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Fine-tuning data is a training table: one row per example, a clean input column and a clean target column. Its quality rules (no duplicates, no leaked test rows, consistent labels) matter more than the model settings, just as data cleaning matters more than the visual.</p></div></div>
+</section>
+
+<section class="sec" id="overfitting">
+  <h2><span class="n">6</span>Settings and the signs of overfitting</h2>
+  <ul>
+    <li><strong>Epochs:</strong> passes over the data. Too few and the style does not stick; too many and the model memorises examples and forgets general skills.</li>
+    <li><strong>Learning rate:</strong> the step size. Too high destroys existing abilities quickly (the forgetting of section 3).</li>
+    <li><strong>The signal:</strong> training loss keeps falling while validation loss stops falling or rises. Stop at the best validation point.</li>
+    <li><strong>The real test:</strong> the evaluation set for the task <em>and</em> a general set of other tasks, so forgetting shows up before release.</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">When should you fine-tune instead of using RAG or prompting?</span><span class="chev"></span></summary>
+    <div class="ans"><p>When the gap is behaviour, not knowledge: a consistent format or style, a narrow skill, or the need to make a smaller, cheaper model match a larger one on a specific task at volume. Use RAG for knowledge that changes, and try prompting and examples first.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What is catastrophic forgetting and how do you limit it?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Training on narrow data overwrites general abilities. Limit it with a low learning rate, few epochs, mixing in general data, parameter-efficient methods such as LoRA, and by evaluating general skills alongside the target task.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you prepare fine-tuning data?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Collect real, high-quality examples in the chat format, remove personal data and duplicates, keep labels consistent, split off validation and test sets, and check a sample by hand.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Fine-tune it on our documents so it knows them."</div><div class="d">Fine-tuning teaches behaviour better than facts; retrieval is the reliable way to use documents.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"More epochs make a better model."</div><div class="d">Past a point they memorise and forget; stop at the best validation loss.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Fine-tuned models need no evaluation."</div><div class="d">They are new versions; evaluate the task and general abilities before release.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Drag through the fine-tuning run and watch the two losses move in opposite directions.</p>

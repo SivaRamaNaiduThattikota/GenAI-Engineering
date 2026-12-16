@@ -168,6 +168,62 @@ slowest request, trace 56ff7bc2 (124.39 ms): 'How long are backups kept on all p
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Record for every LLM call: model and version, prompt version (lesson 3.2), input and output tokens, cost, latency, finish reason, retries, and ids of the retrieved sources. Log prompts and outputs only where policy allows, with personal data masked and access restricted. Attach the trace id to user feedback ("thumbs down"), so every complaint links to the exact request. Sample traces at high traffic, but keep all traces of errors and complaints.</p></div></div>
 </section>
 
+<section class="sec" id="span-example">
+  <h2><span class="n">4</span>A worked example: one span, fully recorded</h2>
+  <p>A good span for one model call records enough to answer "why was this answer slow, expensive or wrong?" without re-running anything:</p>
+  <ul>
+    <li><strong>Identity:</strong> trace id, span id, parent span, name "llm.answer".</li>
+    <li><strong>Timing:</strong> start, duration 1,240 ms, time to first token 410 ms.</li>
+    <li><strong>Versions:</strong> model "model-2026-05", prompt "answer-v7", app 1.4.0.</li>
+    <li><strong>Usage:</strong> 2,310 input tokens (1,800 cached), 214 output tokens, cost $0.0034.</li>
+    <li><strong>Context:</strong> ids of the retrieved chunks, the finish reason "stop".</li>
+    <li><strong>Outcome:</strong> checker passed, no retries, status ok.</li>
+  </ul>
+  <p>With these fields, "the answer cited an outdated article" is a query: find the trace, see which chunk ids were used, open them.</p>
+</section>
+
+<section class="sec" id="percentiles">
+  <h2><span class="n">5</span>Percentiles by hand</h2>
+  <p>Ten request times in ms, sorted: 80, 85, 90, 95, 100, 110, 120, 150, 400, 2,000.</p>
+  <ul>
+    <li><strong>Mean</strong> = 3,230 / 10 = 323 ms, pulled up by one slow request.</li>
+    <li><strong>p50 (median)</strong>: the middle of the sorted list, between the 5th and 6th values, about 105 ms. What a typical user sees.</li>
+    <li><strong>p90</strong>: the 9th value, 400 ms. One user in ten waits at least this long.</li>
+    <li><strong>p99</strong> on 10 values is just the maximum, 2,000 ms; percentiles need many samples to be stable.</li>
+  </ul>
+  <p>That is why dashboards show p50 and p95 instead of the mean: the mean describes nobody, and the slow tail is where complaints come from.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p><code>PERCENTILE.INC</code> in DAX or <code>PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY ms)</code> in SQL. Traces are a fact table with one row per span; latency and cost dashboards are ordinary measures over it, sliced by model, prompt version or route.</p></div></div>
+</section>
+
+<section class="sec" id="sampling">
+  <h2><span class="n">6</span>Sampling, retention and privacy</h2>
+  <ul>
+    <li><strong>Sampling:</strong> at high traffic, keep a share of normal traces (say 10%) but every trace with an error, a slow time, a refusal or negative feedback.</li>
+    <li><strong>Retention:</strong> keep detailed traces for weeks and aggregated metrics for longer; prompts and outputs only as long as needed.</li>
+    <li><strong>Privacy:</strong> mask personal data before it is stored, restrict who can read prompt and output fields, and log who looked.</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">What would you instrument in an LLM application?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A trace per request with spans for retrieval, every model call and every tool, recording timings, time to first token, model and prompt versions, tokens and cost, retrieved source ids, finish reasons, retries and errors, plus user feedback linked by trace id; metrics on top for latency percentiles, error rates and cost per feature.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Why p95 instead of the average latency?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Latency distributions have long tails: a few very slow requests pull the mean up while most users see something faster. p50 shows the typical experience and p95 the slow tail that drives complaints.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you balance observability with privacy?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Mask personal data before storage, sample normal traffic, keep full traces for errors and complaints, restrict and audit access to prompt and output fields, and set retention limits.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Logs are enough."</div><div class="d">Separate log lines cannot show which step of one request was slow; traces link them.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Average latency tells us how fast we are."</div><div class="d">The mean hides the tail; use percentiles.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Store every prompt forever, just in case."</div><div class="d">Prompts contain personal data; mask, sample and expire them.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Pick a request and see where its time went.</p>

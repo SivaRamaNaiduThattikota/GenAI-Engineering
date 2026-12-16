@@ -184,6 +184,61 @@ change              cost   per 1k  p50 ms  p95 ms  calls
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Measure first: cost and latency per feature from traces (lesson 6.5), not guesses. Set budgets (for example p95 under 3 s, under $1 per 1,000 requests) and add them to the evaluation gate. Put the stable parts of the prompt first and the changing parts last, so the prefix can be cached. Stream answers, so the user waits for the first token, not the last.</p></div></div>
 </section>
 
+<section class="sec" id="cache-by-hand">
+  <h2><span class="n">4</span>A worked example: what prompt caching saves</h2>
+  <p>A request has a 600-token system prompt and 900 tokens of retrieved chunks and question. Input costs $2.50 per million, cached input $0.25.</p>
+  <ul>
+    <li>Without caching: 1,500 × $2.50 / 1,000,000 = <strong>$0.00375</strong> of input per request.</li>
+    <li>With the 600-token prefix cached: 600 × $0.25 + 900 × $2.50 = 150 + 2,250 = 2,400 per million = <strong>$0.0024</strong>, 36% less.</li>
+    <li>If the stable part were 1,200 tokens (system prompt plus tool definitions plus a fixed reference document): 1,200 × 0.25 + 300 × 2.50 = 1,050 per million, 72% less.</li>
+  </ul>
+  <p>The saving depends on how much of the prompt is identical across requests and how often it is reused within the cache lifetime. Ordering the prompt from stable to variable (lesson 1.3) is what makes the prefix identical.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Prompt caching is like an aggregation table: the expensive part that is the same for everyone is computed once and reused, and only the part specific to each query is computed fresh.</p></div></div>
+</section>
+
+<section class="sec" id="routing-math">
+  <h2><span class="n">5</span>Routing and cascades, by the numbers</h2>
+  <p>A small model costs $0.0005 per request and is good enough for 60% of requests; a large one costs $0.007 and handles all of them.</p>
+  <ul>
+    <li><strong>Large for everything:</strong> $0.007 per request.</li>
+    <li><strong>Perfect router</strong> (sends exactly the easy 60% to the small model): 0.6 × 0.0005 + 0.4 × 0.007 = 0.0003 + 0.0028 = <strong>$0.0031</strong>, 56% cheaper.</li>
+    <li><strong>Cascade</strong> (small first, escalate when a check fails): every request pays the small model, and 40% also pay the large one: 0.0005 + 0.4 × 0.007 = <strong>$0.0033</strong>, and the escalated 40% wait for two calls.</li>
+  </ul>
+  <p>Routing is cheaper and faster when the router is accurate; a cascade needs no router but costs latency on hard requests. Both need the evaluation set to confirm the small model's 60% really is good enough.</p>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">6</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you reduce the cost of an LLM feature?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Measure cost per request and per step first, then: remove unnecessary calls, shorten retrieved context and outputs, order prompts for caching, cache answers to repeated questions with permission-scoped keys, route easy requests to smaller models, and move offline work to batch APIs. Re-evaluate quality after each change.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Why does output length matter more for latency than input length?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Input is processed in one parallel prefill pass; output tokens are generated one at a time, each needing a full pass over the weights. Each output token costs much more time than an input token.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">Routing or cascade?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Routing decides up front and is cheapest when the router is reliable; a cascade tries the cheap model first and escalates on failed checks, needing no router but adding latency to escalated requests. Choose by measured router accuracy, latency budget and the cost of mistakes.</p></div></details>
+</section>
+
+<section class="sec" id="batch">
+  <h2><span class="n">7</span>Batch processing for work nobody is waiting for</h2>
+  <p>Nightly summaries, evaluation runs, re-embedding documents and bulk classification have no user waiting. Batch APIs take a file of requests and return results within hours, usually at about half price, with separate and larger rate limits.</p>
+  <h3>A worked example</h3>
+  <p>Classifying 400,000 archived tickets at 800 input and 20 output tokens each, $2.50 / $10 per million:</p>
+  <ul>
+    <li>Real time: 400,000 × (800 × 2.50 + 20 × 10) / 1,000,000 = 400,000 × 0.0022 = <strong>$880</strong>, and a rate-limit problem: 320 million input tokens.</li>
+    <li>Batch at half price: <strong>$440</strong>, submitted in a few files, no throttling code needed.</li>
+  </ul>
+  <p>Design pipelines so that anything without a person waiting goes through the batch path by default (lesson 10.3).</p>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"The cheapest model is the cheapest system."</div><div class="d">Errors, retries and escalations cost money too.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Caching answers is free savings."</div><div class="d">Stale or cross-user answers are costly errors; version and scope the cache.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Latency is the model's problem."</div><div class="d">Prompt size, output length, sequential calls and retries are application choices.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Drag the slider to change the answer length and watch which part of the call grows.</p>

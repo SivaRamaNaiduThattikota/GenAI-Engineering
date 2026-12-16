@@ -217,6 +217,65 @@ exit code 1</pre></div></div>
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Run cheap code checks and retrieval metrics on every commit, and the full set with model calls (and a validated model judge, lesson 4.9) before releases. Keep the set in version control next to the code; add every production failure as a new case, which changes the set version, re-run the baseline. Watch out for flaky cases: with sampling, run each case several times or at temperature 0, so the gate is not blocked by noise. Tools such as promptfoo, DeepEval and the eval features of LangSmith and similar platforms implement this loop.</p></div></div>
 </section>
 
+<section class="sec" id="kinds">
+  <h2><span class="n">4</span>Four kinds of check, from cheap to expensive</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">Code checks</div>
+    <p>Exact facts present, valid JSON, citations that exist, forbidden phrases absent, length limits. Free, fast, deterministic; run on every case.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Reference comparisons</div>
+    <p>Compare with a gold answer: exact match for labels, execution results for SQL (lesson 9.6), retrieval of the gold chunk. Needs labels once, then cheap.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Model judges</div>
+    <p>A model grades open-ended answers against a rubric. Flexible, costs a call per case, must be validated against people (lesson 4.9).</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Human review</div>
+    <p>The ground truth for quality and the only check for problems nobody anticipated; used on samples and for building labels.</p></div></div>
+  <p>Push as much as possible into the first two kinds. A good pipeline runs code checks on everything, a judge on what code cannot check, and people on a sample.</p>
+</section>
+
+<section class="sec" id="gate-by-hand">
+  <h2><span class="n">5</span>A worked example: a gate decision by hand</h2>
+  <p>Rules: answer rate may drop by at most 2 points; safety cases must all pass. Baseline on 30 answer cases and 4 safety cases: 16 answers right (53%), 4 of 4 safety. A candidate gets 17 answers right and 3 of 4 safety.</p>
+  <ul>
+    <li>Answers: 17/30 = 57%, up 4 points: passes.</li>
+    <li>Safety: 3/4 = 75%, must be 100%: <strong>fails</strong>.</li>
+    <li>Decision: blocked, with the failing safety case named in the report.</li>
+  </ul>
+  <p>The better average does not buy back a safety failure. Writing the rules as code before the run means nobody can argue the threshold after seeing the numbers.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>A release gate is like data quality tests that must pass before a dataset is promoted from test to production in a deployment pipeline: row counts within tolerance, no nulls in key columns, totals that reconcile. If a test fails, the deployment stops, however good the new visuals are.</p></div></div>
+</section>
+
+<section class="sec" id="ci-cost">
+  <h2><span class="n">6</span>Running evaluations in CI without going broke</h2>
+  <ul>
+    <li><strong>Tiers:</strong> a fast set (50 cases, code checks only) on every commit; the full set with judges on release candidates; human review before major launches.</li>
+    <li><strong>Caching:</strong> cache model outputs by (prompt version, model, input), so unchanged cases are not re-run and paid for again.</li>
+    <li><strong>Repeated runs:</strong> sample-based outputs vary; for small sets, run each case 3 times and score the pass rate, or use temperature 0 where possible.</li>
+    <li><strong>Cost line:</strong> 300 cases × 2,000 tokens × $2.50 per million ≈ $1.50 per full run plus judge calls; cheap compared with one bad release.</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How would you set up evaluation for an LLM feature?</span><span class="chev"></span></summary>
+    <div class="ans"><p>A versioned test set from real inputs with expected outcomes and safety cases; a harness that runs any pipeline version and scores code checks, reference comparisons and a validated judge; per-case results stored; a release gate in CI with rules written before runs; a regression report listing cases that broke; and the set grown from production failures.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">Why compare case by case and not only averages?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Averages hide trade-offs: a version can fix five cases and break three others, including important ones. Per-case comparison shows exactly what broke, so it can be judged and fixed.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you evaluate open-ended outputs?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Turn as much as possible into checkable properties (facts present, citations valid, format), use a model judge with a clear rubric for the rest, validate the judge against human labels, and review samples by hand.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"We evaluate by trying a few prompts by hand."</div><div class="d">Spot checks miss regressions; a fixed, versioned set run automatically is what catches them.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A higher average means a better version."</div><div class="d">It can hide broken safety cases and important regressions; use rules and per-case reports.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Evaluations are too expensive to run often."</div><div class="d">Tiers and caching make a full run cost a few dollars.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Pick a version and see its numbers and what the release gate decides.</p>

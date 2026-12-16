@@ -231,6 +231,59 @@ CMD ["uvicorn", "service:app", "--host", "0.0.0.0", "--port", "8000"]</code></pr
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>The pipeline is: tests and the evaluation gate in CI (lesson 6.1), build the image with a version tag, deploy to a staging environment, then canary in production with automatic comparison of error rate, p95 latency, cost and refusal rate, and promote or roll back. Version everything that changes behaviour: code, prompt, model name, index, settings, so a rollback restores all of them together. Several copies of the container behind a load balancer give capacity and survive one failing.</p></div></div>
 </section>
 
+<section class="sec" id="environments">
+  <h2><span class="n">5</span>Environments and configuration</h2>
+  <p>The same container image moves through environments with different settings:</p>
+  <ul>
+    <li><strong>Development:</strong> stand-in models or cheap ones, test data, verbose logs.</li>
+    <li><strong>Staging:</strong> production-like, with the real model and a copy or sample of real documents; the evaluation gate and load tests run here.</li>
+    <li><strong>Production:</strong> real users, real data, alerts.</li>
+  </ul>
+  <p>Everything that differs between them (model names, URLs, canary share, limits, keys) is configuration from the environment, never a code change. That way what was tested in staging is exactly what runs in production.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>This is a deployment pipeline with development, test and production workspaces: the same report moves through, and parameters (the database server, the gateway) change per stage. Nobody edits the report directly in production.</p></div></div>
+</section>
+
+<section class="sec" id="canary-math">
+  <h2><span class="n">6</span>How long must a canary run?</h2>
+  <p>A canary is useful only if it can detect a problem. Suppose the stable version's error rate is 2% and you want to notice if the canary's is 4%.</p>
+  <ul>
+    <li>A rough rule for comparing two rates: you need about <code>16 × p(1 − p) / Δ²</code> requests per version, with p the base rate and Δ the difference. Here 16 × 0.02 × 0.98 / 0.02² = 0.3136 / 0.0004 ≈ <strong>784</strong> requests on the canary.</li>
+    <li>At 10% canary share of 20,000 requests a day, the canary gets 2,000 a day: enough in about 9 to 10 hours.</li>
+    <li>To detect a smaller change, 2% to 2.5%, Δ = 0.005: 0.3136 / 0.000025 ≈ 12,500 requests, about six days at the same share.</li>
+  </ul>
+  <p>Small differences need long canaries or larger shares. Decide the smallest change worth detecting before the rollout starts.</p>
+</section>
+
+<section class="sec" id="scaling">
+  <h2><span class="n">7</span>Scaling and staying up</h2>
+  <ul>
+    <li><strong>Several copies</strong> of the service behind a load balancer, sent traffic only when ready (the readiness check).</li>
+    <li><strong>Autoscaling</strong> on request rate or queue length; scale-up time includes building indexes at startup, so keep a minimum number running.</li>
+    <li><strong>Graceful shutdown:</strong> on deploy, finish in-flight requests (including open streams) before stopping.</li>
+    <li><strong>Dependencies:</strong> the model provider is the biggest; a fallback model or provider and clear error messages keep the service useful when it fails (lesson 3.6).</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">8</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you deploy an LLM service safely?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Package it as a container with settings from the environment, run the evaluation gate and load tests in staging, deploy behind health and readiness checks, roll out as a sticky canary behind a feature flag, compare error rate, latency, cost and quality signals with the stable version, and widen or roll back by configuration.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">How long should a canary run?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Long enough to detect the smallest change you care about: the needed sample per version grows with p(1 − p)/Δ², so detecting a 2-point rise from a 2% error rate needs hundreds of requests, a half-point rise needs over ten thousand.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">What is the difference between liveness and readiness?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Liveness: is the process alive (restart if not). Readiness: can it serve traffic right now (send traffic elsewhere if not, for example while indexes load).</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"A canary that shows no errors for an hour is safe."</div><div class="d">With few requests it cannot detect small changes; size the canary for the change you care about.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Configuration changes are not deployments."</div><div class="d">Changing a model name or prompt changes behaviour; treat it like a release, with the gate.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"One copy of the service is fine to start."</div><div class="d">One copy means every deploy and crash is downtime; run at least two.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Raise the canary share and watch which users move to the new version.</p>

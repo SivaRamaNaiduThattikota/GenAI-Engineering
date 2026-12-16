@@ -226,6 +226,64 @@ quality sample for human review: ['How do I rotate an API key without downtime?'
   <div class="callout c-ind"><div class="ci">★</div><div><div class="ct">In practice</div><p>Use the observability stack (lesson 6.5) for dashboards and alerts on system metrics; tools such as Langfuse, Arize or Evidently add LLM-specific views: clusters of questions, judge scores over time, drift. Run a weekly review of a random sample and of the most disliked conversations. Keep privacy rules for every log you read.</p></div></div>
 </section>
 
+<section class="sec" id="threshold-by-hand">
+  <h2><span class="n">4</span>A worked example: an alert threshold by hand</h2>
+  <p>Seven baseline days of p95 latency (ms): 1,086, 1,092, 1,094, 1,101, 1,087, 1,111, 1,111.</p>
+  <ul>
+    <li>Mean = 7,682 / 7 ≈ <strong>1,097</strong> ms.</li>
+    <li>Standard deviation ≈ <strong>10.5</strong> ms (the square root of the average squared distance from the mean, using n − 1).</li>
+    <li>Threshold = mean + 3 × sd ≈ 1,097 + 32 = <strong>1,129</strong> ms.</li>
+    <li>Day 11 at 1,746 ms is far above: alert. A day at 1,115 ms is within normal variation: no alert.</li>
+  </ul>
+  <p>The same arithmetic on a noisy daily rate (thumbs-down between 8.5% and 14%) gives a wide band, which is why the quality problem of this lesson hid in the daily numbers.</p>
+  <div class="callout c-sql"><div class="ci">≈</div><div><div class="ct">SQL / Power BI analogy</div><p>Exactly the control-chart logic of a KPI card with a conditional colour: compute the average and standard deviation over a reference period with <code>AVERAGEX</code> and <code>STDEVX.S</code>, and flag values outside mean ± 3 standard deviations.</p></div></div>
+</section>
+
+<section class="sec" id="drift-types">
+  <h2><span class="n">5</span>Kinds of drift, and how each shows up</h2>
+  <div class="point"><div class="point-n">1</div><div>
+    <div class="point-t">New topics (input drift)</div>
+    <p>Users ask about things the documents do not cover, as with SSO here. Shows up as unknown words, new question clusters, rising thumbs-down in one segment.</p></div></div>
+  <div class="point"><div class="point-n">2</div><div>
+    <div class="point-t">Changed truth (concept drift)</div>
+    <p>A price or policy changes, and correct-looking answers become wrong. Shows up only if documents are updated and answers audited; metrics may not move at all.</p></div></div>
+  <div class="point"><div class="point-n">3</div><div>
+    <div class="point-t">Changed model</div>
+    <p>A provider updates the model behind a name. Shows up as shifts in answer length, refusal rate or format errors; pinning versions prevents it.</p></div></div>
+  <div class="point"><div class="point-n">4</div><div>
+    <div class="point-t">Changed system</div>
+    <p>A new parser, chunker or prompt in a release. Shows up right after deploys, which is why monitoring marks deploys on the timeline.</p></div></div>
+</section>
+
+<section class="sec" id="feedback">
+  <h2><span class="n">6</span>Feedback signals, and their biases</h2>
+  <ul>
+    <li><strong>Explicit:</strong> thumbs up and down, ratings, comments. Few users give them, and unhappy users give more.</li>
+    <li><strong>Implicit:</strong> the user rephrases the same question, copies the answer, abandons the chat, contacts support afterwards. More plentiful, harder to interpret.</li>
+    <li><strong>Use them as triggers, not truth:</strong> feedback points to conversations to review; the reviewed labels go into the evaluation set.</li>
+  </ul>
+</section>
+
+<section class="sec" id="interview">
+  <h2><span class="n">7</span>Interview questions</h2>
+  <p>Questions of the kind asked in GenAI and ML engineering interviews, with the answer an interviewer hopes to hear.</p>
+  <details class="disc"><summary><span class="tag q">I1</span><span class="q">How do you set alert thresholds?</span><span class="chev"></span></summary>
+    <div class="ans"><p>From a baseline period: the mean plus about three standard deviations for daily metrics, or comparisons over longer windows for noisy rates, tuned so alerts are rare on normal days. Every alert needs an owner and a runbook.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I2</span><span class="q">What kinds of drift affect LLM systems?</span><span class="chev"></span></summary>
+    <div class="ans"><p>New topics in inputs, changed truth in the world or documents, model updates behind a name, and changes in your own pipeline. Each needs its own signal: topic clusters and unknown terms, document freshness and audits, pinned versions, and deploy markers.</p></div></details>
+  <details class="disc"><summary><span class="tag q">I3</span><span class="q">How do you use user feedback?</span><span class="chev"></span></summary>
+    <div class="ans"><p>Link it to trace ids, use it to select conversations for review, label the reviewed cases and add them to the evaluation set, and track feedback rates by segment rather than only overall.</p></div></details>
+</section>
+
+<section class="sec extra" id="misconceptions">
+  <h2><span class="n">+</span>Common misconceptions <span class="tag-extra">Extra</span></h2>
+  <div class="list plain" style="margin:12px 0">
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"If the dashboard is green, quality is fine."</div><div class="d">Averages hide segments; confident wrong answers can even improve refusal rates.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"Thumbs-down rate measures quality."</div><div class="d">It is biased and sparse; use it to find cases, not as the score.</div></div></div>
+    <div class="row"><div class="icon bg-red">✕</div><div><div class="t">"More alerts mean better monitoring."</div><div class="d">Noisy alerts get ignored; few, owned, actionable alerts work.</div></div></div>
+  </div>
+</section>
+
 <section class="sec" id="try">
   <h2><span class="n">▶</span>Try it yourself</h2>
   <p>Move the threshold. Orange days raise an alert; faded days 1 to 7 are the baseline week.</p>
